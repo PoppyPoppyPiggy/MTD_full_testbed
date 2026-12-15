@@ -462,6 +462,54 @@ def fig_ppo():
     return fig
 
 
+@figure("attacker_profiles", "MTD policies against reactive attackers",
+        "Breach rate (a; Wilson 95 % CI) and resilience index R (b; mean, 95 % t-interval) of each defender "
+        "policy against attacker A1 (scripted), A2 (retries after re-discovery, then switches branch at the "
+        "40-flow graph's branch points) and A3 (A2 plus best response in scenario × start delay). Budget 0.25; "
+        "held-out runs × 20 repetitions; static vectors searched greedily against A1 or A2 on the training runs; "
+        "PPO trained against A1. Stars: PPO vs. the best static searched against A2 (A1: against A1) on common "
+        "random numbers "
+        "(A1/A2: exact McNemar for breach, Wilcoxon signed-rank for R; A3: Fisher exact / Mann-Whitney U); "
+        "every significant difference here is in favour of the static policy.")
+def fig_attacker():
+    rep = jload(RESULTS / "attacker_compare" / "attacker_compare.json")
+    if not rep:
+        return None
+    profs = [p for p in ("A1", "A2", "A3") if p in rep["profiles"]]
+    pols = [("no_mtd", "No MTD"), ("best_static_f0.25", "Best static (searched vs. A1)"),
+            ("best_static_A2_f0.25", "Best static (searched vs. A2)"), ("ppo_f0.25_s0", "PPO s0"),
+            ("ppo_f0.25_s1", "PPO s1"), ("ppo_f0.25_s2", "PPO s2")]
+    pols = [(k, n) for k, n in pols if k in rep["profiles"][profs[0]]]
+    fig, axs = S.figure("double", 0.34, 1, 2)
+    w = 0.8 / len(pols)
+    for ax, met, yl, L in ((axs[0], "breach", "Breach rate", "a"), (axs[1], "R", "Resilience index R (0-1)", "b")):
+        for i, (k, n) in enumerate(pols):
+            for j, p in enumerate(profs):
+                s = rep["profiles"][p][k]
+                xpos = j + (i - (len(pols) - 1) / 2) * w
+                if met == "breach":
+                    lo, hi = s["breach_ci95"]
+                    err = [[s["breach"] - lo], [hi - s["breach"]]]
+                else:
+                    err = [[s["R_ci95"]], [s["R_ci95"]]]
+                ax.bar(xpos, s[met], w * 0.9, yerr=err, color=S.OKABE_ITO[i], hatch=S.hatch_for(i), edgecolor="black",
+                       linewidth=0.4, error_kw=dict(lw=0.6), label=n if j == 0 else None)
+                c = rep.get("comparison", {}).get(p, {}).get(k)
+                if c:
+                    pv = c["p_breach" if met == "breach" else "p_R"]
+                    if pv < 0.05:
+                        top = (hi if met == "breach" else s[met] + s["R_ci95"])
+                        ax.text(xpos, top + 0.02, A.p_stars(pv), ha="center", va="bottom", fontsize=6)
+        ax.set_xticks(range(len(profs)), [{"A1": "A1 scripted", "A2": "A2 branch switching",
+                                           "A3": "A3 best response"}[p] for p in profs])
+        ax.tick_params(axis="x", top=False)
+        ax.set_ylim(0, 1.15)
+        S.label(ax, "Attacker profile", yl)
+        S.panel(ax, L)
+    fig.legend(*axs[0].get_legend_handles_labels(), ncol=len(pols), fontsize=6, loc="outside upper center")
+    return fig
+
+
 @figure("resource_cost", "Resource cost of each MTD mechanism",
         "Measured cost per mechanism and level while flying: (a) longest C2 heartbeat gap (dashed: 1 s heartbeat "
         "period), (b) share of legitimate service requests that failed. Mean over repetitions.")
@@ -545,7 +593,7 @@ def fig_rtt():
 
 
 ALL = [fig_flow_tree, fig_ident_steps, fig_ident_models, fig_model_bars, fig_confusion, fig_reliability,
-       fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_resource, fig_training]
+       fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_attacker, fig_resource, fig_training]
 
 
 # ------------------------------------------------------------------------------------------------ gallery
