@@ -224,6 +224,7 @@ def main():
             s, fr = flow_eval(te, p, fc, a.tau)
             res[fn] = {"window": window_metrics(te["label"].tolist(), list(p)), "flow": s}
             fr.to_csv(out / f"{tag}_{fn}_flows.csv", index=False)
+            te[["run_id", "w", "label"]].assign(pred=p).to_csv(out / f"{tag}_{fn}_pred.csv", index=False)
             if fn == "flow_aware" and tag == "P1":
                 imp = pd.Series(m.feature_importances_, index=cols).sort_values(ascending=False).head(20)
                 res[fn]["top_features"] = imp.round(4).to_dict()

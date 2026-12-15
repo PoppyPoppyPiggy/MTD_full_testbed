@@ -23,6 +23,7 @@ from typing import List
 import numpy as np
 import pandas as pd
 
+from attacker_model import simulate_path
 from campaign_graph import STAGE, sample_path
 
 META = {"run_id", "attack", "context", "w", "kind", "path", "step_i", "t_rel_attack", "label_time", "label",
@@ -78,18 +79,22 @@ def jitter(blk: pd.DataFrame, cols, rng: np.random.Generator):
     return blk
 
 
-def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0) -> pd.DataFrame:
+def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0, path_source: str = "agent") -> pd.DataFrame:
+    """path_source: 'agent' = goal/precondition attacker rollouts (attacker_model.simulate_path),
+    'graph' = fixed transition probabilities (campaign_graph, kept as the probabilistic baseline)."""
     rng, nrng = random.Random(seed), np.random.default_rng(seed)
     b = Banks(singles)
     out = []
     for k in range(n_flows):
         ctx = rng.choice(["ground", "flight"])
         have = {t for t, _ in b.seg}
-        path = sample_path(rng)
+        draw = (lambda: sample_path(rng)) if path_source == "graph" else \
+            (lambda: simulate_path(rng, ctx == "flight", rng.choice(["none", "none", "rotate", "rotate_decoy"])))
+        path = draw()
         for _ in range(200):                     # only paths whose techniques were really observed
-            if set(path) <= have:
+            if set(path) <= have and path:
                 break
-            path = sample_path(rng)
+            path = draw()
         else:
             raise RuntimeError(f"no observed segments for a full path; have {sorted(have)}")
         parts = [b.benign_block(ctx, rng.randint(10, 25), rng)]
