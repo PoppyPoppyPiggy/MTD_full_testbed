@@ -52,23 +52,25 @@ from tifs.scenarios import SCENARIOS
 from tifs.taxonomy import STAGE
 pd.set_option("display.precision", 3); pd.set_option("display.max_columns", 30); pd.set_option("display.width", 200)
 
-# one figure style for the whole project (tifs/plotting: Nature figure rules, Okabe-Ito colours, 600 dpi + PDF)
+# one figure style for the whole project (tifs/plotting: IEEE figure rules, docs/FIGURE_RULES.md; 600 dpi + PDF).
+# Paper figures with the full marking rules: tools/make_figures.py
 from tifs.plotting import style as S
-S.use()
+from tifs.plotting import annotate as A
+S.use(screen=True)
 PAL = S.OKABE_ITO
 INK, INK2, GRID = "#000000", "#555555", "#E5E5E5"
-plt.rcParams.update({"figure.dpi": 200, "axes.grid": True})
+plt.rcParams.update({"figure.dpi": 130, "axes.grid": True})
 FIG_DIR = RESULTS / "figures"
 _subplots, _fig_n = plt.subplots, [0]
 
-def _nature_subplots(*a, figsize=None, **kw):
-    """keep each figure's aspect but draw it at the journal's double-column width (183 mm)"""
+def _ieee_subplots(*a, figsize=None, **kw):
+    """keep each figure's aspect but draw it at the IEEE double-column width (7.16 in)"""
     if figsize is not None:
         w, h = figsize
-        figsize = (183 / 25.4, 183 / 25.4 * h / w)
+        figsize = (7.16, 7.16 * h / w)
     kw.setdefault("constrained_layout", True)
     return _subplots(*a, figsize=figsize, **kw)
-plt.subplots = _nature_subplots
+plt.subplots = _ieee_subplots
 plt.tight_layout = lambda *a, **k: None          # constrained layout instead
 
 _show = plt.show

@@ -33,7 +33,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs.plotting import style as S  # noqa: E402
 
-S.use()
+S.use(screen=True)
+from tifs.plotting import annotate as A  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
@@ -374,7 +375,10 @@ def svg(fig):
     fig.savefig(buf, format="svg")
     plt.close(fig)
     s = buf.getvalue()
-    return s[s.find("<svg"):]
+    s = s[s.find("<svg"):]
+    # scale to the column width (a 7.16 in figure is shown ~1000 px wide, so 9 pt text reads as ~13 pt)
+    s = re.sub(r'<svg([^>]*?) width="[^"]+" height="[^"]+"', r'<svg\1 style="width:100%;height:auto"', s, count=1)
+    return s
 
 
 def fig_attack(st):
@@ -462,10 +466,10 @@ def fig_latency(st):
     fig, axs = S.figure("double", 0.32, 1, 2)
     for ax, path, letter in ((axs[0], "wired", "a"), (axs[1], "wifi", "b")):
         for ph, col, ls in (("pre", S.OKABE_ITO[0], "-"), ("attack", S.OKABE_ITO[1], "-"), ("post", S.GREY, ":")):
-            x = np.sort(np.array(ts.get(f"{path}|{ph}", []), float))
-            if x.size:
-                ax.step(x, np.arange(1, x.size + 1) / x.size, where="post", color=col, ls=ls,
-                        label=f"{ {'pre': 'before attack', 'attack': 'during attack', 'post': 'after attack'}[ph]} (n={x.size})")
+            x = ts.get(f"{path}|{ph}", [])
+            if len(x):
+                A.ecdf(ax, x, color=col, linestyle=ls, p95=ph != "post",
+                       label=f"{ {'pre': 'before attack', 'attack': 'during attack', 'post': 'after attack'}[ph]} (n={len(x)})")
         ax.set_ylim(0, 1.01)
         ax.grid(True)
         S.label(ax, f"Round-trip time, {'wired' if path == 'wired' else 'Wi-Fi C2'} path (ms)",
@@ -533,11 +537,16 @@ def fig_ident(st):
         return None
     fig, ax = S.figure("single", 0.8)
     k = idf["steps"]
-    ax.plot(k, idf["bound"], color="black", ls="--", lw=1, label="Prefix bound")
+    ax.plot(k, idf["bound"], color="black", ls="--", lw=1, marker="", label="Prefix bound")
+    best, best_acc = None, -1
     for m, v in idf["models"].items():
         mu = np.array([np.nan if x is None else x for x in v["mean"]], float)
         sd = np.array([0 if x is None else x for x in v["sd"]], float)
-        ax.errorbar(k, mu, yerr=sd, color=S.color_for(m, MODELS), marker="o", ms=3, lw=1, label=MODEL_NAME.get(m, m))
+        ax.errorbar(k, mu, yerr=sd, **S.series(0, m, MODELS), label=MODEL_NAME.get(m, m))
+        if np.nanmean(mu) > best_acc:
+            best, best_acc = (k, mu), np.nanmean(mu)
+    if best is not None:
+        A.mark_inflections(ax, best[0], best[1], method="knee")
     ax.set_xticks(k)
     ax.set_ylim(0, 1.02)
     S.label(ax, "Attack steps seen", "Scenario identification accuracy")
@@ -549,9 +558,9 @@ def fig_ident(st):
 CSS = """
 :root{--ink:#111;--ink2:#555;--rule:#e3e3e3;--accent:#0072B2;--bad:#B3261E;--ok:#00704A}
 *{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:15px/1.55 Arial,Helvetica,sans-serif}
-header{border-bottom:1px solid var(--rule)}.bar{max-width:820px;margin:0 auto;padding:14px 20px;display:flex;
+header{border-bottom:1px solid var(--rule)}.bar{max-width:1040px;margin:0 auto;padding:14px 20px;display:flex;
 justify-content:space-between;align-items:baseline;font-size:12px;color:var(--ink2)}.bar b{color:var(--ink);letter-spacing:.06em}
-main{max-width:820px;margin:0 auto;padding:8px 20px 60px}
+main{max-width:1040px;margin:0 auto;padding:8px 20px 60px}
 h1{font:700 34px/1.15 Georgia,'Times New Roman',serif;margin:26px 0 6px}
 .standfirst{font:17px/1.5 Georgia,serif;color:#333;margin:0 0 18px}
 .meta{font-size:12px;color:var(--ink2);border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:6px 0;margin-bottom:8px}
