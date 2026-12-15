@@ -25,5 +25,6 @@ cd $WT
 runuser -u user -- nice -n 19 env OMP_NUM_THREADS=4 $GPY cti/flow39_eval.py --windows /home/user/tifs/data/cti_windows_flows40.csv \
     --out /home/user/tifs/results/flow40_eval_real --protocols real,aug --seeds 5 >> $LOG/flow40_eval.log 2>&1
 $VPY $WT/tools/check_stage.py json /home/user/tifs/results/flow40_eval_real/flow40_report.json --key "" --min 1 >> $P 2>&1
-runuser -u user -- nice -n 19 $GPY tools/make_flow40_view.py --report /home/user/tifs/results/flow40_eval_real >> $P 2>&1
+runuser -u user -- nice -n 19 $GPY tools/make_flow40_view.py --report /home/user/tifs/results/flow40_eval_real \
+    --report /home/user/tifs/results/flow40_eval_aug --out /home/user/tifs/results/flow40_view >> $P 2>&1
 echo "$(date) DONE" >> $P

@@ -16,7 +16,9 @@ DEFINITION_FILES = ["tifs/config.py", "tifs/scenarios.py", "tifs/flow_graph.py",
 
 def _git(*args) -> Optional[str]:
     try:
-        return subprocess.run(["git", "-C", str(CODE), *args], capture_output=True, text=True, timeout=10).stdout.strip()
+        r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(CODE), *args], capture_output=True, text=True,
+                           timeout=10)       # safe.directory: the collectors run as root on the user's checkout
+        return r.stdout.strip() if r.returncode == 0 else None
     except Exception:  # noqa: BLE001
         return None
 
