@@ -35,6 +35,17 @@ Intensity -> effect
 
 Budgets B_k are fractions of what every mechanism at full intensity consumes (measured), reported as a grid.
 
+Environment and evaluation details (algorithm review, 2026-12-15)
+  - decision after window t acts on window t+1; breach needs every kill-chain step to succeed; a mechanism is
+    drawn once per step at the highest level it was used at (no re-draw per level change)
+  - resources and C2 gaps are per context (flight / ground); the flight mask uses flight gaps
+  - per-step cost u / horizon, so lambda is in breach probability per unit of time-averaged use; dual step does
+    not depend on the budget; the reported shadow price is the mean of the last 50 iterations (mean +- CI over seeds)
+  - evaluation on held-out runs (30 % per scenario), common random numbers across policies, greedy (deployed)
+    and stochastic policy, with per-resource feasibility flags
+  - baselines include the best budget-feasible static intensity vector (greedy search on training runs) and the
+    CTI threshold rule restricted to that vector
+
 usage (system python with torch):
   multi_mtd_ppo.py --pred P3.csv --effect effect.json --resources resources.json --out DIR
                    [--budgets 0.1,0.25,0.5] [--rediscover-s 60]
@@ -58,14 +69,22 @@ from tifs.config import move_period_s as period  # noqa: E402,F401
 
 M = len(MECHS)
 L = len(LEVELS)
+LEVELS_A = np.array(LEVELS)
 
 
 # ----------------------------------------------------------------------------------------- measured model
+CONTEXTS = ("flight", "ground")
+
+
 def load_resources(path):
+    """Per context: extra usage per second over that context's no-MTD reference, U[ctx][m, level, k], and the
+    worst C2 heartbeat gap with the mechanism at that level, gap[ctx][m, level].  A context that was not measured
+    borrows the other one (recorded in `measured_in`)."""
     rows = pd.DataFrame(json.loads(Path(path).read_text())["rows"])
-    U = np.zeros((M, L, len(RESOURCES)))            # extra usage per second, over the no-MTD reference
-    gap = np.zeros((M, L))                           # worst C2 heartbeat gap with the mechanism at that level
-    for ctx in ("flight", "ground"):
+    U = {c: np.zeros((M, L, len(RESOURCES))) for c in CONTEXTS}
+    gap = {c: np.zeros((M, L)) for c in CONTEXTS}
+    have = {c: np.zeros((M, L), dtype=bool) for c in CONTEXTS}
+    for ctx in CONTEXTS:
         ref = rows[(rows.mech == "none") & (rows.context == ctx)]
         if ref.empty:
             continue
@@ -76,9 +95,16 @@ def load_resources(path):
                 gl = g[np.isclose(g.level.astype(float), l)]
                 if gl.empty:
                     continue
-                U[i, j] = np.clip(gl[RESOURCES].astype(float).median().values - r0.values, 0, None)
-                gap[i, j] = float(gl["c2_gap_s"].astype(float).max())
-    return U, gap
+                U[ctx][i, j] = np.clip(gl[RESOURCES].astype(float).median().values - r0.values, 0, None)
+                gap[ctx][i, j] = float(gl["c2_gap_s"].astype(float).max())
+                have[ctx][i, j] = True
+    for a, b in (("flight", "ground"), ("ground", "flight")):
+        fill = ~have[a] & have[b]
+        U[a][fill] = U[b][fill]
+        gap[a][fill] = gap[b][fill]
+    measured_in = {m: {str(l): [c for c in CONTEXTS if have[c][i, j]] for j, l in enumerate(LEVELS)}
+                   for i, m in enumerate(MECHS)}
+    return U, gap, measured_in
 
 
 def load_effect(path):
@@ -95,16 +121,55 @@ def load_effect(path):
     return S, base.to_dict()
 
 
+def complete_runs(pred):
+    """Replayable runs: every step of the scenario path appears with attack-labelled windows.  A run whose
+    final step never shows up cannot be scored for breach and is dropped (listed in the report)."""
+    keep, dropped = [], []
+    for rid, g in pred.groupby("run_id"):
+        g = g.sort_values("w").reset_index(drop=True)
+        n = len(g["path"].iloc[0].split(">"))
+        att = g[(g["label"] != "benign") & (g["latest_step"] >= 0)]
+        if set(att["latest_step"].astype(int)) >= set(range(n)):
+            keep.append(g)
+        else:
+            dropped.append(str(rid))
+    return keep, dropped
+
+
+def split_runs(runs, test_frac=0.3, seed=0):
+    """Held-out evaluation: per scenario, a fixed share of the runs is never seen in training."""
+    rng = random.Random(seed)
+    by = {}
+    for g in runs:
+        by.setdefault(run_scenario(g), []).append(g)
+    tr, te = [], []
+    for s in sorted(by):
+        rs = sorted(by[s], key=lambda g: str(g["run_id"].iloc[0]))
+        rng.shuffle(rs)
+        n_te = int(round(test_frac * len(rs))) if len(rs) >= 3 else 0
+        te += rs[:n_te]
+        tr += rs[n_te:]
+    return tr, (te or tr)
+
+
 class TraceEnv:
+    """Replays the CTI outputs of measured scenario runs.  The decision taken after window t (from the CTI
+    output of window t) acts on window t+1 (one decision period of delay, as in the closed loop)."""
+
     def __init__(self, pred, S, base, U, gap, rediscover_s=None, seed=0):
         self.rng = random.Random(seed)
         self.S, self.base, self.U, self.gap, self.h = S, base, U, gap, rediscover_s
         self.pt = sorted(c for c in pred if c.startswith("pt_"))
         self.ps = sorted(c for c in pred if c.startswith("ps_"))
         self.pn = sorted(c for c in pred if c.startswith("pn_"))
-        self.runs = [g.sort_values("w").reset_index(drop=True) for _, g in pred.groupby("run_id")]
+        self.all_runs, self.dropped = complete_runs(pred)
+        self.train_runs, self.test_runs = split_runs(self.all_runs, seed=seed)
+        self.runs = self.train_runs                       # episodes are drawn from these
         self.obs_dim = len(self.pt) + len(self.ps) + len(self.pn) + 1 + M
-        self.scale = np.maximum(U[:, -1].sum(0), 1e-9)   # all mechanisms at full intensity, per resource
+        # all mechanisms at full intensity, per resource (the larger of the two contexts)
+        self.scale = np.maximum(np.maximum(U["flight"][:, -1].sum(0), U["ground"][:, -1].sum(0)), 1e-9)
+        self._cache = {}
+        self._masks = {"flight": self.mask(True), "ground": self.mask(False)}
 
     def stop_p(self, m, l, t):
         if (m, l, t) in self.S:
@@ -116,12 +181,13 @@ class TraceEnv:
         return p
 
     def mask(self, flight):
-        """allowed levels per mechanism: in flight, no level whose measured C2 gap reaches the failsafe timeout"""
+        """allowed levels per mechanism: in flight, no Wi-Fi mechanism and no level whose C2 gap, measured in
+        flight, reaches the failsafe timeout"""
         mk = np.ones((M, L), dtype=bool)
         if flight:
             for i, m in enumerate(MECHS):
                 for j in range(1, L):
-                    if m in WIFI or self.gap[i, j] >= FS_GCS_TIMEOUT:
+                    if m in WIFI or self.gap["flight"][i, j] >= FS_GCS_TIMEOUT:
                         mk[i, j] = False
         return mk
 
@@ -129,34 +195,44 @@ class TraceEnv:
         self.g = self.runs[self.rng.randrange(len(self.runs))] if run is None else run
         self.t, self.lv = 0, np.zeros(M, dtype=int)
         self.path = self.g["path"].iloc[0].split(">")
-        self.flight = float(self.g["context"].iloc[0] == "flight")
-        self.alive, self.seen = {}, {}
+        self.ctx = "flight" if self.g["context"].iloc[0] == "flight" else "ground"
+        self.flight = float(self.ctx == "flight")
+        self.horizon = len(self.g) - 1                    # decisions per episode (the last window has no successor)
+        key = id(self.g)
+        if key not in self._cache:                        # numpy views of the run (pandas row access is slow)
+            self._cache[key] = (self.g[self.pt + self.ps + self.pn].to_numpy(np.float32),
+                                self.g["label"].to_numpy(), self.g["latest_step"].astype(int).to_numpy())
+        self._X, self._lab, self._ks = self._cache[key]
+        self._mk = self._masks[self.ctx]
+        # alive[k]: step k of the kill chain still succeeds; drawn[k][i]: stop probability of mechanism i already
+        # applied to step k (one draw per mechanism per step, at the highest level it was used at)
+        self.alive, self.drawn = {}, {}
         return self._obs()
 
     def _obs(self):
-        r = self.g.iloc[self.t]
-        return np.concatenate([r[self.pt].values, r[self.ps].values, r[self.pn].values, [self.flight],
-                               np.array(LEVELS)[self.lv]]).astype(np.float32)
+        return np.concatenate([self._X[self.t], [self.flight], LEVELS_A[self.lv]]).astype(np.float32)
 
     def step(self, lv):
-        lv = np.where(self.mask(self.flight)[np.arange(M), lv], lv, 0)
+        lv = np.where(self._mk[np.arange(M), lv], lv, 0)
         self.lv = lv
-        r = self.g.iloc[self.t]
-        tech, k = r["label"], int(r["latest_step"])
+        use = self.U[self.ctx][np.arange(M), lv].sum(0) / self.scale    # resource use, fraction of the maximum
+        self.t += 1                                        # the action acts on the NEXT window
+        tech, k = self._lab[self.t], int(self._ks[self.t])
         if tech != "benign" and k >= 0:
             if k not in self.alive:
                 self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)
-                self.seen[k] = set()
+                self.drawn[k] = np.zeros(M)
             for i in np.flatnonzero(lv > 0):
-                key = (MECHS[i], LEVELS[lv[i]])
-                if key not in self.seen[k]:
-                    self.seen[k].add(key)
-                    if self.rng.random() < self.stop_p(MECHS[i], LEVELS[lv[i]], tech):
+                p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
+                p0 = self.drawn[k][i]
+                if p > p0:
+                    # stopped at the higher level with probability p overall: the extra draw is conditional
+                    if self.alive[k] and self.rng.random() < (p - p0) / max(1e-9, 1 - p0):
                         self.alive[k] = False
-        use = self.U[np.arange(M), lv].sum(0) / self.scale            # resource use, fraction of the maximum
-        self.t += 1
-        done = self.t >= len(self.g)
-        breach = float(self.alive.get(len(self.path) - 1, False)) if done else 0.0
+                    self.drawn[k][i] = p
+        done = self.t >= self.horizon
+        # kill chain: the objective is reached only if every step succeeded
+        breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
         return (None if done else self._obs()), -breach, use, done, {"breach": breach}
 
 
@@ -182,12 +258,14 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
     return adv, adv + val[:len(rew)]
 
 
-def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=0.5):
+def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50):
+    """Returns the net, the per-iteration history and the shadow prices averaged over the last `avg_last`
+    iterations (the last iterate of a dual ascent oscillates)."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
     net = Net(env.obs_dim, K)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
-    lam, hist = np.zeros(K), []
+    lam, hist, lam_hist = np.zeros(K), [], []
     for it in range(iters):
         O, A, LP, R, C, D, MK = [], [], [], [], [], [], []
         br, use_ep = [], []
@@ -201,7 +279,9 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=0.5):
                     a = dist.sample()
                 o2, r, u, done, info = env.step(a.numpy())
                 O.append(o); A.append(a.numpy()); LP.append(float(dist.log_prob(a).sum())); MK.append(mk.numpy())
-                R.append(r); C.append(u); D.append(done)
+                # per-step cost u / horizon: its episode sum is the time-averaged use, the quantity the budget
+                # bounds, so lambda is in breach-probability per unit of (fraction of max) resource use
+                R.append(r); C.append(u / env.horizon); D.append(done)
                 u_sum += u; n += 1
                 o = o2
             br.append(info["breach"]); use_ep.append(u_sum / n)
@@ -215,8 +295,10 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=0.5):
         adv_r, ret_r = gae(R, V, D)
         adv_c, ret_c = gae(C, VC, D)
         use = np.mean(use_ep, 0)
-        lam = np.maximum(0.0, lam + eta * (use - budgets) / np.maximum(budgets, 1e-6))
-        adv = adv_r - (adv_c * lam).sum(1)
+        # dual ascent; the step does not depend on the budget, so shadow prices are comparable across budgets
+        lam = np.maximum(0.0, lam + eta * (use - budgets))
+        lam_hist.append(lam.copy())
+        adv = (adv_r - (adv_c * lam).sum(1)) / (1.0 + lam.sum())
         adv = torch.as_tensor((adv - adv.mean()) / (adv.std() + 1e-8))
         ret_r, ret_c = torch.as_tensor(ret_r), torch.as_tensor(ret_c)
         for _ in range(4):
@@ -233,33 +315,90 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=0.5):
                 opt.step()
         hist.append({"it": it, "breach": float(np.mean(br)), **{f"use_{k}": float(x) for k, x in zip(RESOURCES, use)},
                      **{f"lambda_{k}": float(x) for k, x in zip(RESOURCES, lam)}})
-    return net, hist, lam
+    return net, hist, np.mean(lam_hist[-avg_last:], 0)
 
 
-def evaluate(env, policy, reps=20, seed=123):
+def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
+    """Mean breach and resource use over `runs` (default: the held-out runs).  Common random numbers: episode
+    (run, rep) uses the same attacker / mechanism draws for every policy.  With `budgets`, each resource gets a
+    feasibility flag (mean use <= budget + tol)."""
     rng = np.random.default_rng(seed)
     out, lvl = [], []
-    for run in env.runs:
-        for _ in range(reps):
+    for ri, run in enumerate(env.test_runs if runs is None else runs):
+        for rep in range(reps):
+            env.rng.seed(seed * 100003 + ri * 1009 + rep)
             o, done, u, n, lv_sum = env.reset(run), False, np.zeros(len(RESOURCES)), 0, np.zeros(M)
             while not done:
                 o2, r, uu, done, info = env.step(policy(o, env, rng))
                 u += uu; n += 1; lv_sum += np.array(LEVELS)[env.lv]
                 o = o2
-            out.append({"scenario": run["scenario"].iloc[0], "breach": info["breach"], **dict(zip(RESOURCES, u / n))})
+            out.append({"scenario": run_scenario(run), "breach": info["breach"], **dict(zip(RESOURCES, u / n))})
             lvl.append(lv_sum / n)
     df = pd.DataFrame(out)
-    return {"breach": float(df.breach.mean()), "resource_use": {k: float(df[k].mean()) for k in RESOURCES},
-            "breach_by_scenario": df.groupby("scenario").breach.mean().round(3).to_dict(),
-            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist()))}
+    use = {k: float(df[k].mean()) for k in RESOURCES}
+    res = {"breach": float(df.breach.mean()), "resource_use": use, "n_episodes": int(len(df)),
+           "breach_by_scenario": df.groupby("scenario").breach.mean().round(3).to_dict(),
+           "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist()))}
+    if budgets is not None:
+        res["feasible"] = {k: bool(use[k] <= b + tol) for k, b in zip(RESOURCES, budgets)}
+        res["feasible_all"] = all(res["feasible"].values())
+    return res
 
 
-def const(level_idx):
-    return lambda o, env, rng: np.where(env.mask(env.flight)[np.arange(M), level_idx], level_idx, 0)
+def run_scenario(g):
+    s = g.loc[g["scenario"] != "none", "scenario"]
+    return s.iloc[0] if len(s) else g["path"].iloc[0]
+
+
+def static_policy(levels):
+    return lambda o, env, rng: np.where(env._mk[np.arange(M), levels], levels, 0)
+
+
+def best_static(env, budgets, reps=4):
+    """Best budget-feasible STATIC intensity vector (no CTI), by greedy search on the training runs: repeatedly
+    raise the one (mechanism, level) that lowers breach the most while all budgets still hold.  This is the
+    baseline a learned policy has to beat at the same budget."""
+    cur = np.zeros(M, dtype=int)
+    best = evaluate(env, static_policy(cur), runs=env.train_runs, reps=reps, budgets=budgets)
+    while True:
+        cand = None
+        for i in range(M):
+            for j in range(cur[i] + 1, L):
+                lv = cur.copy(); lv[i] = j
+                ev = evaluate(env, static_policy(lv), runs=env.train_runs, reps=reps, budgets=budgets)
+                if ev["feasible_all"] and ev["breach"] < (cand or best)["breach"] - 1e-9:
+                    cand, cand_lv = ev, lv
+        if cand is None:
+            return cur, best
+        cur, best = cand_lv, cand
+
+
+def threshold_policy(levels, pt_b):
+    """activate the given levels while the CTI says the current window is not benign"""
+    return lambda o, env, rng: static_policy(levels * int(o[pt_b] < 0.5))(o, env, rng)
 
 
 def export_numpy(net, path):
     Path(path).write_text(json.dumps({k: v.detach().numpy().tolist() for k, v in net.state_dict().items()}))
+
+
+def net_policy(net, greedy):
+    """greedy: argmax per mechanism (what the closed loop deploys); else sample the learned distribution (the
+    randomised policy the Lagrangian optimises: its constraint guarantee holds in expectation only)"""
+    def pol(o, env, rng):
+        with torch.no_grad():
+            logit = net(torch.as_tensor(o))[0]
+        logit = logit.masked_fill(~torch.as_tensor(env._mk), -1e9)
+        if greedy:
+            return logit.argmax(-1).numpy()
+        return torch.distributions.Categorical(logits=logit).sample().numpy()
+    return pol
+
+
+def mean_ci(v):
+    v = np.asarray(v, dtype=float)
+    h = 1.96 * v.std(ddof=1) / np.sqrt(len(v)) if len(v) > 1 else float("nan")
+    return {"mean": float(v.mean()), "ci95": float(h), "values": v.round(4).tolist()}
 
 
 def main():
@@ -273,46 +412,80 @@ def main():
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
     x = ap.parse_args()
+    torch.set_num_threads(1)                       # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
     pred = pd.read_csv(x.pred)
     S, base = load_effect(x.effect)
-    U, gap = load_resources(x.resources)
+    U, gap, measured_in = load_resources(x.resources)
     env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
-    rep = {"measured": {"resource_use_per_level": {m: {str(l): dict(zip(RESOURCES, U[i, j].round(5).tolist()))
-                                                      for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)},
-                        "c2_gap_s": {m: dict(zip(map(str, LEVELS), gap[i].round(2).tolist())) for i, m in enumerate(MECHS)},
+    corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
+    rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
+                                                           for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)}
+                                                   for c in CONTEXTS},
+                        # flight values: the closed loop builds its flight mask from this field
+                        "c2_gap_s": {m: dict(zip(map(str, LEVELS), gap["flight"][i].round(2).tolist()))
+                                     for i, m in enumerate(MECHS)},
+                        "c2_gap_s_ground": {m: dict(zip(map(str, LEVELS), gap["ground"][i].round(2).tolist()))
+                                            for i, m in enumerate(MECHS)},
+                        "measured_in_context": measured_in,
+                        "resource_correlation": {a: dict(zip(RESOURCES, np.nan_to_num(corr[i]).round(3).tolist()))
+                                                 for i, a in enumerate(RESOURCES)},
                         "max_use_all_mechanisms": dict(zip(RESOURCES, env.scale.tolist())),
                         "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
-           "rediscover_s": x.rediscover_s, "levels": LEVELS, "resources": RESOURCES}
-    net_i = np.array([L - 1 if m in NETWORK else 0 for m in MECHS])
+           "rediscover_s": x.rediscover_s, "levels": LEVELS, "resources": RESOURCES,
+           "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
+                    "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
+                    "dropped_incomplete": env.dropped},
+           "notes": ["decision after window t acts on window t+1",
+                     "breach = every kill-chain step succeeded; one stop draw per mechanism per step",
+                     "evaluation on held-out runs with common random numbers across policies",
+                     "with rediscover_s = None the moving-mechanism effect does not depend on intensity "
+                     "(the scripted attacker never re-discovers), so the lowest affordable level is optimal: "
+                     "intensity trade-offs are meaningful in the --rediscover-s runs",
+                     "shadow price = averaged lambda of the last 50 iterations, in breach probability per unit "
+                     "of time-averaged use (fraction of the all-mechanisms-at-max use)"]}
     pt_b = env.pt.index("pt_benign")
+    net_i = np.array([L - 1 if m in NETWORK else 0 for m in MECHS])
     rep["baselines"] = {
-        "no_mtd": evaluate(env, const(np.zeros(M, dtype=int))),
-        "static_all_0.5": evaluate(env, const(np.full(M, 1))),
-        "static_all_1.0": evaluate(env, const(np.full(M, L - 1))),
-        "static_network_1.0": evaluate(env, const(net_i)),
-        "threshold_rule_1.0": evaluate(env, lambda o, env, rng: const(np.full(M, (L - 1) * int(o[pt_b] < 0.5)))(o, env, rng))}
+        "no_mtd": evaluate(env, static_policy(np.zeros(M, dtype=int))),
+        "static_all_0.5": evaluate(env, static_policy(np.full(M, 1))),
+        "static_all_1.0": evaluate(env, static_policy(np.full(M, L - 1))),
+        "static_network_1.0": evaluate(env, static_policy(net_i)),
+        "threshold_rule_1.0": evaluate(env, threshold_policy(np.full(M, L - 1), pt_b))}
     rep["ppo"] = {}
     for frac in [float(v) for v in x.budgets.split(",")]:
+        B = np.full(len(RESOURCES), frac)
+        lv_s, _ = best_static(env, B)
+        best = {"levels": dict(zip(MECHS, np.array(LEVELS)[lv_s].tolist()))}
+        best["static"] = evaluate(env, static_policy(lv_s), budgets=B)
+        best["threshold"] = evaluate(env, threshold_policy(lv_s, pt_b), budgets=B)
+        rep["baselines"][f"best_feasible_static_f{frac}"] = best
         res = []
         for s in range(x.seeds):
             env.rng.seed(s)
-            net, hist, lam = train(env, np.full(len(RESOURCES), frac), iters=x.iters, seed=s)
-
-            def pol(o, env, rng, net=net):
-                logit = net(torch.as_tensor(o))[0].detach()
-                logit = logit.masked_fill(~torch.as_tensor(env.mask(env.flight)), -1e9)
-                return logit.argmax(-1).numpy()
-            ev = evaluate(env, pol)
-            ev["shadow_price"] = dict(zip(RESOURCES, lam.round(4).tolist()))
+            net, hist, lam = train(env, B, iters=x.iters, seed=s)
+            ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
+                  "greedy": evaluate(env, net_policy(net, True), budgets=B),
+                  "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),
+                  "shadow_price": dict(zip(RESOURCES, lam.round(4).tolist()))}
+            ev.update({k: ev["greedy"][k] for k in ("breach", "resource_use")})   # deployed policy, as before
             res.append(ev)
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
             export_numpy(net, out / f"policy_f{frac}_s{s}.json")
-        rep["ppo"][str(frac)] = {"seeds": res, "breach_mean": float(np.mean([r["breach"] for r in res])),
-                                 "resource_use_mean": {k: float(np.mean([r["resource_use"][k] for r in res])) for k in RESOURCES},
-                                 "shadow_price_mean": {k: float(np.mean([r["shadow_price"][k] for r in res])) for k in RESOURCES}}
-        print(frac, json.dumps(rep["ppo"][str(frac)]["breach_mean"]), flush=True)
+        rep["ppo"][str(frac)] = {
+            "seeds": res,
+            "breach_mean": float(np.mean([r["breach"] for r in res])),
+            "breach_stochastic": mean_ci([r["stochastic"]["breach"] for r in res]),
+            "breach_greedy": mean_ci([r["greedy"]["breach"] for r in res]),
+            "feasible_share_stochastic": float(np.mean([r["stochastic"]["feasible_all"] for r in res])),
+            "feasible_share_greedy": float(np.mean([r["greedy"]["feasible_all"] for r in res])),
+            "resource_use_mean": {k: float(np.mean([r["resource_use"][k] for r in res])) for k in RESOURCES},
+            "shadow_price": {k: mean_ci([r["shadow_price"][k] for r in res]) for k in RESOURCES},
+            "shadow_price_mean": {k: float(np.mean([r["shadow_price"][k] for r in res])) for k in RESOURCES},
+            "vs_best_feasible_static": float(np.mean([r["greedy"]["breach"] for r in res]) - best["static"]["breach"])}
+        print(frac, json.dumps({k: rep["ppo"][str(frac)][k] for k in ("breach_greedy", "feasible_share_greedy",
+                                                                       "vs_best_feasible_static")}), flush=True)
     rep["obs_layout"] = {"pt": env.pt, "ps": env.ps, "pn": env.pn,
                          "then": ["flight"] + [f"level_{m}" for m in MECHS], "levels": LEVELS}
     (out / "multi_mtd_ppo_report.json").write_text(json.dumps(rep, indent=1))

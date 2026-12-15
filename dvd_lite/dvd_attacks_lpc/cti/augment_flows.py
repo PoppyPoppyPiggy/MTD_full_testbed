@@ -30,7 +30,7 @@ from tifs.scenarios import SCENARIOS  # noqa: E402
 from tifs.taxonomy import STAGE  # noqa: E402
 
 META = {"run_id", "attack", "context", "w", "kind", "path", "step_i", "t_rel_attack", "label_time", "label",
-        "stage", "attacker_pkts", "scenario", "latest_step", "next_tech"}
+        "stage", "attacker_pkts", "scenario", "latest_step", "next_tech", "source_run"}
 
 
 def feature_cols(df: pd.DataFrame) -> List[str]:
@@ -96,7 +96,7 @@ def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0) -> pd.DataFra
         scen = usable[k % len(usable)]
         path = SCENARIOS[scen]["steps"]
         lead = b.benign_block(ctx, rng.randint(10, 25), rng)
-        lead["latest_step"], lead["next_tech"] = -1, "none"
+        lead["latest_step"], lead["next_tech"], lead["scenario"] = -1, "none", "none"
         parts = [lead]
         for i, tech in enumerate(path):
             nxt = path[i + 1] if i + 1 < len(path) else "END"
@@ -109,8 +109,9 @@ def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0) -> pd.DataFra
             parts += [seg, gap]
         f = pd.concat(parts, ignore_index=True)
         f = jitter(f, b.cols, nrng)
+        f["source_run"] = f["run_id"]                    # the single run each window was copied from
         f["run_id"], f["kind"], f["context"], f["attack"] = f"aug_{seed}_{k}", "aug", ctx, "campaign"
-        f["scenario"] = scen
+        f["scenario"] = np.where(f["latest_step"] < 0, "none", scen)   # nothing to identify before the attack
         f["path"] = ">".join(path)
         f["w"] = np.arange(len(f))
         f["stage"] = f["label"].map(STAGE)

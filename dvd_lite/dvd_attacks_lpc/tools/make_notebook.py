@@ -23,6 +23,10 @@ md("""
 Sections follow the pipeline order (`pipeline/README.md`). Every number is read from the run files or the result
 files of that step. Sections whose step has not produced output yet say so and are skipped.
 
+**This notebook does not train anything.** Training happens in pipeline steps 04 (CTI) and 07 (PPO); running the
+cells again picks up whatever those steps have written so far. `docs/ALGORITHM_REVIEW.md` lists what the algorithm
+review changed and what is still open.
+
 | step | section |
 |---|---|
 | 01-02 | 1. Data inventory, 2. Fixed scenarios, 3. A scenario run on a timeline |
@@ -213,14 +217,36 @@ md("## 5. CTI classifier (step 04)")
 code(r'''
 rep = jload(CTI_EVAL_DIR / "scenario_eval_report.json")
 if rep:
+    P = [p for p in rep if p.startswith(("P1", "P3"))]
     keys = ["n_windows", "tech_macroF1", "scenario_acc_after_attack_start", "next_top1", "next_top2",
-            "next_top1_at_branch_points", "time_to_identify_s_median", "never_identified_runs"]
-    display(pd.DataFrame({p: {k: rep[p].get(k) for k in keys} for p in rep if p.startswith(("P1", "P3"))}))
-    by = pd.DataFrame({p: rep[p]["scenario_acc_by_steps_seen"] for p in rep if p.startswith(("P1", "P3"))})
-    fig, ax = plt.subplots(figsize=(5.5, 3))
-    for i, c in enumerate(by.columns):
-        ax.plot(by.index.astype(int), by[c], marker="o", ms=8, color=PAL[i], label=c)
-    ax.set_xlabel("attack steps already seen"); ax.set_ylabel("scenario accuracy"); ax.set_ylim(0, 1.05); ax.legend()
+            "next_top1_at_branch_points"]
+    t = pd.DataFrame({p: {k: rep[p].get(k) for k in keys} for p in P})
+    for p in P:
+        tti = rep[p].get("time_to_identify_s") or {}
+        t.loc["time_to_identify_s_median", p] = tti.get("median")
+        t.loc["never_identified_runs (censored)", p] = tti.get("censored_runs")
+        for which in ("technique", "scenario"):
+            c = rep[p].get(f"calibration_{which}") or {}
+            for m in ("brier", "ece", "nll"):
+                t.loc[f"{which} {m}", p] = c.get(m)
+    display(t)
+    fig, ax = plt.subplots(1, 2, figsize=(11, 3.4))
+    for i, p in enumerate(P):
+        by = pd.Series(rep[p]["scenario_acc_by_steps_seen"]); by.index = by.index.astype(int)
+        ax[0].plot(by.index, by.values, marker="o", ms=8, color=PAL[i], label=f"{p} accuracy")
+        if "scenario_consistent_mass_by_steps_seen" in rep[p]:
+            cm = pd.Series(rep[p]["scenario_consistent_mass_by_steps_seen"]); cm.index = cm.index.astype(int)
+            ax[0].plot(cm.index, cm.values, ls=":", color=PAL[i], label=f"{p} mass on consistent set")
+        rel = np.array((rep[p].get("calibration_scenario") or {}).get("reliability") or [])
+        if len(rel):
+            ax[1].plot(rel[:, 0], rel[:, 1], marker="o", ms=8, color=PAL[i], label=p)
+    first = rep[P[0]].get("scenario_prefix_oracle_by_steps_seen")
+    if first:
+        o = pd.Series(first); o.index = o.index.astype(int)
+        ax[0].plot(o.index, o.values, color=INK2, lw=1.5, ls="--", label="prefix-oracle bound")
+    ax[0].set_xlabel("attack steps already seen"); ax[0].set_ylabel("scenario"); ax[0].set_ylim(0, 1.05); ax[0].legend(fontsize=7)
+    ax[1].plot([0, 1], [0, 1], color=INK2, lw=1, ls="--"); ax[1].set_xlabel("predicted probability (top scenario)")
+    ax[1].set_ylabel("observed accuracy"); ax[1].set_title("Reliability of P(scenario)"); ax[1].legend()
     plt.tight_layout(); plt.show()
 ''')
 
@@ -289,14 +315,33 @@ md("""
 
 Each resource k has a budget (a fraction of the all-mechanisms-at-maximum use). λ_k is the learned Lagrange
 multiplier: the marginal value of one more unit of resource k. If λ_k is 0, that budget is slack.
+
+All numbers are on **held-out runs** (never used in training), with the same random draws for every policy.
+A policy counts only if it is **feasible** (mean use ≤ budget for every resource). The bar to beat at each budget is
+the **best feasible static** intensity vector (no CTI), found by greedy search.
 """)
 code(r'''
 pr = jload(POLICY_DIR / "multi_mtd_ppo_report.json")
 if pr:
-    P = pd.DataFrame({b: {"breach": v["breach_mean"], **{f"use_{k}": x for k, x in v["resource_use_mean"].items()},
-                          **{f"lambda_{k}": x for k, x in v["shadow_price_mean"].items()}} for b, v in pr["ppo"].items()}).T
-    display(P)
-    display(pd.DataFrame({k: {"breach": v["breach"], **v["resource_use"]} for k, v in pr["baselines"].items()}).T)
+    rows = {}
+    for b, v in pr["ppo"].items():
+        g = v.get("breach_greedy") or {"mean": v["breach_mean"], "ci95": None}
+        rows[b] = {"breach (deployed, greedy)": g["mean"], "±95% CI": g.get("ci95"),
+                   "breach (stochastic)": (v.get("breach_stochastic") or {}).get("mean"),
+                   "feasible share of seeds": v.get("feasible_share_greedy"),
+                   "best feasible static": (pr["baselines"].get(f"best_feasible_static_f{b}") or {}).get("static", {}).get("breach"),
+                   "Δ vs best static": v.get("vs_best_feasible_static"),
+                   **{f"λ {k}": x for k, x in v["shadow_price_mean"].items()}}
+    display(pd.DataFrame(rows).T)
+    flat = {k: v for k, v in pr["baselines"].items() if "breach" in v}
+    display(pd.DataFrame({k: {"breach": v["breach"], **v["resource_use"]} for k, v in flat.items()}).T)
+    best = {k: v["levels"] for k, v in pr["baselines"].items() if k.startswith("best_feasible")}
+    if best:
+        display(pd.DataFrame(best))
+    if pr.get("notes"):
+        print("\n".join("- " + n for n in pr["notes"]))
+    if pr.get("runs"):
+        print({k: len(v) for k, v in pr["runs"].items()})
 ''')
 
 md("## 9. Closed loop (step 08)")
@@ -305,12 +350,18 @@ cl = runs(CLOSED_LOOP_DIR)
 if not cl:
     print("[not available yet] closed-loop runs")
 else:
+    n_all = len(cl)
+    cl = [m for m in cl if m.get("valid_run", True)]          # errors / unfinished attacker are not "defended"
+    print(f"{len(cl)} valid closed-loop runs of {n_all}")
     C = pd.DataFrame([{"run": m["run_id"], "scenario": m["scenario"], "policy": m["policy"], "context": m["context"],
                        "objective_reached": m.get("objective_reached"),
+                       "skipped_windows": sum(e.get("skipped_windows", 0) for e in m["mtd_log"]),
+                       "mtd_step_ms_p95": np.quantile([e.get("mtd_step_ms", 0) for e in m["mtd_log"]], 0.95) if m["mtd_log"] else None,
                        "mean_active": np.mean([len(e["applied"]) for e in m["mtd_log"]]) if m["mtd_log"] else 0,
                        "infer_ms_p95": np.quantile([e["infer_ms"] for e in m["mtd_log"]], 0.95) if m["mtd_log"] else None}
                       for m in cl])
-    display(C.groupby("policy")[["objective_reached", "mean_active", "infer_ms_p95"]].mean())
+    display(C.groupby("policy")[["objective_reached", "mean_active", "infer_ms_p95", "mtd_step_ms_p95",
+                                 "skipped_windows"]].mean())
     display(C.pivot_table(index="scenario", columns="policy", values="objective_reached", aggfunc="mean"))
     m = next((m for m in cl[::-1] if m["policy"] == "ppo" and m["mtd_log"]), None)
     if m:

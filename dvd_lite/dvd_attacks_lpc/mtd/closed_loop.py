@@ -43,11 +43,16 @@ from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa
 from train_eval_scenario import flow_features  # noqa: E402
 
 
+GRACE_S = 0.4                       # wait this long after a window closes before deciding on it
+
+
 class LiveCTI:
     def __init__(self, model_path):
         with open(model_path, "rb") as f:
             self.m = pickle.load(f)
         self.base = self.m["base"]
+        for k in ("m1", "m_s", "m_n"):          # one core: the capture threads and the testbed share this host
+            self.m[k].n_jobs = 1
 
     def infer(self, rows):
         df = pd.DataFrame(rows).reindex(columns=self.base).fillna(0.0)
@@ -86,7 +91,7 @@ class NumpyPolicy:
         return e / e.sum(1, keepdims=True)
 
 
-def live_capture(fz, lock, cmd, cap, stop_evt):
+def live_capture(fz, lock, cmd, cap, stop_evt, events=None):
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         for pkt in PcapReader(p.stdout):
@@ -94,15 +99,20 @@ def live_capture(fz, lock, cmd, cap, stop_evt):
                 fz.add(cap, pkt)
             if stop_evt.is_set():
                 break
-    except Exception:
-        pass
+    except Exception as e:                       # recorded: a dead capture zeroes that capture's features
+        if events is not None:
+            events.append({"t": time.time(), "capture": cap, "error": repr(e)})
     finally:
+        if events is not None and not stop_evt.is_set():
+            events.append({"t": time.time(), "capture": cap, "ended_early": True, "rc": p.poll()})
         p.terminate()
 
 
 def attacker_thread(scen, rng, meta, done_evt):
     try:
         run_steps(scen, rng, meta["steps"])
+    except Exception as e:                       # a failed attacker must not look like a defended run
+        meta["attacker_error"] = repr(e)
     finally:
         done_evt.set()
 
@@ -141,11 +151,13 @@ def run(a):
     t0 = time.time()
     meta["t_capture_start"] = t0
     fz, lock, stop_evt = Featurizer(t0), threading.Lock(), threading.Event()
+    meta["capture_events"] = []
     caps = [threading.Thread(target=live_capture, daemon=True, args=(
-                fz, lock, ["tcpdump", "-i", br, "-s", "512", "-U", "-w", "-"], "br", stop_evt)),
+                fz, lock, ["tcpdump", "-i", br, "-s", "512", "-U", "-w", "-"], "br", stop_evt,
+                meta["capture_events"])),
             threading.Thread(target=live_capture, daemon=True, args=(
                 fz, lock, ["nsenter", "-t", cc_pid(), "-n", "tcpdump", "-i", "wlan1", "-s", "512", "-U", "-w", "-"],
-                "wifi", stop_evt))]
+                "wifi", stop_evt, meta["capture_events"]))]
     for c in caps:
         c.start()
     time.sleep(20)                                         # pre-attack benign period
@@ -161,7 +173,7 @@ def run(a):
     try:
         while True:
             now = time.time()
-            w_last = int(now - t0) - 1                     # last fully elapsed 1 s window
+            w_last = int(now - t0 - GRACE_S) - 1           # last 1 s window closed >= GRACE_S ago (packets in flight)
             if w_last >= w_done:
                 with lock:
                     rows = [fz.row(w) for w in range(w_last + 1)]
@@ -174,19 +186,23 @@ def run(a):
                 elif a.policy == "static_all":
                     level = np.where(mask[:, -1], 1.0, 0.0)
                 elif a.policy == "static_network":
-                    level = np.array([1.0 if m in NETWORK else 0.0 for m in MECHS])
+                    level = np.where(mask[:, -1], [1.0 if m in NETWORK else 0.0 for m in MECHS], 0.0)
                 elif a.policy == "threshold":
                     level = np.where(mask[:, -1], float(pt.get("pt_benign", 1.0) < 0.5), 0.0)
                 else:
                     level = np.zeros(len(MECHS))
+                t_step = time.time()
                 applied = mm.step(level)
+                step_ms = round(1000 * (time.time() - t_step), 1)
                 active = np.array([applied.get(m, 0.0) for m in MECHS])
                 pr = level
                 top_t = max(pt, key=pt.get)[3:]
                 top_s = max(ps, key=ps.get)[3:]
                 top_n = max(pn, key=pn.get)[3:]
                 meta["mtd_log"].append({
-                    "t_rel": w_last + 1, "infer_ms": round(1000 * (time.time() - t_inf), 1),
+                    "t_rel": w_last + 1, "infer_ms": round(1000 * (t_step - t_inf), 1), "mtd_step_ms": step_ms,
+                    "skipped_windows": max(0, w_last - w_done),
+                    "pkts": {"br": rows[-1].get("br_pkts", 0), "wifi": rows[-1].get("wifi_pkts", 0)},
                     "cti_top": f"{top_t} | {top_s} {ps['ps_' + top_s]:.2f} | next {top_n}",
                     "cti": {"technique": top_t, "scenario": top_s, "p_scenario": ps["ps_" + top_s], "next": top_n},
                     "level_chosen": dict(zip(MECHS, np.round(pr, 3).tolist())),
@@ -199,9 +215,13 @@ def run(a):
             if post_until and time.time() > post_until:
                 break
             time.sleep(0.2)
+    except BaseException as e:
+        meta["error"] = repr(e)
+        raise
     finally:
+        mm.revert_all()                                    # first: never leave mechanisms on while waiting
         att.join(timeout=600)
-        mm.revert_all()
+        meta["attacker_alive_at_end"] = att.is_alive()
         stop_evt.set()
         stop(procs)
         meta["t_capture_end"] = time.time()
@@ -209,6 +229,9 @@ def run(a):
         meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
         meta["objective_complete_run"] = len(meta["steps"]) == len(SCENARIOS[a.scenario]["steps"])
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
+        # a run counts in the evaluation only if loop and attacker both ran to the end without errors
+        meta["valid_run"] = (meta["objective_complete_run"] and "error" not in meta and
+                             "attacker_error" not in meta and not meta["attacker_alive_at_end"])
         meta["mtd_actions"] = mm.log
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return meta

@@ -42,6 +42,7 @@ from tifs.testbed import ns, sh  # noqa: E402
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
 SERVICES = f"{MAV},{WEB},554,8554"
+STATIC = {"rate_limit", "src_quarantine", "mav_decoy"}     # intensity = strictness, not a move period
 CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_decoy": ("nat",),
           "web_port_hop": ("nat", "filter"), "rate_limit": ("filter",), "src_quarantine": ("filter",)}
 
@@ -115,8 +116,9 @@ class MultiMTD:
             port = random.randrange(20000, 60000)
             self._flush(mech)
             ns(CC, f"iptables -t nat -A {ch} -p tcp --dport {port} -j REDIRECT --to-ports {real}")
-            ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack ! --ctorigdstport {port} "
-                   f"-j REJECT --reject-with tcp-reset")
+            # only NEW connections are refused on the old port: sessions opened before the move keep working
+            ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
+                   f"! --ctorigdstport {port} -j REJECT --reject-with tcp-reset")
             self.param[mech] = port
             return self._rec(mech, "move", port=port, apply_s=round(time.time() - t0, 3))
         if mech == "mav_decoy":
@@ -124,7 +126,10 @@ class MultiMTD:
                 self.im._start_decoy()
                 self.im.state["decoy"] = True
             self._flush(mech)
-            ns(CC, f"iptables -t nat -A {ch} ! -i lo ! -s 10.13.0.4 -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
+            # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
+            for src in ALLOW:
+                ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
+            ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
             self.param[mech] = DECOY
             return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
         if mech == "rate_limit":
@@ -169,8 +174,12 @@ class MultiMTD:
             self.im.wifi_psk_rotate("1234567890", force=True)
         if mech == "wifi_chan_hop" and self.im.state["channel"] != 6:
             self.im.wifi_channel_hop(6, force=True)
+        note = {}
+        if mech == "fc_stream_div":
+            # no re-randomisation from now on; the last SR0_* rates stay until the SITL reset of the next run
+            note = {"note": "last stream rates persist until SITL reset"}
         self.param.pop(mech, None)
-        return self._rec(mech, "off", apply_s=round(time.time() - t0, 3))
+        return self._rec(mech, "off", apply_s=round(time.time() - t0, 3), **note)
 
     # ------------------------------------------------------------------ control step
     def step(self, a) -> Dict[str, float]:
@@ -180,14 +189,15 @@ class MultiMTD:
             ai = float(a[i])
             on = mech in self.active
             if (not on and ai > ON) or (on and ai > OFF):
-                if not on or now >= self.next_move.get(mech, 0):
-                    if on and mech in ("rate_limit", "src_quarantine", "mav_decoy") and \
-                            abs(ai - self.active[mech]) < 0.1:
-                        pass                                       # static mechanisms: nothing to re-randomise
-                    else:
-                        e = self._apply(mech, ai)
-                        if e["what"] == "refused":
+                if mech in STATIC:
+                    # static mechanisms have nothing to re-randomise: (re)apply only when switched on or when the
+                    # intensity changes, and do it at once (the active level is what the policy observes)
+                    if not on or abs(ai - self.active[mech]) >= 0.1:
+                        if self._apply(mech, ai)["what"] == "refused":
                             continue
+                elif not on or now >= self.next_move.get(mech, 0):
+                    if self._apply(mech, ai)["what"] == "refused":
+                        continue
                     self.next_move[mech] = now + period(ai)
                 self.active[mech] = ai
             elif on:
