@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Pipeline step 10 - execute notebooks/tifs_analysis.ipynb in a local kernel and export a single static HTML file
-(figures embedded; open from disk, no server, no port).  Also refreshes tools/build_report_html.py's report.
+(figures embedded; open from disk, no server, no port).  Also refreshes tools/build_report_html.py's report and,
+first, results/weight_validity.json (tools/weight_validity.py, section 11).
 
 Outputs: ~/tifs/results/tifs_analysis.html, ~/tifs/results/tifs_analysis.ipynb (executed copy)
 usage: build_notebook.py [--no-report]
@@ -27,8 +28,12 @@ SRC = ROOT / "notebooks" / "tifs_analysis.ipynb"
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-report", action="store_true")
+    ap.add_argument("--no-validity", action="store_true", help="skip tools/weight_validity.py")
     a = ap.parse_args()
     subprocess.run([sys.executable, str(ROOT / "tools" / "make_notebook.py")], check=True)
+    if not a.no_validity:          # weights / constants sensitivity (offline, reads recorded runs) for section 11
+        subprocess.run(["nice", "-n", "19", sys.executable, str(ROOT / "tools" / "weight_validity.py")],
+                       check=False, stdout=subprocess.DEVNULL)
     nb = nbformat.read(SRC, as_version=4)
     with tempfile.TemporaryDirectory() as tmp:
         # kernel channels over unix-domain sockets (IPC), so the build opens no network port at all

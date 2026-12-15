@@ -35,6 +35,7 @@ review changed and what is still open.
 | reward | 6. Reward formulation and the constant-action sweep |
 | 05-07 | 7. Measured MTD cost and effect, 8. Resource-constrained policy (shadow prices) |
 | 08-09 | 9. Closed loop, 10. Resilience |
+| 10 | 11. Validity of weights and constants |
 """)
 
 code(r'''
@@ -428,6 +429,64 @@ if res is not None and not res.empty:
     ax.set_ylim(-0.02, 1.08); ax.set_xlabel("time from first attack step (s)"); ax.set_ylabel("Q(t)")
     ax.legend(loc="lower left", ncol=3); ax.set_title("Mean performance curve (band: 5th-95th percentile of runs)")
     plt.tight_layout(); plt.show()
+''')
+
+md("""
+## 11. Validity of weights and constants
+
+`tools/weight_validity.py` (offline). Every weight or threshold is changed **one at a time**, everything else fixed.
+
+* **A. Reward weights.** Main effect of each reward weight on breach, cost and P(defence), from the reward sweep.
+  A weight is *decisive* when its effect is larger than the seed noise (2 × mean seed SD).
+* **B. Resilience constants.** The conclusion drawn from the resilience metrics is the **ranking of attacks** by
+  loss area. The test is whether that ranking survives the change (Spearman ρ against the default).
+* **C. Network constants.** Medians and the largest per-run change of PDV p95, jitter p95, loss and clock steps.
+
+The full list of constants, each with its basis (standard / measured / design choice), is in `docs/CONSTANTS_VALIDITY.md`.
+""")
+code(r'''
+wv = jload(RESULTS / "weight_validity.json")
+if not wv:
+    print("[not available yet] results/weight_validity.json")
+else:
+    rw = wv["reward_weights"]
+    if rw.get("available"):
+        rows = []
+        for fam, v in rw["families"].items():
+            for f, per in v["factors"].items():
+                for k, e in per.items():
+                    rows.append({"family": fam, "weight": f, "outcome": k, "effect (range)": e["range"],
+                                 "seed noise (2 SD)": e["seed_noise_2sd"], "decisive": e["decisive"],
+                                 "by level": e["by_level"]})
+        display(pd.DataFrame(rows))
+        base = pd.DataFrame(rw["baselines"]).T[["breach", "cost", "pdef"]]
+        fams = [f for f in rw["families"] if f.split("/")[0] in ("S1", "S2", "S3")]
+        cals = sorted({f.split("/")[1] for f in fams})
+        fig, ax = plt.subplots(1, len(cals), figsize=(5.5 * len(cals), 3.6), sharey=True)
+        ax = np.atleast_1d(ax)
+        for j, cal in enumerate(cals):
+            for i, fam in enumerate(("S1", "S2", "S3")):
+                t = pd.DataFrame(rw["families"].get(f"{fam}/{cal}", {}).get("table", []))
+                if len(t):
+                    ax[j].scatter(t.cost, t.breach, s=64, color=PAL[i], edgecolor="white", label=fam)
+            for name in ("no_mtd", "static", "heuristic"):
+                if f"{cal}/{name}" in base.index:
+                    b = base.loc[f"{cal}/{name}"]
+                    ax[j].scatter([b.cost], [b.breach], marker="s", s=48, color=INK2, edgecolor="white")
+                    ax[j].annotate(name, (b.cost, b.breach), xytext=(4, 4), textcoords="offset points", fontsize=8, color=INK2)
+            ax[j].set_title(f"calibration: {cal}"); ax[j].set_xlabel("MTD cost"); ax[j].legend()
+        ax[0].set_ylabel("breach rate")
+        fig.suptitle("Every weight setting of each reward family (one dot = one configuration, mean of seeds)")
+        plt.tight_layout(); plt.show()
+    rc = wv["resilience_constants"]
+    if rc.get("available"):
+        print(f"B. resilience constants: {rc['runs']} runs, default {rc['default']}")
+        display(pd.DataFrame(rc["variants"]).T)
+    nc = wv["network_constants"]
+    if nc.get("available"):
+        print(f"C. network constants: {len(nc['runs'])} runs, attack phase, default {nc['default']}")
+        display(pd.DataFrame({k: {f"{c} {s}": e[s] for c, e in v.items() for s in ("median_variant", "max_abs_change")}
+                              for k, v in nc["variants"].items()}).T)
 ''')
 
 nb = nbf.v4.new_notebook()
