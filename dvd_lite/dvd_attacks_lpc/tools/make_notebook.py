@@ -512,6 +512,72 @@ else:
                               for k, v in nc["variants"].items()}).T)
 ''')
 
+md("""
+## 12. C2 latency, jitter and loss (active probe + captures)
+
+From the 40-flow collection on, a probe in the GCS container (`cti/net_probe.py`) sends MAVLink TIMESYNC at 1 Hz and
+a read-only COMMAND_LONG every 30 s on the wired and the Wi-Fi path; the round-trip time is measured on one clock.
+Probe packets use fixed local ports and are left out of the defender's features and of the passive metrics
+(`tifs/netprobe.py`).  Passive metrics per run and phase come from the captures (`tifs/metrics/network.py`):
+heartbeat gaps, RFC 3550 jitter, RFC 5481 PDV, MAVLink sequence loss, throughput.  `results/net_probecheck.json`
+compares 3 runs with and 3 without the probe.
+""")
+code(r'''
+from tifs import netprobe
+NET_DIRS = [Path(str(SCENARIO_DIR).replace("cti_campaigns", d)) for d in ("cti_flows40", "cti_probecheck_on")]
+rtt = []
+for base in NET_DIRS:
+    for mf in sorted(base.glob("*/meta.json")) if base.exists() else []:
+        meta = json.loads(mf.read_text())
+        ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
+        for r in netprobe.read(mf.parent / "probe.jsonl"):
+            if r.get("kind") in ("timesync", "command_ack"):
+                ph = "pre" if not ta or r["t_send"] < ta else ("attack" if r["t_send"] < tb else "post")
+                rtt.append({"run": meta["run_id"], "path": r["path"], "kind": r["kind"], "phase": ph, "rtt_ms": r["rtt_ms"]})
+rtt = pd.DataFrame(rtt)
+if rtt.empty:
+    print("[not available yet] no probe data (the probe runs from the 40-flow collection on)")
+else:
+    ok = rtt[rtt.rtt_ms.notna()]
+    tab = ok.groupby(["path", "kind", "phase"]).rtt_ms.describe(percentiles=[.5, .95, .99])[["count", "50%", "95%", "99%", "max"]]
+    tab["loss_pct"] = rtt.groupby(["path", "kind", "phase"]).rtt_ms.apply(lambda s: 100 * s.isna().mean())
+    tab.columns = ["n", "p50 (ms)", "p95 (ms)", "p99 (ms)", "max (ms)", "loss (%)"]
+    display(tab.round(2))
+    fig, ax = plt.subplots(1, 2, figsize=(11, 3.6), sharey=True)
+    for k, path in enumerate(["wired", "wifi"]):
+        for j, ph in enumerate(["pre", "attack", "post"]):
+            x = np.sort(ok[(ok.path == path) & (ok.kind == "timesync") & (ok.phase == ph)].rtt_ms.to_numpy())
+            if x.size:
+                ax[k].step(x, np.arange(1, x.size + 1) / x.size, where="post", color=PAL[j],
+                           label=f"{ {'pre': 'before attack', 'attack': 'during attack', 'post': 'after attack'}[ph]} (n={x.size})")
+        ax[k].set_xlabel(f"TIMESYNC round-trip time, {'wired' if path == 'wired' else 'Wi-Fi C2'} path (ms)")
+        ax[k].legend(loc="lower right")
+    ax[0].set_ylabel("Cumulative fraction of probes")
+    plt.show()
+''')
+code(r'''
+rows = []
+for base in NET_DIRS + [CLOSED_LOOP_DIR]:
+    for f in sorted(base.glob("*/net_metrics.json")) if base.exists() else []:
+        nm = json.loads(f.read_text())
+        for ph, v in (nm.get("passive") or {}).items():
+            rows.append({"set": base.name, "phase": ph, **{k: v.get(k) for k in
+                         ("hb_gap_s_p95", "jitter_ms_p95", "pdv_ms_p95", "ipdv_ms_p95", "loss_pct", "wifi_kbps_mean")}})
+        if nm.get("defence_loop"):
+            rows.append({"set": base.name, "phase": "defence_loop", **nm["defence_loop"]})
+nmdf = pd.DataFrame(rows)
+if nmdf.empty:
+    print("[not available yet] run tools/net_metrics.py runs <dirs>")
+else:
+    print("Per-run p95 values, median over runs (passive metrics from the captures; defence loop from closed-loop runs)")
+    display(nmdf.groupby(["set", "phase"]).median(numeric_only=True).round(3))
+    pc = jload(RESULTS / "net_probecheck.json")
+    if pc:
+        print("Probe check:", "probe does not change the experiment" if pc["probe_ok"] else pc["reasons"])
+        display(pd.DataFrame({k: {m: pc[k][m] for m in ("runs", "steps", "steps_achieved", "hb_gap_s_max_per_run")}
+                              for k in ("probe_on", "probe_off")}))
+''')
+
 nb = nbf.v4.new_notebook()
 nb["cells"] = C
 nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}

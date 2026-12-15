@@ -19,6 +19,7 @@ PARAM = {"PARAM_REQUEST_LIST", "PARAM_REQUEST_READ", "PARAM_VALUE", "PARAM_SET"}
 STATUS = {"SYS_STATUS", "BATTERY_STATUS"}
 MAV_TYPE_GCS = 6
 FC_SRC = (1, 1)
+PROBE_PORTS = {47101, 47102}        # local ports of the latency probe (tifs/netprobe.py); its packets are skipped
 
 
 class FlowParser:
@@ -60,12 +61,14 @@ class Featurizer:
         if w < 0 or IP not in pkt:
             return
         ip, c, s = pkt[IP], self.W[w], self.sets[w]
+        l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
+        if l4 is not None and (l4.sport in PROBE_PORTS or l4.dport in PROBE_PORTS):
+            return                                              # measurement probe (tifs/netprobe.py), not traffic
         c[f"{cap}_pkts"] += 1
         c[f"{cap}_bytes"] += len(pkt)
         if ip.src == ATTACKER_IP and cap == "br":
             self.attacker_pkts[w] += 1
         s[f"{cap}_src"].add(ip.src)
-        l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
         if l4 is None:
             return
         s[f"{cap}_dport"].add(l4.dport)

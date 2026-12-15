@@ -29,7 +29,7 @@ import pandas as pd
 from scapy.all import IP, TCP, UDP, PcapReader, Raw
 
 from ..config import FS_GCS_TIMEOUT_S, GCS_UDP_PORT
-from ..features import FlowParser
+from ..features import PROBE_PORTS, FlowParser
 
 FC_SRC = (1, 1)
 REF_MSG = "ATTITUDE"
@@ -45,10 +45,12 @@ def read_capture(pcap: Path, cap: str) -> tuple[pd.DataFrame, pd.DataFrame]:
             columns=["t", "cap", "dport", "sys", "comp", "seq", "msg", "t_fc"])
     for pkt in PcapReader(str(pcap)):
         t = float(pkt.time)
+        l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
+        if l4 is not None and (l4.sport in PROBE_PORTS or l4.dport in PROBE_PORTS):
+            continue                                # latency probe traffic (tifs/netprobe.py) is not link load
         pk.append((t, cap, len(pkt)))
         if IP not in pkt or Raw not in pkt:
             continue
-        l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
         if l4 is None:
             continue
         data = bytes(pkt[Raw].load)

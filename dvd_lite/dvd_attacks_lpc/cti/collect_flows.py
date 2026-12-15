@@ -22,12 +22,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from tifs.config import ATTACKER_IP, DATA  # noqa: E402
+from tifs import netprobe  # noqa: E402
 from tifs.flow_graph import FLOWS  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import run_steps  # noqa: E402
 from tifs.testbed import fc_state, post, prepare, sh, start_captures, stop  # noqa: E402
 
 PRE_S, POST_S = 20, 15
+PROBE = True                                  # --probe off for the probe on/off check
+PROBE_CFG = {"script": "cti/net_probe.py", "where": "GCS container", "paths": ["wired", "wifi"], "timesync_hz": 1.0,
+             "command": "MAV_CMD_REQUEST_MESSAGE(AUTOPILOT_VERSION)", "command_every_s": 30.0, "timeout_s": 3.0,
+             "local_ports": [47101, 47102], "excluded_from_features": True}
 CONTEXTS = ["flight", "flight", "ground"]
 
 
@@ -42,6 +47,8 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
     meta["fc_initial"] = fc_state()
     procs, meta["bridge"] = start_captures(rdir)
     meta["t_capture_start"] = time.time()
+    meta["net_probe"] = dict(PROBE_CFG, enabled=PROBE)
+    probe = netprobe.start(rdir, PROBE_CFG["command_every_s"]) if PROBE else None
     logs = []
     live = threading.Event()
 
@@ -64,11 +71,16 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
         meta["error"] = repr(e)
     finally:
         live.set()
+        netprobe.stop(probe)
         stop(procs)
         meta["t_capture_end"] = time.time()
         (rdir / "attack.jsonl").write_text("".join(logs))
         meta["status"] = run_status(meta, len(steps))
         (rdir / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+        try:                                  # active-probe part now; the pcap part is added by tools/net_metrics.py
+            netprobe.write_run_metrics(rdir, meta, probe_cfg=meta["net_probe"])
+        except Exception as e:  # noqa: BLE001
+            print(f"net_metrics failed for {rid}: {e!r}", flush=True)
     return meta
 
 
@@ -92,14 +104,18 @@ def main():
     ap.add_argument("--flows", default=",".join(FLOWS))
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--rep-start", type=int, default=0)
+    ap.add_argument("--probe", choices=["on", "off"], default="on")
     a = ap.parse_args()
+    global PROBE
+    PROBE = a.probe == "on"
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     failed_dir = Path(f"{out}_failed_{time.strftime('%Y%m%d')}")
     sh(f"docker cp {HERE / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
     flows = a.flows.split(",")
     plan = []
-    for r in range(a.reps):
+    for r in range(a.rep_start, a.rep_start + a.reps):
         order = flows[:]
         random.Random(a.seed * 100 + r).shuffle(order)
         plan += [(f, CONTEXTS[r % len(CONTEXTS)], r) for f in order]

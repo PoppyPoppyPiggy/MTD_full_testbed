@@ -197,6 +197,12 @@ def current_run():
         r.update({k: m.get(k) for k in ("flow", "scenario", "context", "path", "policy", "t_capture_start", "status")})
         r["steps"] = [{k: s.get(k) for k in ("i", "technique", "t_start", "t_end", "status", "achieved")}
                       for s in m.get("steps", [])]
+    if not r.get("path"):                    # closed-loop run under way: meta.json is written at its end
+        mm = re.match(r"\d{8}T\d{6}_(SC\d_\w+?)_(flight|ground)_(\w+)_r\d+$", d.name)
+        if mm:
+            from tifs.scenarios import SCENARIOS
+            r.update(scenario=mm.group(1), context=mm.group(2), policy=mm.group(3),
+                     path=SCENARIOS.get(mm.group(1), {}).get("steps"), t_capture_start=d.stat().st_ctime)
     if (d / "mtd_actions.jsonl").exists():
         r["mtd_events"] = [json.loads(x) for x in read(d / "mtd_actions.jsonl").splitlines()[-400:] if x.strip()]
     return r
@@ -225,6 +231,56 @@ def network():
     return [{"mech": m, "level": lv, "context": c, "c2_gap_s": float(np.mean([x["c2_gap_s"] for x in v])),
              "legit_unavail": float(np.mean([x.get("legit_unavail", 0) for x in v])), "n": len(v)}
             for (m, lv, c), v in sorted(agg.items())]
+
+
+def latency(max_runs=60):
+    """active-probe RTTs of the most recent runs (and the run under way), split by path and phase"""
+    dirs = []
+    for base in (DATA / "cti_flows40", DATA / "cti_probecheck_on"):
+        if base.exists():
+            dirs += [p for p in base.iterdir() if (p / "probe.jsonl").exists()]
+    dirs = sorted(dirs, key=lambda p: p.stat().st_mtime)[-max_runs:]
+    samples = {}
+    loss = {}
+    for d in dirs:
+        try:
+            m = json.loads((d / ("meta.json" if (d / "meta.json").exists() else "progress.json")).read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        st = m.get("steps") or []
+        ta = m.get("t_attack_start") or (st[0]["t_start"] if st else None)
+        tb = m.get("t_attack_end") or (st[-1]["t_end"] if st and len(st) == len(m.get("path") or [])
+                                       and (d / "meta.json").exists() else None)
+        for ln in read(d / "probe.jsonl").splitlines():
+            try:
+                r = json.loads(ln)
+            except Exception:  # noqa: BLE001
+                continue
+            if r.get("kind") not in ("timesync", "command_ack"):
+                continue
+            t = r["t_send"]
+            ph = "pre" if ta is None or t < ta else ("attack" if tb is None or t < tb else "post")
+            key = (r["path"], r["kind"], ph)
+            loss.setdefault(key, [0, 0])
+            loss[key][0] += 1
+            if r["rtt_ms"] is None:
+                loss[key][1] += 1
+            else:
+                samples.setdefault(key, []).append(r["rtt_ms"])
+    table = []
+    for key in sorted(loss):
+        x = np.array(samples.get(key, []), float)
+        j = 0.0
+        for dd in np.diff(x):
+            j += (abs(dd) - j) / 16
+        table.append({"path": key[0], "kind": key[1], "phase": key[2], "n": int(x.size),
+                      "p50": float(np.percentile(x, 50)) if x.size else None,
+                      "p95": float(np.percentile(x, 95)) if x.size else None,
+                      "p99": float(np.percentile(x, 99)) if x.size else None,
+                      "jitter_ms": round(j, 3) if x.size > 1 else None,
+                      "loss_pct": round(100 * loss[key][1] / loss[key][0], 2)})
+    ts = {f"{p}|{ph}": v[-5000:] for (p, k, ph), v in samples.items() if k == "timesync"}
+    return {"runs": len(dirs), "table": table, "timesync": ts}
 
 
 def gpu(prev):
@@ -308,7 +364,7 @@ def logs():
 def collect(prev=None):
     return {"t": time.time(), "t_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
             "pipelines": [stage_mtd5(), stage_flows40(), *stage_gpu_eval()], "current_run": current_run(),
-            "last_closed_loop": last_closed_loop(), "network": network(), "gpu": gpu((prev or {}).get("gpu")),
+            "last_closed_loop": last_closed_loop(), "network": network(), "latency": latency(), "gpu": gpu((prev or {}).get("gpu")),
             "training": training(), "identification": identification(), "logs": logs()}
 
 
@@ -396,6 +452,41 @@ def fig_network(st):
     S.panel(axs[0], "a")
     S.panel(axs[1], "b")
     return svg(fig)
+
+
+def fig_latency(st):
+    """ECDF of the TIMESYNC round-trip time GCS -> FC -> GCS per path, before vs during the attack"""
+    ts = (st.get("latency") or {}).get("timesync") or {}
+    if not ts:
+        return None
+    fig, axs = S.figure("double", 0.32, 1, 2)
+    for ax, path, letter in ((axs[0], "wired", "a"), (axs[1], "wifi", "b")):
+        for ph, col, ls in (("pre", S.OKABE_ITO[0], "-"), ("attack", S.OKABE_ITO[1], "-"), ("post", S.GREY, ":")):
+            x = np.sort(np.array(ts.get(f"{path}|{ph}", []), float))
+            if x.size:
+                ax.step(x, np.arange(1, x.size + 1) / x.size, where="post", color=col, ls=ls,
+                        label=f"{ {'pre': 'before attack', 'attack': 'during attack', 'post': 'after attack'}[ph]} (n={x.size})")
+        ax.set_ylim(0, 1.01)
+        ax.grid(True)
+        S.label(ax, f"Round-trip time, {'wired' if path == 'wired' else 'Wi-Fi C2'} path (ms)",
+                "Cumulative fraction of probes" if path == "wired" else "")
+        ax.legend(loc="lower right")
+        S.panel(ax, letter)
+    return svg(fig)
+
+
+def latency_table(st):
+    t = (st.get("latency") or {}).get("table") or []
+    if not t:
+        return ""
+    f = lambda v: "-" if v is None else f"{v:.1f}"  # noqa: E731
+    rows = "".join(f"<tr><td>{esc(r['path'])}</td><td>{esc(r['kind'])}</td><td>{esc(r['phase'])}</td>"
+                   f"<td class='num'>{r['n']}</td><td class='num'>{f(r['p50'])}</td><td class='num'>{f(r['p95'])}</td>"
+                   f"<td class='num'>{f(r['p99'])}</td><td class='num'>{f(r['jitter_ms'])}</td>"
+                   f"<td class='num'>{r['loss_pct']:.1f}</td></tr>" for r in t)
+    return ("<table><tr><th>Path</th><th>Probe</th><th>Phase</th><th class='num'>n</th><th class='num'>RTT p50 (ms)</th>"
+            "<th class='num'>p95 (ms)</th><th class='num'>p99 (ms)</th><th class='num'>Jitter RFC 3550 (ms)</th>"
+            f"<th class='num'>Loss (%)</th></tr>{rows}</table>")
 
 
 def fig_gpu(st):
@@ -589,10 +680,20 @@ def render(st, refresh):
             "of MTD pipeline 5.</p>", fn=fig_mtd,
             caption=("MTD mechanism levels per second.", "Colour: level applied (0 = off, 1 = strongest). Mechanisms "
                      "refused in flight stay at 0.") if f else None)
+    fl = fig_latency(st)
+    lat = st.get("latency") or {}
+    pg.cell("C2 latency and jitter", "Active probe from the GCS (cti/net_probe.py): MAVLink TIMESYNC at 1 Hz and a "
+            "read-only COMMAND_LONG every 30 s on the wired and the Wi-Fi path; probe packets are excluded from the "
+            "defender's features and the passive link metrics." + (f" Probe data from {lat.get('runs')} runs." if lat.get("runs") else ""),
+            (f"<figure>{fl}</figure>" if fl else "<p class='empty'>No probe data yet - the probe runs with the probe "
+             "check and the 40-flow collection, after MTD pipeline 5.</p>") + latency_table(st), fn=fig_latency,
+            caption=("Round-trip time GCS -> flight controller -> GCS.", "Empirical cumulative distribution of TIMESYNC "
+                     "round-trip times; a, wired path; b, Wi-Fi C2 path. Table: per path, probe and phase, p50/p95/p99 "
+                     "(ms), RFC 3550 jitter of successive RTTs and the share of unanswered probes.") if fl else None)
     f = fig_network(st)
     pg.cell("Network cost of each mechanism", "Measured once per mechanism and level while the vehicle flies "
-            "(step 05, no test traffic during collection). The testbed records the C2 heartbeat gap and "
-            "service availability; it does not send latency probes.", f"<figure>{f}</figure>" if f else
+            "(step 05). Longest C2 heartbeat gap and service availability per MTD mechanism.",
+            f"<figure>{f}</figure>" if f else
             "<p class='empty'>mtd_resource_costs.json not found.</p>", fn=fig_network,
             caption=("Resource cost per MTD mechanism (flight).", "a, longest gap between FC heartbeats at the GCS "
                      "(dashed: 1 s heartbeat period). b, share of legitimate service requests that failed. "
