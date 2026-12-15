@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "cti"), str(ROOT / "mtd_internal")]
 from build_windows import Featurizer  # noqa: E402
 from campaign_graph import STAGE  # noqa: E402
-from collect_campaigns import DEFAULT_RATE, fc_state, parse_events  # noqa: E402
+from collect_campaigns import DEFAULT_RATE, env_flags, fc_state, learned_endpoints, parse_events  # noqa: E402
 from collect_dvd_dataset import bridge_iface, cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 from multi_mtd import MECHS, MultiMTD  # noqa: E402
 from scenarios import SCENARIOS  # noqa: E402
@@ -44,7 +44,7 @@ from train_eval_scenario import flow_features  # noqa: E402
 RES = Path("/home/user/tifs/results")
 OUT = Path("/home/user/tifs/data/mtd_closed_loop")
 NETWORK = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
-INTENSITY_ON = 0.75                     # re-randomisation period 70 s while a mechanism is on (multi_mtd.period)
+LEVELS = [0.0, 0.5, 0.75, 1.0]          # intensity levels (multi_mtd_ppo.LEVELS); 0 = off
 
 
 class LiveCTI:
@@ -79,11 +79,15 @@ class NumpyPolicy:
         return np.array([pt.get(k, 0.0) for k in L["pt"]] + [ps.get(k, 0.0) for k in L["ps"]] +
                         [pn.get(k, 0.0) for k in L["pn"]] + [flight] + list(active), dtype=float)
 
-    def probs(self, o):
+    def level_probs(self, o, mask):
+        """per mechanism: probability of each intensity level (masked: levels the drone may not afford)"""
         z = o
         for w, b in self.W:
             z = np.tanh(w @ z + b)
-        return 1 / (1 + np.exp(-(self.out[0] @ z + self.out[1])))
+        lg = (self.out[0] @ z + self.out[1]).reshape(len(MECHS), -1)
+        lg = np.where(mask, lg, -1e9)
+        e = np.exp(lg - lg.max(1, keepdims=True))
+        return e / e.sum(1, keepdims=True)
 
 
 def live_capture(fz, lock, cmd, cap, stop_evt):
@@ -102,15 +106,19 @@ def live_capture(fz, lock, cmd, cap, stop_evt):
 
 def attacker_thread(scen, rng, meta, done_evt):
     steps = SCENARIOS[scen]["steps"]
+    known = {}
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
         before = fc_state() if STAGE[tech] in ("MANIP", "IMPACT") else None
         t_s = time.time()
-        r = sh(f"docker exec -e ATT_WORDLIST=dvd attacker python3 /tmp/attack_lib.py {tech} --duration {dur:.1f} "
-               f"--rate {rate:.3f}", timeout=dur + 240)
+        r = sh(f"docker exec -e ATT_WORDLIST=dvd {env_flags(known)} attacker python3 /tmp/attack_lib.py {tech} "
+               f"--duration {dur:.1f} --rate {rate:.3f}", timeout=dur + 240)
         st = {"i": i, "technique": tech, "stage": STAGE[tech], "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
-              "t_start": t_s, "t_end": time.time(), "rc": r.returncode, "attacker_log": parse_events(r.stdout)}
+              "t_start": t_s, "t_end": time.time(), "rc": r.returncode, "attacker_endpoints": known,
+              "attacker_log": parse_events(r.stdout)}
+        if tech == "recon_scan":
+            known = learned_endpoints(st["attacker_log"], known)
         if before is not None:
             after = fc_state()
             st["ground_truth"] = {"fc_before": before, "fc_after": after,
@@ -155,6 +163,16 @@ def run(a):
     att.start()
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
+    # levels the drone may use: in flight none whose measured C2 gap reaches FS_GCS_TIMEOUT, no Wi-Fi moves
+    mask = np.ones((len(MECHS), len(LEVELS)), dtype=bool)
+    rc = RES / "multi_mtd" / "multi_mtd_ppo_report.json"
+    gaps = json.loads(rc.read_text())["measured"]["c2_gap_s"] if rc.exists() else {}
+    if flight:
+        for i, m in enumerate(MECHS):
+            for j, l in enumerate(LEVELS[1:], start=1):
+                if m.startswith("wifi_") or (gaps.get(m, {}).get(str(l)) or 0) >= 5.0:
+                    mask[i, j] = False
+    meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     w_done, post_until = 0, None
     try:
         while True:
@@ -165,19 +183,21 @@ def run(a):
                     rows = [fz.row(w) for w in range(w_last + 1)]
                 t_inf = time.time()
                 pt, ps, pn = cti.infer(rows)
+                lv_probs = None
                 if a.policy == "ppo":
-                    pr = pol.probs(pol.obs(pt, ps, pn, flight, active))
+                    lv_probs = pol.level_probs(pol.obs(pt, ps, pn, flight, active), mask)
+                    level = np.array(LEVELS)[lv_probs.argmax(1)]
                 elif a.policy == "static_all":
-                    pr = np.ones(len(MECHS))
+                    level = np.where(mask[:, -1], 1.0, 0.0)
                 elif a.policy == "static_network":
-                    pr = np.array([float(m in NETWORK) for m in MECHS])
+                    level = np.array([1.0 if m in NETWORK else 0.0 for m in MECHS])
                 elif a.policy == "threshold":
-                    pr = np.full(len(MECHS), float(pt.get("pt_benign", 1.0) < 0.5))
+                    level = np.where(mask[:, -1], float(pt.get("pt_benign", 1.0) < 0.5), 0.0)
                 else:
-                    pr = np.zeros(len(MECHS))
-                on = (pr > 0.5).astype(float)
-                applied = mm.step(on * INTENSITY_ON)
-                active = np.array([float(m in applied) for m in MECHS])
+                    level = np.zeros(len(MECHS))
+                applied = mm.step(level)
+                active = np.array([applied.get(m, 0.0) for m in MECHS])
+                pr = level
                 top_t = max(pt, key=pt.get)[3:]
                 top_s = max(ps, key=ps.get)[3:]
                 top_n = max(pn, key=pn.get)[3:]
@@ -185,7 +205,10 @@ def run(a):
                     "t_rel": w_last + 1, "infer_ms": round(1000 * (time.time() - t_inf), 1),
                     "cti_top": f"{top_t} | {top_s} {ps['ps_' + top_s]:.2f} | next {top_n}",
                     "cti": {"technique": top_t, "scenario": top_s, "p_scenario": ps["ps_" + top_s], "next": top_n},
-                    "mech_prob": dict(zip(MECHS, np.round(pr, 3).tolist())), "applied": applied})
+                    "level_chosen": dict(zip(MECHS, np.round(pr, 3).tolist())),
+                    "level_probs": None if lv_probs is None else
+                    {m: dict(zip(map(str, LEVELS), np.round(p, 3).tolist())) for m, p in zip(MECHS, lv_probs)},
+                    "applied": applied})
                 w_done = w_last + 1
             if done.is_set() and post_until is None:
                 post_until = time.time() + 15

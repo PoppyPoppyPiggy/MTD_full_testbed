@@ -68,6 +68,25 @@ def parse_events(stdout: str):
     return out
 
 
+def learned_endpoints(log, known):
+    """The scripted attacker targets what its recon found: a host with 5760 open -> MAVLink endpoint, a host with
+    3000 open -> web UI.  If recon finds nothing new (e.g. the port moved), the last known endpoint is kept.
+    This is why MTD timing / intensity matters: a move AFTER recon makes the learned endpoint stale."""
+    known = dict(known)
+    for host, ports in (log.get("open_ports") or {}).items():
+        if not host.startswith("10.13.0.") or host in ("10.13.0.2", "10.13.0.4", "10.13.0.5", "10.13.0.240"):
+            continue
+        if 5760 in ports:
+            known["ATT_ROUTER"] = f"tcp:{host}:5760"
+        if 3000 in ports:
+            known["ATT_WEB"] = f"http://{host}:3000/login"
+    return known
+
+
+def env_flags(known):
+    return " ".join(f"-e {k}={v}" for k, v in known.items())
+
+
 def run_scenario(out: Path, rid: str, scen: str, context: str, rng: random.Random):
     steps = SCENARIOS[scen]["steps"]
     rdir = out / rid
@@ -81,19 +100,22 @@ def run_scenario(out: Path, rid: str, scen: str, context: str, rng: random.Rando
     meta["bridge"], meta["t_capture_start"] = br, time.time()
     time.sleep(PRE_S)
     logs = []
+    known = {}
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
         fc_before = fc_state() if STAGE[tech] in ("MANIP", "IMPACT") else None
         t_s = time.time()
-        r = sh(f"docker exec -e ATT_WORDLIST=dvd attacker python3 /tmp/attack_lib.py {tech} --duration {dur:.1f} "
-               f"--rate {rate:.3f}", timeout=dur + 240)
+        r = sh(f"docker exec -e ATT_WORDLIST=dvd {env_flags(known)} attacker python3 /tmp/attack_lib.py {tech} "
+               f"--duration {dur:.1f} --rate {rate:.3f}", timeout=dur + 240)
         t_e = time.time()
         logs.append(r.stdout)
         st = {"i": i, "technique": tech, "stage": STAGE[tech],
               "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
               "t_start": t_s, "t_end": t_e, "dur_req": round(dur, 1), "rate": round(rate, 3), "rc": r.returncode,
-              "attacker_log": parse_events(r.stdout)}
+              "attacker_endpoints": known, "attacker_log": parse_events(r.stdout)}
+        if tech == "recon_scan":
+            known = learned_endpoints(st["attacker_log"], known)
         if fc_before is not None:
             fc_after = fc_state()
             st["ground_truth"] = {"fc_before": fc_before, "fc_after": fc_after,

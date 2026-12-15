@@ -20,7 +20,7 @@ import time
 import os
 
 ROUTER = os.environ.get("ATT_ROUTER", "tcp:10.13.0.3:5760")     # the attacker's CURRENT belief of the endpoint
-CC_WEB = "http://10.13.0.3:3000/login"
+CC_WEB = os.environ.get("ATT_WEB", "http://10.13.0.3:3000/login")   # endpoint learned in recon (or default)
 COPTER_MODES = {"LAND": 9, "RTL": 6, "LOITER": 5, "GUIDED": 4, "AUTO": 3}
 
 

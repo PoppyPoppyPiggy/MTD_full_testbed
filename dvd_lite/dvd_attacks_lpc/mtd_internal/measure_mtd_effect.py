@@ -95,8 +95,9 @@ def legit_probe(ip="10.13.0.3", mp=5760, wp=3000):
 
 def one(mm: MultiMTD, mech, tech, ctx):
     a = [0.0] * len(MECHS)
-    if mech != "none":
-        a[MECHS.index(mech)] = 1.0
+    name, _, lvl = mech.partition("@")              # "rate_limit@0.5" = mechanism at intensity 0.5
+    if name != "none":
+        a[MECHS.index(name)] = float(lvl) if lvl else 1.0
     gt_before = fc_state() if STAGE[tech] in ("MANIP", "IMPACT") else None
     store = {}
     dur = DUR.get(tech, 15)
@@ -144,7 +145,7 @@ def main():
     for i, (mech, tech, k) in enumerate(plan):
         if (mech, tech, k) in done:
             continue
-        ctx = "ground" if mech in ("wifi_psk_rot", "wifi_chan_hop") else "flight"
+        ctx = "ground" if mech.split("@")[0] in ("wifi_psk_rot", "wifi_chan_hop") else "flight"
         prep = prepare(ctx, {})
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()

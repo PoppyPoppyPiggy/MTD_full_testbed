@@ -1,33 +1,43 @@
 #!/usr/bin/env python3
 """
-PPO for concurrent multi-mechanism MTD, trained in a trace-driven environment built ONLY from measurements.
+MTD intensity as resource-constrained optimisation on a drone, solved with multi-constraint Lagrangian PPO.
+Everything the environment uses is measured on the testbed; nothing is a hand-set weight.
 
-Policy: pi(a|s) = prod_i Bernoulli(a_i ; sigma(f_i(s))),  a in {0,1}^M  (M = 9 mechanisms of mtd_internal/multi_mtd.py)
-  - every mechanism has its own on/off probability; any subset can be active at once (no single choice).
-  - sigma(f_i(s)) is reported per mechanism and per second -> "why mechanism i was on at t" is read directly
-    from the CTI inputs that moved it (see explain() below: gradient x input attribution).
+Problem
+  The drone has limited resources: companion-computer (CC) CPU, C2 link capacity, C2 continuity (the autopilot's
+  GCS failsafe fires after FS_GCS_TIMEOUT = 5 s of silence), autopilot parameter-write load, and availability
+  of the published endpoints to legitimate operator tools.  Every MTD mechanism, at every intensity, consumes
+  some of each.  The defender chooses, every second, an intensity level for EVERY mechanism at once:
 
-State s_t (all from the CTI classifier, out-of-fold, real scenario runs; nothing hand-set):
-  P(technique_t) [stage-1], P(scenario | run so far), P(next technique | run so far), flight flag, active set.
+      max_pi   - P(objective of the running scenario is reached)
+      s.t.     E[ mean_t u_k(a_t) ] <= B_k      for each resource k           (soft, Lagrangian)
+               c2_gap(a_t) < FS_GCS_TIMEOUT    in flight                      (hard, action mask)
 
-Environment dynamics (trace-driven):
-  - episodes replay real scenario runs second by second (cti_scenario_eval/P3_predictions.csv);
-  - the attacker follows its fixed scenario; step k with technique t succeeds unless a mechanism that is active
-    while t runs stops it; the stop probability comes from the measured effect matrix
-    (results/mtd_effect_matrix.json):  P(t achieves | m active) / P(t achieves | no MTD);
-  - breach = the scenario's final step succeeds  (its objective is reached; ground truth = FC state change);
-  - cost c_t = sum over active mechanisms of measured side effects:
-        legit-service unavailability (operator probe on the published endpoints, 0..1)
-      + C2 heartbeat gap above the no-MTD reference, in units of FS_GCS_TIMEOUT (5 s, ArduPilot default)
-      + Wi-Fi mechanisms refused in flight (no effect, no cost).
-Reward / constraint (CMDP, Lagrangian PPO): maximise -breach subject to E[sum_t c_t] / T <= d.
-The only free constant is the budget d; results are reported over d (Pareto front), not for one tuned value.
+  a_t = (l_1 .. l_M), l_i in LEVELS = {0 (off), 0.5, 0.75, 1.0}; policy = product of independent categoricals,
+  so any combination of mechanisms and intensities can be active together (no single choice).
+  The Lagrange multiplier lambda_k of resource k is its SHADOW PRICE: how much breach probability one more unit
+  of that resource would buy.  Reported per budget setting -> which resource is the binding constraint.
 
-Baselines evaluated on the same traces: no MTD, static all-on, static network-only, threshold rule
-(all mechanisms on while P(benign) < 0.5).
+Measured inputs
+  results/mtd_resource_costs.json   (mtd_internal/measure_mtd_resources.py)  u_k(m, level) per resource,
+                                    minus the no-MTD reference; additive over mechanisms
+  results/mtd_effect_matrix.json    (mtd_internal/measure_mtd_effect.py)     P(t achieves | m at level) vs no MTD
+  results/cti_scenario_eval/P3_predictions.csv  out-of-fold CTI outputs on real scenario runs (the state)
+
+Intensity -> effect
+  Static mechanisms (rate_limit strictness, quarantine, decoy): stop probability measured per level
+  ("rate_limit@0.5" rows) where available, else the level-1.0 value.
+  Moving mechanisms (address / port / PSK / channel / stream re-randomisation): intensity sets the period
+  T(l) = 220 - 200 l seconds.  An attacker that re-discovers the asset every h seconds is stopped only if a move
+  happens between its discovery and its use: P = 1 - exp(-h / T(l)).  The scripted DVD attacker never
+  re-discovers moved endpoints (its recon covers the published ports only), i.e. h = inf: any activation stops it
+  and intensity buys nothing but cost.  --rediscover-s h evaluates attackers that do re-discover.
+
+Budgets B_k are fractions of what every mechanism at full intensity consumes (measured), reported as a grid.
 
 usage (system python with torch):
-  multi_mtd_ppo.py --pred P3_predictions.csv --effect mtd_effect_matrix.json --out DIR [--budgets 0.02,0.05,0.1]
+  multi_mtd_ppo.py --pred P3.csv --effect effect.json --resources resources.json --out DIR
+                   [--budgets 0.1,0.25,0.5] [--rediscover-s 60]
 """
 import argparse
 import json
@@ -43,108 +53,133 @@ import torch.nn as nn
 MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
          "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
 M = len(MECHS)
-FS_GCS_TIMEOUT = 5.0
-NETWORK = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
+LEVELS = [0.0, 0.5, 0.75, 1.0]
+L = len(LEVELS)
+MOVING = {"ip_shuffle", "mav_port_hop", "web_port_hop", "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"}
 WIFI = {"wifi_psk_rot", "wifi_chan_hop"}
+NETWORK = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
+RESOURCES = ["cc_cpu_s", "c2_bytes_s", "legit_unavail", "fc_param_writes_per_min"]
+FS_GCS_TIMEOUT = 5.0
+
+
+def period(l):
+    return 220.0 - 200.0 * l
 
 
 # ----------------------------------------------------------------------------------------- measured model
+def load_resources(path):
+    rows = pd.DataFrame(json.loads(Path(path).read_text())["rows"])
+    U = np.zeros((M, L, len(RESOURCES)))            # extra usage per second, over the no-MTD reference
+    gap = np.zeros((M, L))                           # worst C2 heartbeat gap with the mechanism at that level
+    for ctx in ("flight", "ground"):
+        ref = rows[(rows.mech == "none") & (rows.context == ctx)]
+        if ref.empty:
+            continue
+        r0 = ref[RESOURCES].astype(float).median()
+        for i, m in enumerate(MECHS):
+            g = rows[(rows.mech == m) & (rows.context == ctx)]
+            for j, l in enumerate(LEVELS[1:], start=1):
+                gl = g[np.isclose(g.level.astype(float), l)]
+                if gl.empty:
+                    continue
+                U[i, j] = np.clip(gl[RESOURCES].astype(float).median().values - r0.values, 0, None)
+                gap[i, j] = float(gl["c2_gap_s"].astype(float).max())
+    return U, gap
+
+
 def load_effect(path):
     rows = json.loads(Path(path).read_text())["rows"]
-    df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ctx": r["context"], "ach": float(r["achieved"]),
-                        "gap": r.get("gcs_hb_max_gap_s"),
-                        "legit_mav": float(bool((r.get("legit_probe") or {}).get("mav_tcp"))),
-                        "legit_web": float(bool((r.get("legit_probe") or {}).get("web")))} for r in rows])
+    df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
-    stop = {}                                     # P(stopped | m active, t) relative to the no-MTD reference
-    for (m, t), g in df[df.mech != "none"].groupby(["mech", "tech"]):
-        b = base.get(t, np.nan)
-        stop[(m, t)] = float(np.clip(1 - g["ach"].mean() / b, 0, 1)) if b and b > 0 else 0.0
-    gap0 = df[df.mech == "none"]["gap"].dropna().median()
-    leg0 = df[df.mech == "none"][["legit_mav", "legit_web"]].mean()
-    cost, cost_parts = np.zeros(M), {}
-    for i, m in enumerate(MECHS):
-        g = df[df.mech == m]
-        if g.empty:
-            continue
-        gap = max(0.0, (g["gap"].dropna().median() if g["gap"].notna().any() else gap0) - gap0) / FS_GCS_TIMEOUT
-        unav = float(np.clip((leg0 - g[["legit_mav", "legit_web"]].mean()).clip(lower=0).mean(), 0, 1))
-        cost[i] = gap + unav
-        cost_parts[m] = {"c2_gap_over_timeout": round(gap, 4), "legit_unavailability": round(unav, 4)}
-    return stop, base.to_dict(), cost, cost_parts
+    S = {}
+    for spec, g in df[df.mech != "none"].groupby("mech"):
+        name, _, lvl = spec.partition("@")
+        lvl = float(lvl) if lvl else 1.0
+        for t, gt in g.groupby("tech"):
+            b = base.get(t, np.nan)
+            S[(name, lvl, t)] = float(np.clip(1 - gt["ach"].mean() / b, 0, 1)) if b and b > 0 else 0.0
+    return S, base.to_dict()
 
 
 class TraceEnv:
-    def __init__(self, pred: pd.DataFrame, stop, base, cost, seed=0):
+    def __init__(self, pred, S, base, U, gap, rediscover_s=None, seed=0):
         self.rng = random.Random(seed)
-        self.stop, self.base, self.cost = stop, base, cost
+        self.S, self.base, self.U, self.gap, self.h = S, base, U, gap, rediscover_s
         self.pt = sorted(c for c in pred if c.startswith("pt_"))
         self.ps = sorted(c for c in pred if c.startswith("ps_"))
         self.pn = sorted(c for c in pred if c.startswith("pn_"))
         self.runs = [g.sort_values("w").reset_index(drop=True) for _, g in pred.groupby("run_id")]
         self.obs_dim = len(self.pt) + len(self.ps) + len(self.pn) + 1 + M
+        self.scale = np.maximum(U[:, -1].sum(0), 1e-9)   # all mechanisms at full intensity, per resource
+
+    def stop_p(self, m, l, t):
+        if (m, l, t) in self.S:
+            p = self.S[(m, l, t)]
+        else:
+            p = self.S.get((m, 1.0, t), 0.0)
+        if m in MOVING and self.h is not None:
+            p *= 1 - math.exp(-self.h / period(l))
+        return p
+
+    def mask(self, flight):
+        """allowed levels per mechanism: in flight, no level whose measured C2 gap reaches the failsafe timeout"""
+        mk = np.ones((M, L), dtype=bool)
+        if flight:
+            for i, m in enumerate(MECHS):
+                for j in range(1, L):
+                    if m in WIFI or self.gap[i, j] >= FS_GCS_TIMEOUT:
+                        mk[i, j] = False
+        return mk
 
     def reset(self, run=None):
         self.g = self.runs[self.rng.randrange(len(self.runs))] if run is None else run
-        self.t, self.active = 0, np.zeros(M)
+        self.t, self.lv = 0, np.zeros(M, dtype=int)
         self.path = self.g["path"].iloc[0].split(">")
         self.flight = float(self.g["context"].iloc[0] == "flight")
-        self.alive = {}                  # step index -> still succeeding
-        self.seen = {}                   # step index -> mechanisms already evaluated against it
+        self.alive, self.seen = {}, {}
         return self._obs()
 
     def _obs(self):
         r = self.g.iloc[self.t]
-        return np.concatenate([r[self.pt].values.astype(np.float32), r[self.ps].values.astype(np.float32),
-                               r[self.pn].values.astype(np.float32), [self.flight], self.active]).astype(np.float32)
+        return np.concatenate([r[self.pt].values, r[self.ps].values, r[self.pn].values, [self.flight],
+                               np.array(LEVELS)[self.lv]]).astype(np.float32)
 
-    def effective(self, a):
-        a = a.copy()
-        if self.flight:
-            for i, m in enumerate(MECHS):
-                if m in WIFI:
-                    a[i] = 0                      # refused in flight by the executor
-        return a
-
-    def step(self, a):
-        a = self.effective(np.asarray(a, dtype=float))
-        self.active = a
+    def step(self, lv):
+        lv = np.where(self.mask(self.flight)[np.arange(M), lv], lv, 0)
+        self.lv = lv
         r = self.g.iloc[self.t]
         tech, k = r["label"], int(r["latest_step"])
         if tech != "benign" and k >= 0:
             if k not in self.alive:
-                self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)   # tool success without MTD
+                self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)
                 self.seen[k] = set()
-            for i in np.flatnonzero(a > 0.5):
-                m = MECHS[i]
-                if m not in self.seen[k]:
-                    self.seen[k].add(m)
-                    if self.rng.random() < self.stop.get((m, tech), 0.0):
+            for i in np.flatnonzero(lv > 0):
+                key = (MECHS[i], LEVELS[lv[i]])
+                if key not in self.seen[k]:
+                    self.seen[k].add(key)
+                    if self.rng.random() < self.stop_p(MECHS[i], LEVELS[lv[i]], tech):
                         self.alive[k] = False
-        c = float((a * self.cost).sum())
+        use = self.U[np.arange(M), lv].sum(0) / self.scale            # resource use, fraction of the maximum
         self.t += 1
         done = self.t >= len(self.g)
-        breach = 0.0
-        if done:
-            last = len(self.path) - 1
-            breach = float(self.alive.get(last, False))
-        return (None if done else self._obs()), -breach, c, done, {"breach": breach}
+        breach = float(self.alive.get(len(self.path) - 1, False)) if done else 0.0
+        return (None if done else self._obs()), -breach, use, done, {"breach": breach}
 
 
 # ----------------------------------------------------------------------------------------- policy
 class Net(nn.Module):
-    def __init__(self, d, h=128):
+    def __init__(self, d, K, h=128):
         super().__init__()
         self.body = nn.Sequential(nn.Linear(d, h), nn.Tanh(), nn.Linear(h, h), nn.Tanh())
-        self.pi, self.v, self.vc = nn.Linear(h, M), nn.Linear(h, 1), nn.Linear(h, 1)
+        self.pi, self.v, self.vc = nn.Linear(h, M * L), nn.Linear(h, 1), nn.Linear(h, K)
 
     def forward(self, x):
         z = self.body(x)
-        return self.pi(z), self.v(z).squeeze(-1), self.vc(z).squeeze(-1)
+        return self.pi(z).view(*x.shape[:-1], M, L), self.v(z).squeeze(-1), self.vc(z)
 
 
 def gae(rew, val, done, gamma=0.995, lam=0.95):
-    adv, last = np.zeros_like(rew), 0.0
+    adv, last = np.zeros_like(rew), np.zeros_like(rew[0])
     for t in reversed(range(len(rew))):
         nv = 0.0 if done[t] else val[t + 1]
         delta = rew[t] + gamma * nv - val[t]
@@ -153,130 +188,141 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
     return adv, adv + val[:len(rew)]
 
 
-def train(env, budget, iters=300, eps_per_iter=16, seed=0, lr=3e-4):
+def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=0.5):
     torch.manual_seed(seed)
-    net = Net(env.obs_dim)
+    K = len(RESOURCES)
+    net = Net(env.obs_dim, K)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
-    lam_c, hist = 0.0, []
+    lam, hist = np.zeros(K), []
     for it in range(iters):
-        O, A, LP, R, C, D = [], [], [], [], [], []
-        br, cs, T = [], [], 0
+        O, A, LP, R, C, D, MK = [], [], [], [], [], [], []
+        br, use_ep = [], []
         for _ in range(eps_per_iter):
-            o, done, ep_c, n = env.reset(), False, 0.0, 0
+            o, done, u_sum, n = env.reset(), False, np.zeros(K), 0
+            mk = torch.as_tensor(env.mask(env.flight))
             while not done:
                 with torch.no_grad():
                     logit, _, _ = net(torch.as_tensor(o))
-                    dist = torch.distributions.Bernoulli(logits=logit)
+                    dist = torch.distributions.Categorical(logits=logit.masked_fill(~mk, -1e9))
                     a = dist.sample()
-                o2, r, c, done, info = env.step(a.numpy())
-                O.append(o); A.append(a.numpy()); LP.append(float(dist.log_prob(a).sum()))
-                R.append(r); C.append(c); D.append(done)
-                ep_c += c; n += 1
+                o2, r, u, done, info = env.step(a.numpy())
+                O.append(o); A.append(a.numpy()); LP.append(float(dist.log_prob(a).sum())); MK.append(mk.numpy())
+                R.append(r); C.append(u); D.append(done)
+                u_sum += u; n += 1
                 o = o2
-            br.append(info["breach"]); cs.append(ep_c / n); T += n
-        O, A, LP = torch.as_tensor(np.array(O)), torch.as_tensor(np.array(A)), torch.as_tensor(LP)
+            br.append(info["breach"]); use_ep.append(u_sum / n)
+        O, A, LP, MKt = (torch.as_tensor(np.array(O)), torch.as_tensor(np.array(A)), torch.as_tensor(LP),
+                         torch.as_tensor(np.array(MK)))
         R, C, D = np.array(R, dtype=np.float32), np.array(C, dtype=np.float32), np.array(D)
         with torch.no_grad():
             _, V, VC = net(O)
-        V, VC = np.append(V.numpy(), 0), np.append(VC.numpy(), 0)
+        V = np.append(V.numpy(), 0)
+        VC = np.vstack([VC.numpy(), np.zeros(K)])
         adv_r, ret_r = gae(R, V, D)
         adv_c, ret_c = gae(C, VC, D)
-        # Lagrangian: maximise reward advantage - lambda * cost advantage; lambda follows the constraint
-        mean_cost = float(np.mean(cs))
-        lam_c = max(0.0, lam_c + 0.5 * (mean_cost - budget) / max(budget, 1e-6))
-        adv = adv_r - lam_c * adv_c
+        use = np.mean(use_ep, 0)
+        lam = np.maximum(0.0, lam + eta * (use - budgets) / np.maximum(budgets, 1e-6))
+        adv = adv_r - (adv_c * lam).sum(1)
         adv = torch.as_tensor((adv - adv.mean()) / (adv.std() + 1e-8))
         ret_r, ret_c = torch.as_tensor(ret_r), torch.as_tensor(ret_c)
         for _ in range(4):
             for idx in torch.randperm(len(O)).split(512):
                 logit, v, vc = net(O[idx])
-                dist = torch.distributions.Bernoulli(logits=logit)
+                dist = torch.distributions.Categorical(logits=logit.masked_fill(~MKt[idx], -1e9))
                 lp = dist.log_prob(A[idx]).sum(-1)
                 ratio = torch.exp(lp - LP[idx])
                 l_pi = -torch.min(ratio * adv[idx], ratio.clamp(0.8, 1.2) * adv[idx]).mean()
                 l_v = ((v - ret_r[idx]) ** 2).mean() + ((vc - ret_c[idx]) ** 2).mean()
-                ent = dist.entropy().sum(-1).mean()
                 opt.zero_grad()
-                (l_pi + 0.5 * l_v - 0.01 * ent).backward()
+                (l_pi + 0.5 * l_v - 0.01 * dist.entropy().sum(-1).mean()).backward()
                 nn.utils.clip_grad_norm_(net.parameters(), 0.5)
                 opt.step()
-        hist.append({"it": it, "breach": float(np.mean(br)), "cost_per_s": mean_cost, "lambda": lam_c})
-    return net, hist
+        hist.append({"it": it, "breach": float(np.mean(br)), **{f"use_{k}": float(x) for k, x in zip(RESOURCES, use)},
+                     **{f"lambda_{k}": float(x) for k, x in zip(RESOURCES, lam)}})
+    return net, hist, lam
 
 
 def evaluate(env, policy, reps=20, seed=123):
     rng = np.random.default_rng(seed)
-    out, act = [], []
+    out, lvl = [], []
     for run in env.runs:
         for _ in range(reps):
-            o, done, cs, n, on = env.reset(run), False, 0.0, 0, np.zeros(M)
+            o, done, u, n, lv_sum = env.reset(run), False, np.zeros(len(RESOURCES)), 0, np.zeros(M)
             while not done:
-                a = policy(o, rng)
-                o2, r, c, done, info = env.step(a)
-                cs += c; n += 1; on += env.active
+                o2, r, uu, done, info = env.step(policy(o, env, rng))
+                u += uu; n += 1; lv_sum += np.array(LEVELS)[env.lv]
                 o = o2
-            out.append({"run_id": run["run_id"].iloc[0], "scenario": run["scenario"].iloc[0],
-                        "breach": info["breach"], "cost_per_s": cs / n})
-            act.append(on / n)
+            out.append({"scenario": run["scenario"].iloc[0], "breach": info["breach"], **dict(zip(RESOURCES, u / n))})
+            lvl.append(lv_sum / n)
     df = pd.DataFrame(out)
-    return {"breach": float(df.breach.mean()), "cost_per_s": float(df.cost_per_s.mean()),
+    return {"breach": float(df.breach.mean()), "resource_use": {k: float(df[k].mean()) for k in RESOURCES},
             "breach_by_scenario": df.groupby("scenario").breach.mean().round(3).to_dict(),
-            "on_fraction": dict(zip(MECHS, np.mean(act, 0).round(3).tolist()))}
+            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist()))}
+
+
+def const(level_idx):
+    return lambda o, env, rng: np.where(env.mask(env.flight)[np.arange(M), level_idx], level_idx, 0)
 
 
 def export_numpy(net, path):
-    sd = {k: v.detach().numpy().tolist() for k, v in net.state_dict().items()}
-    Path(path).write_text(json.dumps(sd))
+    Path(path).write_text(json.dumps({k: v.detach().numpy().tolist() for k, v in net.state_dict().items()}))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pred", required=True)
     ap.add_argument("--effect", required=True)
+    ap.add_argument("--resources", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--budgets", default="0.1,0.25,0.5", help="fractions of the static all-on cost")
+    ap.add_argument("--budgets", default="0.1,0.25,0.5", help="fractions of the all-mechanisms-at-max use")
+    ap.add_argument("--rediscover-s", type=float, default=None)
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
     x = ap.parse_args()
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
     pred = pd.read_csv(x.pred)
-    stop, base, cost, parts = load_effect(x.effect)
-    env = TraceEnv(pred, stop, base, cost)
-    rep = {"measured_model": {"stop_prob": {f"{m}|{t}": v for (m, t), v in stop.items()},
-                              "achieve_no_mtd": base, "cost_per_active_s": dict(zip(MECHS, cost.round(4).tolist())),
-                              "cost_parts": parts},
-           "n_runs": len(env.runs)}
-    on = lambda idx: (lambda o, rng: np.isin(np.arange(M), idx).astype(float))
-    pt_benign = env.pt.index("pt_benign") if "pt_benign" in env.pt else None
-    net_idx = [i for i, m in enumerate(MECHS) if m in NETWORK]
+    S, base = load_effect(x.effect)
+    U, gap = load_resources(x.resources)
+    env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
+    rep = {"measured": {"resource_use_per_level": {m: {str(l): dict(zip(RESOURCES, U[i, j].round(5).tolist()))
+                                                      for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)},
+                        "c2_gap_s": {m: dict(zip(map(str, LEVELS), gap[i].round(2).tolist())) for i, m in enumerate(MECHS)},
+                        "max_use_all_mechanisms": dict(zip(RESOURCES, env.scale.tolist())),
+                        "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
+           "rediscover_s": x.rediscover_s, "levels": LEVELS, "resources": RESOURCES}
+    net_i = np.array([L - 1 if m in NETWORK else 0 for m in MECHS])
+    pt_b = env.pt.index("pt_benign")
     rep["baselines"] = {
-        "no_mtd": evaluate(env, on([])),
-        "static_all": evaluate(env, on(list(range(M)))),
-        "static_network": evaluate(env, on(net_idx)),
-        "threshold_rule": evaluate(env, lambda o, rng: np.full(M, float(o[pt_benign] < 0.5)))}
+        "no_mtd": evaluate(env, const(np.zeros(M, dtype=int))),
+        "static_all_0.5": evaluate(env, const(np.full(M, 1))),
+        "static_all_1.0": evaluate(env, const(np.full(M, L - 1))),
+        "static_network_1.0": evaluate(env, const(net_i)),
+        "threshold_rule_1.0": evaluate(env, lambda o, env, rng: const(np.full(M, (L - 1) * int(o[pt_b] < 0.5)))(o, env, rng))}
     rep["ppo"] = {}
-    # budget d = a fraction of what keeping every mechanism on costs (measured), so d has a physical meaning
-    c_all = rep["baselines"]["static_all"]["cost_per_s"]
     for frac in [float(v) for v in x.budgets.split(",")]:
-        b = max(frac * c_all, 1e-4)
-        rep.setdefault("budget_abs", {})[str(frac)] = b
         res = []
         for s in range(x.seeds):
             env.rng.seed(s)
-            net, hist = train(env, b, iters=x.iters, seed=s)
-            pol = lambda o, rng, net=net: (torch.sigmoid(net(torch.as_tensor(o))[0]).detach().numpy() > 0.5).astype(float)
+            net, hist, lam = train(env, np.full(len(RESOURCES), frac), iters=x.iters, seed=s)
+
+            def pol(o, env, rng, net=net):
+                logit = net(torch.as_tensor(o))[0].detach()
+                logit = logit.masked_fill(~torch.as_tensor(env.mask(env.flight)), -1e9)
+                return logit.argmax(-1).numpy()
             ev = evaluate(env, pol)
-            ev["final_lambda"] = hist[-1]["lambda"]
+            ev["shadow_price"] = dict(zip(RESOURCES, lam.round(4).tolist()))
             res.append(ev)
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
             export_numpy(net, out / f"policy_f{frac}_s{s}.json")
-        rep["ppo"][str(frac)] = {"budget_abs": b, "seeds": res, "breach_mean": float(np.mean([r["breach"] for r in res])),
-                                 "cost_mean": float(np.mean([r["cost_per_s"] for r in res]))}
-        print(frac, b, rep["ppo"][str(frac)]["breach_mean"], rep["ppo"][str(frac)]["cost_mean"], flush=True)
-    rep["obs_layout"] = {"pt": env.pt, "ps": env.ps, "pn": env.pn, "then": ["flight"] + [f"active_{m}" for m in MECHS]}
+        rep["ppo"][str(frac)] = {"seeds": res, "breach_mean": float(np.mean([r["breach"] for r in res])),
+                                 "resource_use_mean": {k: float(np.mean([r["resource_use"][k] for r in res])) for k in RESOURCES},
+                                 "shadow_price_mean": {k: float(np.mean([r["shadow_price"][k] for r in res])) for k in RESOURCES}}
+        print(frac, json.dumps(rep["ppo"][str(frac)]["breach_mean"]), flush=True)
+    rep["obs_layout"] = {"pt": env.pt, "ps": env.ps, "pn": env.pn,
+                         "then": ["flight"] + [f"level_{m}" for m in MECHS], "levels": LEVELS}
     (out / "multi_mtd_ppo_report.json").write_text(json.dumps(rep, indent=1))
-    print(json.dumps({k: v for k, v in rep.items() if k != "measured_model"}, indent=1)[:4000])
+    print(json.dumps({k: rep[k] for k in ("baselines", "ppo")}, indent=1)[:5000])
 
 
 if __name__ == "__main__":

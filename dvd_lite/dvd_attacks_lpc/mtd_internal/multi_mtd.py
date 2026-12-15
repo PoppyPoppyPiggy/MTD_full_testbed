@@ -39,7 +39,7 @@ from dvd_internal_mtd import CC, InternalMTD, ns, sh  # noqa: E402
 MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
          "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
 M = len(MECHS)
-ON, OFF = 0.5, 0.4                                  # hysteresis thresholds on a_i
+ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
 ALLOW = ["10.13.0.2", "10.13.0.4", "10.13.0.5", "192.168.13.0/24", "127.0.0.0/8"]
 CC_IP, MAV, WEB, DECOY = "10.13.0.3", 5760, 3000, 5770
 SERVICES = f"{MAV},{WEB},554,8554"

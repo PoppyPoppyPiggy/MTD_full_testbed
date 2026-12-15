@@ -71,6 +71,8 @@ def prepare(context, log):
     log["reset"] = post("reset", 60)
     time.sleep(3)
     log["stage1"] = post("stage1", 180)
+    # a CC container restart drops its Wi-Fi radio back to the host; re-attach it (idempotent)
+    log["wifi_reattach"] = sh("bash /home/user/tifs/infra/reattach_cc_wifi.sh", timeout=90).stdout.strip()[-60:]
     log["hb"] = wait_heartbeat()
     time.sleep(5)
     if context == "flight":
