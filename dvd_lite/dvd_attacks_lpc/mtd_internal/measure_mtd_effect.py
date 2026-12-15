@@ -15,6 +15,7 @@ usage: measure_mtd_effect.py [--reps 1] [--mechs none,ip_shuffle,rate_limit@0.5,
 """
 import argparse
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,7 +26,8 @@ from multi_mtd import MultiMTD  # noqa: E402
 from tifs.config import CC_IP, EFFECT_MATRIX, MAV_PORT, MECHS, WEB_PORT, WIFI_MECHS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor, legit_probe, max_gap_since  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE, TECHNIQUES  # noqa: E402
-from tifs.scenario_runner import step_achieved as achieved  # noqa: E402
+from tifs.scenario_runner import attack_status, step_achieved as achieved  # noqa: E402
+from tifs.provenance import provenance  # noqa: E402
 from tifs.testbed import fc_state, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
 
 DUR = {"recon_scan": 20, "cc_bruteforce": 20, "link_flood": 15}
@@ -54,8 +56,21 @@ def one(mm: MultiMTD, spec, tech, ctx):
     legit = legit_probe()
     legit_informed = legit_probe(CC_IP, mm.param.get("mav_port_hop", MAV_PORT), mm.param.get("web_port_hop", WEB_PORT))
     d0 = decoy_lines()
-    r = run_attack(tech, dur, RATE.get(tech, 1.0), extra_env="-e ATT_WORDLIST=dvd")
-    log = parse_events(r.stdout)
+    timed_out = False
+    t_att = time.time()
+    try:
+        r = run_attack(tech, dur, RATE.get(tech, 1.0), extra_env="-e ATT_WORDLIST=dvd")
+        rc, out_s = r.returncode, r.stdout
+    except subprocess.TimeoutExpired as e:
+        # the tool hung (e.g. its packets are silently dropped): it did not complete, recorded as such
+        timed_out, rc = True, None
+        out_s = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        sh("docker exec attacker pkill -f attack_lib.py", check=False)
+    log = parse_events(out_s)
+    status = attack_status(rc, timed_out, log)
+    elapsed = round(time.time() - t_att, 2)
+    if timed_out:
+        log["timeout"] = True
     deceived = decoy_lines() > d0                  # ground truth: the decoy logged the attacker's messages
     gt = None
     if gt_before is not None:
@@ -64,7 +79,7 @@ def one(mm: MultiMTD, spec, tech, ctx):
     mon.join()
     mm.revert_all()
     return {"mech": spec, "level": level, "tech": tech, "context": ctx, "active": active, "applied": applied,
-            "attack_rc": r.returncode, "attacker_log": log, "ground_truth": gt, "deceived": deceived,
+            "attack_rc": rc, "attack_timeout": timed_out, "status": status, "elapsed_s": elapsed, "attacker_log": log, "ground_truth": gt, "deceived": deceived,
             "legit_probe": legit, "legit_probe_informed": legit_informed,
             "achieved": achieved(tech, log, gt, deceived),
             "gcs_hb_max_gap_s": max_gap_since(store.get("gcs"), t0 - 1), "gcs_hb_n": (store.get("gcs") or {}).get("n")}
@@ -76,10 +91,24 @@ def main():
     ap.add_argument("--mechs", default="none," + ",".join(MECHS))
     ap.add_argument("--techs", default=",".join(TECHNIQUES))
     ap.add_argument("--out", default=str(EFFECT_MATRIX))
+    ap.add_argument("--rescore", action="store_true",
+                    help="only re-evaluate 'achieved' of the recorded rows with the current step_achieved")
     x = ap.parse_args()
     out = Path(x.out)
     res = json.loads(out.read_text()) if out.exists() else {"rows": []}
+    if x.rescore:
+        n = 0
+        for row in res["rows"]:
+            new = achieved(row["tech"], row["attacker_log"], row.get("ground_truth"), row.get("deceived", False))
+            if new != row["achieved"]:
+                row.setdefault("achieved_recorded", row["achieved"])
+                row["achieved"] = new
+                n += 1
+        out.write_text(json.dumps(res, indent=1, default=str))
+        print(f"rescored {len(res['rows'])} rows, changed {n}")
+        return
     done = {(r["mech"], r["tech"], r.get("rep", 0)) for r in res["rows"]}
+    res.setdefault("provenance", []).append(provenance(args=vars(x)))     # one entry per invocation (resumes)
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
     plan = [(m, t, k) for k in range(x.reps) for m in x.mechs.split(",") for t in x.techs.split(",")]
     for i, (spec, tech, k) in enumerate(plan):

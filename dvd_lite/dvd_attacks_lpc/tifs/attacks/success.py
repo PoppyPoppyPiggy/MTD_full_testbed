@@ -1,0 +1,52 @@
+"""
+The single definition of "a technique achieved its real effect" (steps 02, 06, 08 and the flow collection).
+
+Order of evidence
+  1. state-changing techniques with a ground-truth FC state read: the state really changed
+  2. the MAVLink decoy logged the attacker during the step: not achieved (it only got fake data)
+  3. the tool failed (error / refused connection / timeout): not achieved
+  4. the tool's own result, per technique, from the key that tool writes
+
+A log without the key its technique writes (and without an error) raises KeyError: a silent default is how
+battery_spoof was scored "failed" for every run (its tool writes only "msgs").
+"""
+from __future__ import annotations
+
+from typing import Callable, Dict, Optional
+
+from ..config import CC_IP
+
+# techniques whose effect is visible in the FC state that testbed.fc_state() reads (mode / armed / mission count)
+STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
+
+# technique -> (key the attack tool writes, test on the log)
+RESULT: Dict[str, tuple] = {
+    "recon_scan": ("open_ports", lambda log: bool((log["open_ports"] or {}).get(CC_IP))),
+    "mavlink_fingerprint": ("msg_types", lambda log: (log["msg_types"] or 0) > 0),
+    "cc_bruteforce": ("success", lambda log: bool(log["success"])),
+    "param_extract": ("params", lambda log: (log["params"] or 0) > 0 or bool(log.get("has_batt"))),
+    "mission_extract": ("items", lambda log: (log["items"] or 0) > 0),
+    "battery_spoof": ("msgs", lambda log: (log["msgs"] or 0) > 0),
+    "link_flood": ("msgs", lambda log: (log["msgs"] or 0) > 0),
+    # state-changing tools, used only when no FC state could be read: the command was delivered
+    "waypoint_inject": ("connected", lambda log: bool(log["connected"])),
+    "mode_inject": ("connected", lambda log: bool(log["connected"])),
+    "flight_termination": ("connected", lambda log: bool(log["connected"])),
+}
+
+
+def failed(log: Dict) -> bool:
+    return "error" in log or log.get("connected") is False or bool(log.get("timeout"))
+
+
+def achieved(tech: str, log: Dict, gt: Optional[Dict] = None, deceived: bool = False) -> bool:
+    if tech in STATE_VISIBLE and gt is not None and gt.get("vehicle_changed") is not None:
+        return bool(gt["vehicle_changed"])
+    if deceived:
+        return False
+    if failed(log):
+        return False
+    key, test = RESULT[tech]                       # unknown technique -> KeyError as well
+    if key not in log:
+        raise KeyError(f"{tech}: attack log has no '{key}' (keys: {sorted(log)})")
+    return test(log)

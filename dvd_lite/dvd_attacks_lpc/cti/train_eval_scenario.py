@@ -207,7 +207,7 @@ def main():
     A = make_flows(S, a.aug, seed=0)
     rep = {"n_single_runs": int(S["run_id"].nunique()), "n_real_scenario_runs": int(C["run_id"].nunique()),
            "n_aug_flows": int(A["run_id"].nunique()),
-           "real_runs_per_scenario": C.groupby("run_id")["scenario"].first().value_counts().to_dict(),
+           "real_runs_per_scenario": C.groupby("run_id")["scenario"].last().value_counts().to_dict(),
            "scenarios": {k: v["steps"] for k, v in SCENARIOS.items()}}
     m = fit(pd.concat([S, A]), base)
     p1 = predict(m, C, base)

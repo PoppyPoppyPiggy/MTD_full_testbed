@@ -9,47 +9,39 @@ Per step three records are kept apart:
 Randomised per step: duration U(15,30) s, rate x U(0.5,1.5) (recon fixed), dwell U(5,20) s before the next step.
 """
 import random
+import subprocess
 import time
 from typing import Dict, List, Optional
 
-from .config import CC_IP
+from .attacks.success import STATE_VISIBLE, achieved  # noqa: F401  (STATE_VISIBLE re-exported)
 from .probes import decoy_lines
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
-from .testbed import fc_state, learned_endpoints, parse_events, run_attack, state_changed
-
-# techniques whose effect is visible in the FC state that fc_state() reads (mode / armed / mission count)
-STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
+from .testbed import fc_state, learned_endpoints, parse_events, run_attack, sh, state_changed
 
 
 def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = False) -> bool:
-    """Did the technique produce its real effect?
-    - mode / mission / arming changes: the FC state really changed (ground truth)
-    - anything answered by the decoy: no (the attacker only got fake data / talked to a fake endpoint)
-    - discovery / collection / credential: the tool returned real results
-    - battery_spoof, link_flood (effect not in the FC state we read): the tool connected and ran without error"""
-    if tech in STATE_VISIBLE and gt is not None and gt.get("vehicle_changed") is not None:
-        return bool(gt["vehicle_changed"])
-    if deceived:
-        return False
-    if tech == "mavlink_fingerprint":
-        return (log.get("msg_types") or 0) > 0
-    if tech == "recon_scan":
-        return bool((log.get("open_ports") or {}).get(CC_IP))
-    if tech == "cc_bruteforce":
-        return bool(log.get("success"))
-    if log.get("connected") is False or "error" in log:
-        return False
-    if tech == "param_extract":
-        return (log.get("params") or 0) > 0 or bool(log.get("has_batt"))
-    if tech == "mission_extract":
-        return (log.get("items") or 0) > 0
-    return bool(log.get("connected"))
+    """Did the technique produce its real effect?  (tifs/attacks/success.py: one definition, KeyError on a log
+    that lacks the key its tool writes)"""
+    return achieved(tech, log, gt, deceived)
 
 
-def run_steps(scenario: str, rng: random.Random, steps_out: List[Dict], logs_out: List[str] = None) -> None:
-    """Appends one record per step to steps_out as it finishes (so a concurrent reader sees progress)."""
-    steps = SCENARIOS[scenario]["steps"]
+def attack_status(rc, timed_out: bool, log: Dict) -> str:
+    """ok | attack_timeout | tool_error (the tool ran and reported an error / non-zero exit) | env_error (the tool
+    could not be started: docker exec failed before the tool wrote anything)"""
+    if timed_out:
+        return "attack_timeout"
+    if rc not in (0, None) and not log:
+        return "env_error"
+    if rc not in (0, None) or "error" in log:
+        return "tool_error"
+    return "ok"
+
+
+def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: List[str] = None) -> None:
+    """Appends one record per step to steps_out as it finishes (so a concurrent reader sees progress).
+    scenario: a fixed scenario name (tifs/scenarios.py) or a technique sequence (tifs/flow_graph.py)."""
+    steps = SCENARIOS[scenario]["steps"] if isinstance(scenario, str) else list(scenario)
     known: Dict = {}
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
@@ -57,13 +49,25 @@ def run_steps(scenario: str, rng: random.Random, steps_out: List[Dict], logs_out
         before = fc_state() if tech in CHANGES_VEHICLE else None
         d0 = decoy_lines()
         t_s = time.time()
-        r = run_attack(tech, dur, rate, known, extra_env="-e ATT_WORDLIST=dvd")
+        timed_out = False
+        try:
+            r = run_attack(tech, dur, rate, known, extra_env="-e ATT_WORDLIST=dvd")
+            rc, out = r.returncode, r.stdout
+        except subprocess.TimeoutExpired as e:
+            timed_out, rc = True, None
+            out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            sh("docker exec attacker pkill -f attack_lib.py", check=False)
+        log = parse_events(out)
+        if timed_out:
+            log["timeout"] = True
         st = {"i": i, "technique": tech, "stage": STAGE[tech],
               "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
-              "t_start": t_s, "t_end": time.time(), "dur_req": round(dur, 1), "rate": round(rate, 3),
-              "rc": r.returncode, "attacker_endpoints": known, "attacker_log": parse_events(r.stdout)}
+              "t_start": t_s, "t_end": time.time(), "elapsed_s": round(time.time() - t_s, 2),
+              "dur_req": round(dur, 1), "rate": round(rate, 3),
+              "rc": rc, "status": attack_status(rc, timed_out, {k: v for k, v in log.items() if k != "timeout"}),
+              "attacker_endpoints": known, "attacker_log": log}
         if logs_out is not None:
-            logs_out.append(r.stdout)
+            logs_out.append(out)
         gt = None
         if before is not None:
             after = fc_state()

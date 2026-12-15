@@ -106,7 +106,8 @@ def main():
                              "시나리오 정확도": m["scenario_acc_after_attack_start"],
                              "다음 단계 top1": m["next_top1"], "다음 단계 top2": m["next_top2"],
                              "갈래 지점 top1": m["next_top1_at_branch_points"],
-                             "식별 시간 중앙값(s)": m["time_to_identify_s_median"]})
+                             "식별 시간 중앙값(s)": (m.get("time_to_identify_s") or {}).get("median",
+                                                                                    m.get("time_to_identify_s_median"))})
         parts.append("<h2>3. CTI 분류기 (실측 시나리오 run 대상)</h2>" + table(pd.DataFrame(rows)))
         by = r.get("P3_aug_plus_real_cv", {}).get("scenario_acc_by_steps_seen", {})
         if by:

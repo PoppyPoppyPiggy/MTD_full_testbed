@@ -1,0 +1,37 @@
+"""Reproducibility record written into every result JSON: code commit (and whether the tree had uncommitted
+changes), a hash of the experiment definition files, the seed and the arguments."""
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Dict, Optional
+
+CODE = Path(__file__).resolve().parents[1]
+DEFINITION_FILES = ["tifs/config.py", "tifs/scenarios.py", "tifs/flow_graph.py", "tifs/taxonomy.py",
+                    "tifs/attacks/success.py"]
+
+
+def _git(*args) -> Optional[str]:
+    try:
+        return subprocess.run(["git", "-C", str(CODE), *args], capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def config_hash() -> str:
+    h = hashlib.sha256()
+    for f in DEFINITION_FILES:
+        p = CODE / f
+        h.update(f.encode())
+        h.update(p.read_bytes() if p.exists() else b"-")
+    return h.hexdigest()[:16]
+
+
+def provenance(seed=None, args: Optional[Dict] = None) -> Dict:
+    dirty = _git("status", "--porcelain", "--", ".")
+    return {"commit": _git("rev-parse", "HEAD"), "dirty": bool(dirty) if dirty is not None else None,
+            "config_hash": config_hash(), "seed": seed, "args": {k: str(v) for k, v in (args or {}).items()},
+            "argv": sys.argv, "python": sys.version.split()[0], "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
