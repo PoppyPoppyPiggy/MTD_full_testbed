@@ -75,6 +75,9 @@ DEAUTH_DOWN_FRACTION = 0.68     # share of flood time with no C2 delivery (54.5 
 DEAUTH_GCS_FS_P = 0.5           # longest MAVLink gap was 8.2 s in one run and 4.8 s in the other (FS at 5 s)
 
 FS_GCS_TIMEOUT_S = 5.0          # ArduCopter FS_GCS_TIMEOUT default
+# DVD's drone.parm ships FS_GCS_ENABLE 0: the GCS failsafe never fires, so the failsafe
+# probability only applies when an experiment sets FS_GCS_ENABLE=1 on purpose.
+FS_GCS_ENABLE = False
 MAVLINK_HZ = 4.0                # GCS heartbeat + stream: packets/s the failsafe can see
 
 GNSS_SIGNAL_DBM = -130.0        # GPS L1 C/A at the antenna (IS-GPS-200 minimum ~ -128.5 dBm)
@@ -262,6 +265,8 @@ class EWChannelModel:
             link_up, outage, disassoc_p = False, REASSOC_S, 1.0
             loss_app = max(residual, DEAUTH_DOWN_FRACTION)
             fs_p = max(fs_p, DEAUTH_GCS_FS_P)
+        if not FS_GCS_ENABLE:
+            fs_p = 0.0
 
         js, gnss_ok = None, True
         if sc.gnss_jam_dbm is not None:
