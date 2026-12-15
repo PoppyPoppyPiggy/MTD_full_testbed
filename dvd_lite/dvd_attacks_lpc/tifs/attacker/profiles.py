@@ -32,6 +32,17 @@ collection when it exists (`rediscover_from_runs`), else 60 s, reported as "assu
 Common random numbers: every random draw of an episode comes from a table U[attempt, slot] drawn at reset from
 the episode seed, so the same attempt of the same episode uses the same numbers under every defender policy.
 
+Counter-moves against the static mechanisms (A2/A3, only when measured values are given, `counter`; from
+mtd_internal/measure_countermoves.py):
+  mav_decoy       a stop by the decoy is noticed with probability p_detect after t_detect_s.  Noticed: with
+                  probability p_bypass the attacker finds the real endpoint (t_bypass_s more) and the decoy no longer
+                  affects it; otherwise it leaves the branch at once (no retries against a known decoy).  Not
+                  noticed: the attacker believes the step worked and is deceived for the rest of the episode
+                  (gave_up, reason deceived_by_decoy).
+  src_quarantine  each stopped attempt is followed by a change of source address that evades the quarantine with
+                  probability p_evade (t_evade_s); evaded: the quarantine no longer affects it.
+Without `counter` a static mechanism's stop is handled like any other stop (retry, then switch), as before.
+
 Limitation (stated in the report): the defender observes the CTI outputs of the RECORDED run.  After an A2 switch
 the real CTI would see the new technique; here it keeps seeing the recorded one.  For static policies this does
 not matter; for CTI-driven policies A2 results lean in the attacker's favour.
@@ -48,7 +59,8 @@ from tifs.flow_graph import FLOWS
 
 M = len(MECHS)
 MAX_ATTEMPTS = 64
-SLOTS = M + 2                  # M mechanism draws + success draw + tie-break draw
+SLOTS = M + 4                  # M mechanism draws + success + tie-break + counter-move draws (detect/evade, bypass)
+CM_A, CM_B = M + 2, M + 3
 
 
 def completions(prefix: Sequence[str]) -> List[Tuple[str, ...]]:
@@ -68,9 +80,12 @@ class Attacker:
     """state machine of one episode; the environment calls begin(), then window(t, levels) every second"""
 
     def __init__(self, profile: str, path: Sequence[str], base: Dict[str, float], stop_p, durations: Dict[str, int],
-                 recorded_dur: Sequence[int], U: np.ndarray, h: float = 60.0, retries: int = 2, stop_p_gap=None):
+                 recorded_dur: Sequence[int], U: np.ndarray, h: float = 60.0, retries: int = 2, stop_p_gap=None,
+                 counter: Optional[dict] = None):
         assert profile in ("A1", "A2", "A3")
         self.profile, self.base, self.stop_p, self.h = profile, base, stop_p, h
+        self.counter = (counter or {}) if profile != "A1" else {}
+        self.neutralized: set = set()
         self.stop_p_gap = stop_p_gap
         self.fresh_next = False
         self.retries = 0 if profile == "A1" else retries
@@ -126,6 +141,8 @@ class Attacker:
             return False
         c = self.cur
         for i in np.flatnonzero(lv_idx > 0):
+            if MECHS[i] in self.neutralized:
+                continue
             p = self._p(MECHS[i], LEVELS[lv_idx[i]], c)
             p0 = c["drawn"][i]
             if p > p0:
@@ -154,6 +171,34 @@ class Attacker:
         if self.profile == "A1":
             self.state, self.gave_up = "over", True
             self.log.append({"t": t, "event": "stop", "reason": "scripted_no_retry", "tech": c["tech"]})
+            return False
+        cm = self.counter.get(c["cause"])
+        if cm and c["cause"] == "mav_decoy":
+            t_det = int(math.ceil(cm.get("t_detect_s") or 0))
+            if c["u"][CM_A] >= cm.get("p_detect", 0.0):
+                self.state, self.gave_up = "over", True
+                self.log.append({"t": t, "event": "give_up", "reason": "deceived_by_decoy", "tech": c["tech"]})
+                return False
+            if c["u"][CM_B] < cm.get("p_bypass", 0.0):
+                self.neutralized.add("mav_decoy")
+                self.wait = max(1, t_det + int(math.ceil(cm.get("t_bypass_s") or 0)))
+                self.state, self.fresh_next = "wait", False
+                self.log.append({"t": t, "event": "countermove", "reason": "decoy_identified_and_bypassed",
+                                 "tech": c["tech"], "wait_s": self.wait})
+                return False
+            self.log.append({"t": t, "event": "countermove", "reason": "decoy_identified_leave_branch",
+                             "tech": c["tech"], "wait_s": t_det})
+            self.retry_n = self.retries                 # no retries against a known decoy
+            r = self._switch(t, c)
+            if self.state == "wait":
+                self.wait += t_det
+            return r
+        if cm and c["cause"] == "src_quarantine" and c["u"][CM_A] < cm.get("p_evade", 0.0):
+            self.neutralized.add("src_quarantine")
+            self.wait = max(1, int(math.ceil(cm.get("t_evade_s") or 0)))
+            self.state, self.fresh_next = "wait", False
+            self.log.append({"t": t, "event": "countermove", "reason": "quarantine_evaded_new_source",
+                             "tech": c["tech"], "wait_s": self.wait})
             return False
         if self.retry_n < self.retries:
             self.retry_n += 1

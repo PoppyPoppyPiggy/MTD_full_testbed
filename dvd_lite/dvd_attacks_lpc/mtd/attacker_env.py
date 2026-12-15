@@ -26,9 +26,10 @@ LEGIT = RESOURCES.index("legit_unavail")
 
 class ProfileEnv(TraceEnv):
     def __init__(self, pred, S, base, U, gap, profile="A2", rediscover_s=60.0, retries=2, seed=0,
-                 attack_budget_s=None):
+                 attack_budget_s=None, counter=None):
         super().__init__(pred, S, base, U, gap, rediscover_s=rediscover_s, seed=seed)
         self.profile, self.retries = profile, retries
+        self.counter = counter
         self.durations = technique_durations(pred)
         self.delay = 0
         # time the attacker may spend from its start; the run is extended by repeating its last attack window
@@ -66,7 +67,7 @@ class ProfileEnv(TraceEnv):
         U = np.random.default_rng(self.rng.getrandbits(63)).random((MAX_ATTEMPTS, SLOTS))
         self.att = Attacker(self.profile, self.path, self.base, self.stop_p, self.durations, rec, U,
                             h=self.h if self.h is not None else float("inf"), retries=self.retries,
-                            stop_p_gap=self.stop_p_gap)
+                            stop_p_gap=self.stop_p_gap, counter=self.counter)
         self.q_sum, self.q_n, self.reached = 0.0, 0, False
         return self._obs()
 
@@ -108,4 +109,28 @@ def episode(env, policy, run, seed, delay=0, rng=None):
             "n_retry": sum(e["event"] == "retry" for e in info["log"]), "log": info["log"], "stops": info["stops"]}
 
 
-__all__ = ["ProfileEnv", "episode", "LEVELS"]
+def load_countermoves(path):
+    """mtd_internal/measure_countermoves.py summary -> the `counter` argument of Attacker (point estimates; the
+    intervals stay in the source file).  None when the file does not exist (counter-moves not modelled)."""
+    import json
+    p = Path(path) if path else None
+    if p is None or not p.exists():
+        return None
+    s = json.loads(p.read_text()).get("summary") or {}
+    out = {}
+    d = s.get("mav_decoy") or {}
+    if (d.get("p_detect") or {}).get("n"):
+        out["mav_decoy"] = {"p_detect": d["p_detect"]["p"],
+                            "t_detect_s": (d.get("t_detect_s") or {}).get("median") or 0.0,
+                            "p_bypass": (d.get("p_bypass_given_detect") or {}).get("p") or 0.0,
+                            "t_bypass_s": (d.get("t_bypass_s") or {}).get("median")
+                            or (d.get("t_sweep_s") or {}).get("median") or 0.0}
+    q = s.get("src_quarantine") or {}
+    if (q.get("p_evade") or {}).get("n"):
+        out["src_quarantine"] = {"p_evade": q["p_evade"]["p"],
+                                 "t_evade_s": (q.get("t_evade_s") or {}).get("median")
+                                 or (q.get("t_attempt_s") or {}).get("median") or 0.0}
+    return out or None
+
+
+__all__ = ["ProfileEnv", "episode", "LEVELS", "load_countermoves"]

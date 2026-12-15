@@ -592,8 +592,175 @@ def fig_rtt():
     return fig
 
 
+@figure("effect_matrix_r5", "Measured blocking probability of every MTD mechanism (5 repetitions)",
+        "Stop probability S = 1 − P(technique achieves its effect | mechanism) / P(achieves | no MTD) per mechanism "
+        "(level 1.0 unless marked) and attack technique, from 5 repetitions per cell measured in shuffled order. "
+        "Cell text: achieved / valid repetitions; hatched: 0 < S < 1 (Wilson 95 % interval in "
+        "mtd_effect_matrix_r5_ci.csv).")
+def fig_effect_r5():
+    d = jload(RESULTS / "mtd_effect_matrix_r5_ci.json")
+    if not d:
+        return None
+    c = pd.DataFrame(d["cells"])
+    c = c[c.mech != "none"]
+    mechs = [m for m in sorted(c.mech.unique(), key=lambda s: (s.split("@")[0], s))]
+    techs = [t for t in SHORT if t in set(c.tech)]
+    Z = np.full((len(mechs), len(techs)), np.nan)
+    fig, ax = S.figure("double", 0.5)
+    for i, m in enumerate(mechs):
+        for j, t in enumerate(techs):
+            r = c[(c.mech == m) & (c.tech == t)]
+            if r.empty or pd.isna(r.S.iloc[0]):
+                continue
+            Z[i, j] = r.S.iloc[0]
+    im = ax.imshow(Z, cmap="Greys", vmin=0, vmax=1, aspect="auto")
+    ax.grid(False)
+    for i, m in enumerate(mechs):
+        for j, t in enumerate(techs):
+            r = c[(c.mech == m) & (c.tech == t)]
+            if r.empty:
+                continue
+            r = r.iloc[0]
+            if not np.isnan(Z[i, j]) and 0 < Z[i, j] < 1:
+                ax.add_patch(plt.Rectangle((j - .5, i - .5), 1, 1, fill=False, hatch="////", lw=0, ec="#D55E00"))
+            ax.text(j, i, f"{int(r.k_achieved)}/{int(r.n)}", ha="center", va="center", fontsize=5,
+                    color="white" if (not np.isnan(Z[i, j]) and Z[i, j] > 0.55) else "black")
+    ax.set_xticks(range(len(techs)), [SHORT[t] for t in techs], rotation=35, ha="right")
+    ax.set_yticks(range(len(mechs)), mechs)
+    ax.tick_params(top=False, right=False)
+    S.label(ax, "Attack technique", "MTD mechanism @ level")
+    cb = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.01)
+    cb.set_label("Stop probability S")
+    return fig
+
+
+@figure("countermoves", "Measured counter-moves of the reactive attacker",
+        "(a) Success rates with Wilson 95 % intervals: decoy identified when the decoy is on (detection) and when it is "
+        "off (false positive), real endpoint found after identification (bypass), quarantine evaded with a new, "
+        "non-allow-listed source address, and the same probe without quarantine (control). (b) Time to decide and "
+        "time of the port sweep / address change; box: IQR, whiskers: 5-95 %.")
+def fig_countermoves():
+    d = jload(RESULTS / "mtd_countermoves.json")
+    if not d or not d.get("rows"):
+        return None
+    s = d["summary"]
+    items = [("Decoy detected", s["mav_decoy"]["p_detect"]), ("Decoy false positive", s["mav_decoy"]["false_positive"]),
+             ("Decoy bypassed", s["mav_decoy"]["p_bypass_given_detect"]),
+             ("Quarantine evaded", s["src_quarantine"]["p_evade"]),
+             ("Reach without quarantine", s["src_quarantine"]["control_reach_without_quarantine"])]
+    fig, axs = S.figure("double", 0.36, 1, 2)
+    for a_ in axs:
+        a_.set_axisbelow(True)
+    ax = axs[0]
+    for i, (n, w) in enumerate(items):
+        if not w.get("n"):
+            continue
+        ax.bar(i, w["p"], 0.6, color=S.OKABE_ITO[i], hatch=S.hatch_for(i), edgecolor="black", lw=0.4,
+               yerr=[[w["p"] - w["lo"]], [w["hi"] - w["p"]]], error_kw=dict(lw=0.6))
+        ax.text(i, w["hi"] + 0.03, f"{w['k']}/{w['n']}", ha="center", fontsize=6)
+    ax.set_xticks(range(len(items)), [n for n, _ in items], rotation=25, ha="right")
+    ax.set_ylim(0, 1.15)
+    ax.tick_params(top=False)
+    S.label(ax, "", "Rate")
+    S.panel(ax, "a")
+    rows = pd.DataFrame(d["rows"])
+    data, labs = [], []
+    dec = rows[(rows.kind == "decoy")]
+    for lab, v in (("Decide (decoy on)", dec[dec.mech_on].t_decide_s), ("Decide (decoy off)", dec[~dec.mech_on].t_decide_s),
+                   ("Port sweep", dec.get("t_bypass_s")),
+                   ("New source + probe", rows[(rows.kind == "quarantine") & rows.mech_on].get("t_evade_s"))):
+        v = pd.to_numeric(v, errors="coerce").dropna() if v is not None else pd.Series(dtype=float)
+        if len(v):
+            data.append(v.to_numpy()); labs.append(f"{lab}\n(n={len(v)})")
+    ax = axs[1]
+    if data:
+        ax.boxplot(data, whis=(5, 95), widths=0.5, medianprops=dict(color="black"), showfliers=True)
+        ax.set_xticks(range(1, len(labs) + 1), labs, fontsize=6)
+    ax.tick_params(top=False)
+    S.label(ax, "", "Time (s)")
+    S.panel(ax, "b")
+    return fig
+
+
+@figure("closed_loop_stats", "Closed-loop runs: objective reached and resilience per policy",
+        "Seven scenarios in flight, repetitions per policy as labelled; the same scenario and attack seed under every "
+        "policy (blocks). (a) Share of runs in which the attacker reached its objective, Wilson 95 % CI; (b) "
+        "normalised resilience R (1 = no loss), mean and 95 % t-interval. Stars: pairwise test against PPO, Holm-adjusted "
+        "(exact McNemar for (a), Wilcoxon signed-rank for (b)); omnibus Cochran Q / Friedman p in the panel title.")
+def fig_closed_loop_stats():
+    d = jload(RESULTS / "closed_loop_stats.json")
+    if not d:
+        return None
+    order = [p for p in ("none", "threshold", "static_all", "ppo") if p in d["policies"]]
+    name = {"none": "No MTD", "threshold": "Threshold", "static_all": "Static all", "ppo": "PPO"}
+    fig, axs = S.figure("double", 0.34, 1, 2)
+    for a_ in axs:
+        a_.set_axisbelow(True)
+    for ax, met, yl, L in ((axs[0], "reached", "Objective reached (share of runs)", "a"),
+                           (axs[1], "R_norm", "Resilience R (normalised)", "b")):
+        for i, p in enumerate(order):
+            e = d["per_policy"][p][met]
+            if met == "reached":
+                y, err, top = e["p"], [[e["p"] - e["lo"]], [e["hi"] - e["p"]]], e["hi"]
+            else:
+                y, hw = e["mean"], e["ci95"] or 0.0
+                err, top = [[hw], [hw]], y + hw
+            ax.bar(i, y, 0.6, color=S.OKABE_ITO[i], hatch=S.hatch_for(i), edgecolor="black", lw=0.4, yerr=err,
+                   error_kw=dict(lw=0.6))
+            if p != "ppo":
+                pr = d.get("pairwise", {}).get(met, {})
+                c = pr.get(f"{p}|ppo") or pr.get(f"ppo|{p}")
+                if c and c.get("p_holm", 1) < 0.05:
+                    ax.text(i, top + 0.03, A.p_stars(c["p_holm"]), ha="center", fontsize=7)
+        n = d["reps_per_policy"]
+        ax.set_xticks(range(len(order)), [f"{name[p]}\n(n={n.get(p, 0)})" for p in order])
+        ax.tick_params(top=False)
+        ax.set_ylim(0, 1.15)
+        om = d.get("omnibus", {}).get(met)
+        if om:
+            ax.set_title(f"{om['test']} p = {om['p']:.2g}", fontsize=7)
+        S.label(ax, "Defender policy", yl)
+        S.panel(ax, L)
+    return fig
+
+
+@figure("attacker_v2", "PPO retrained against the reactive attacker",
+        "Breach rate (a) and resilience R (b) at each resource budget against attacker A2 (measured re-discovery "
+        "time and counter-moves) on held-out runs: PPO trained against A2 (mean and 95 % CI over seeds), PPO trained "
+        "against A1, and the best static configuration searched against A2.")
+def fig_attacker_v2():
+    rep = jload(RESULTS / "attacker_compare_v2" / "attacker_compare.json")
+    if not rep or "A2" not in rep["profiles"]:
+        return None
+    P = rep["profiles"]["A2"]
+    buds = sorted({k.split("_f")[1].split("_")[0] for k in P if k.startswith("ppoA2_f")}, key=float)
+    if not buds:
+        return None
+    x = np.array([float(b) for b in buds])
+    fig, axs = S.figure("double", 0.34, 1, 2)
+    for ax, met, yl, L in ((axs[0], "breach", "Breach rate", "a"), (axs[1], "R", "Resilience index R (0-1)", "b")):
+        for i, (fam, lab) in enumerate((("ppoA2", "PPO trained vs. A2"), ("ppo", "PPO trained vs. A1"))):
+            mu, hw = [], []
+            for b in buds:
+                v = [s[met] for k, s in P.items() if k.startswith(f"{fam}_f{b}_s")]
+                m_, h_ = A.ci95(v) if v else (np.nan, 0)
+                mu.append(m_); hw.append(h_)
+            ax.errorbar(x, mu, yerr=hw, **S.series(i), label=lab)
+        ax.plot(x, [P.get(f"best_static_A2_f{b}", {}).get(met, np.nan) for b in buds], **S.series(2),
+                label="Best static (searched vs. A2)")
+        if "no_mtd" in P:
+            ax.axhline(P["no_mtd"][met], color="black", ls=":", lw=0.8, label="No MTD")
+        ax.set_xticks(x)
+        ax.set_ylim(-0.05, 1.1)
+        S.label(ax, "Resource budget (fraction of maximum use)", yl)
+        S.panel(ax, L)
+    axs[0].legend(fontsize=6, loc="center right")
+    return fig
+
+
 ALL = [fig_flow_tree, fig_ident_steps, fig_ident_models, fig_model_bars, fig_confusion, fig_reliability,
-       fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_attacker, fig_resource, fig_training]
+       fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_attacker, fig_resource,
+       fig_training, fig_effect_r5, fig_countermoves, fig_closed_loop_stats, fig_attacker_v2]
 
 
 # ------------------------------------------------------------------------------------------------ gallery

@@ -15,6 +15,7 @@ usage: measure_mtd_effect.py [--reps 1] [--mechs none,ip_shuffle,rate_limit@0.5,
 """
 import argparse
 import json
+import random
 import subprocess
 import sys
 import time
@@ -91,6 +92,9 @@ def main():
     ap.add_argument("--mechs", default="none," + ",".join(MECHS))
     ap.add_argument("--techs", default=",".join(TECHNIQUES))
     ap.add_argument("--out", default=str(EFFECT_MATRIX))
+    ap.add_argument("--shuffle-seed", type=int, default=None, help="shuffle the cell order within each repetition")
+    ap.add_argument("--remeasure-env-errors", action="store_true",
+                    help="measure environment failures once more (old row kept with superseded=True)")
     ap.add_argument("--rescore", action="store_true",
                     help="only re-evaluate 'achieved' of the recorded rows with the current step_achieved")
     x = ap.parse_args()
@@ -110,20 +114,48 @@ def main():
     done = {(r["mech"], r["tech"], r.get("rep", 0)) for r in res["rows"]}
     res.setdefault("provenance", []).append(provenance(args=vars(x)))     # one entry per invocation (resumes)
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
-    plan = [(m, t, k) for k in range(x.reps) for m in x.mechs.split(",") for t in x.techs.split(",")]
-    for i, (spec, tech, k) in enumerate(plan):
-        if (spec, tech, k) in done:
-            continue
+    cells = [(m, t) for m in x.mechs.split(",") for t in x.techs.split(",")]
+    plan = []
+    for k in range(x.reps):
+        blk = list(cells)
+        if x.shuffle_seed is not None:     # order shuffled per repetition: drift of the testbed is not confounded
+            random.Random(x.shuffle_seed * 1000 + k).shuffle(blk)
+        plan += [(m, t, k) for m, t in blk]
+    res["plan_order"] = [f"{m}|{t}|{k}" for m, t, k in plan]
+
+    def measure(spec, tech, k, extra=None):
         ctx = "ground" if parse_spec(spec)[0] in WIFI_MECHS else "flight"
         prep = prepare(ctx)
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()
         row = one(mm, spec, tech, ctx)
-        row.update(rep=k, prepare=prep, t=time.time())
+        row.update(rep=k, prepare=prep, t=time.time(), **(extra or {}))
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
-        print(f"[{i+1}/{len(plan)}] {spec:15s} {tech:20s} achieved={row['achieved']} rc={row['attack_rc']} "
+        return row
+
+    for i, (spec, tech, k) in enumerate(plan):
+        if (spec, tech, k) in done:
+            continue
+        row = measure(spec, tech, k)
+        print(f"[{i+1}/{len(plan)}] {spec:15s} {tech:20s} rep={k} achieved={row['achieved']} status={row['status']} "
               f"gap={row['gcs_hb_max_gap_s']}", flush=True)
+    if x.remeasure_env_errors:
+        # a row is an ENVIRONMENT failure (not an MTD effect) when the tool could not start, the vehicle was not
+        # ready, or the no-MTD reference itself failed; it is measured once more and the old row is kept, flagged
+        for j, r in enumerate(list(res["rows"])):
+            if r.get("superseded") or r.get("remeasure_of") is not None:
+                continue
+            prep_bad = (r.get("prepare") or {}).get("hb") is False
+            bad = r.get("status") == "env_error" or prep_bad or (r["mech"] == "none" and r.get("status") != "ok")
+            if not bad:
+                continue
+            res["rows"][j]["superseded"] = True
+            row = measure(r["mech"], r["tech"], r.get("rep", 0),
+                          {"remeasure_of": j, "remeasure_reason": "env_error" if r.get("status") == "env_error"
+                           else ("prepare_no_heartbeat" if prep_bad else "reference_not_ok")})
+            print(f"[re] {r['mech']:15s} {r['tech']:20s} rep={r.get('rep', 0)} -> achieved={row['achieved']} "
+                  f"status={row['status']}", flush=True)
 
 
 if __name__ == "__main__":

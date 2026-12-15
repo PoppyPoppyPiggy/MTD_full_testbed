@@ -39,6 +39,7 @@ NF, NT = len(FLOW_IDS), len(TECHS)
 THREADS = int(os.environ.get("OMP_NUM_THREADS", "4"))
 EPOCHS = 40
 MAX_FOLDS = 99
+VAL_FRAC = 0.15
 torch.set_num_threads(THREADS)
 
 
@@ -83,6 +84,51 @@ def summarise(P_raw, P_cal, y, steps, prefix_b, run_ids):
     out["final_acc"] = float(np.trace(cm) / max(1, cm.sum()))
     out["confusion_final"] = cm.tolist()
     return out
+
+
+def _top_label(P, iso):
+    """top-label isotonic recalibration: the predicted class gets iso(confidence), the others share the rest in
+    their original proportions (argmax unchanged)"""
+    P = P.copy()
+    i = P.argmax(1)
+    c = P[np.arange(len(P)), i]
+    c2 = np.clip(iso.predict(c), 1e-6, 1 - 1e-6)
+    rest = np.clip(1 - c, 1e-12, None)
+    P *= ((1 - c2) / rest)[:, None]
+    P[np.arange(len(P)), i] = c2
+    return P
+
+
+def calibrators(zv, yv, rv):
+    """fit on validation logits (runs of the training folds, never test runs): ts = temperature, iso = top-label
+    isotonic on the raw softmax, ts_iso = isotonic after temperature.  The one applied as 'sel' is chosen BEFORE
+    looking at the test fold: lowest ECE in a 2-fold cross-fit over the validation RUNS."""
+    from sklearn.isotonic import IsotonicRegression
+
+    def fit(z, y):
+        T = fm.fit_temperature(z, y)
+        P0, P1 = fm.softmax(z), fm.softmax(z, T)
+        i0 = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1).fit(P0.max(1), (P0.argmax(1) == y).astype(float))
+        i1 = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1).fit(P1.max(1), (P1.argmax(1) == y).astype(float))
+        return {"raw": lambda zz: fm.softmax(zz), "ts": lambda zz: fm.softmax(zz, T),
+                "iso": lambda zz: _top_label(fm.softmax(zz), i0), "ts_iso": lambda zz: _top_label(fm.softmax(zz, T), i1)}, T
+
+    runs = np.unique(rv)
+    score = {k: [] for k in ("raw", "ts", "iso", "ts_iso")}
+    if len(runs) >= 4:
+        rng = np.random.default_rng(0)
+        half = set(rng.permutation(runs)[:len(runs) // 2])
+        a = np.array([r in half for r in rv])
+        for fit_m, ev_m in ((a, ~a), (~a, a)):
+            if fit_m.sum() < 10 or ev_m.sum() < 10 or len(np.unique(yv[fit_m])) < 2:
+                continue
+            f, _ = fit(zv[fit_m], yv[fit_m])
+            for k, g in f.items():
+                score[k].append(ece(g(zv[ev_m]), yv[ev_m])[0])
+    cv = {k: float(np.mean(v)) for k, v in score.items() if v}
+    sel = min(cv, key=cv.get) if cv else "ts"
+    f, T = fit(zv, yv)
+    return f, T, sel, cv
 
 
 def attack_rows(seqs, logits_list):
@@ -228,7 +274,7 @@ def evaluate_fold(models, tr_df, te_df, base, seeds, log):
         n_seeds = min(2, seeds) if model == "rf" else seeds
         for seed in range(n_seeds):
             t0 = time.time()
-            tr_seq, va_seq = split_val(tr_seq_all, seed=seed)
+            tr_seq, va_seq = split_val(tr_seq_all, frac=VAL_FRAC, seed=seed)
             if model in fm.ENCODERS:
                 w = [5.0 if s["kind"] == "campaign" else 1.0 for s in tr_seq]
                 m = fm.train_seq(model, tr_seq, va_seq, NF, NT, seed=seed, weights=w, epochs=EPOCHS)
@@ -244,16 +290,23 @@ def evaluate_fold(models, tr_df, te_df, base, seeds, log):
                 zv, fv, zt, ft = run_feature_model(model, tr_rows, va_rows, te_df, base, seed)
                 dv, dt = per_run(fv, zv), per_run(ft, zt)
                 lv, lt = [dv[s["run_id"]] for s in va_seq], [dt[s["run_id"]] for s in te_seq]
-            zv, yv, *_ = attack_rows(va_seq, lv)
-            T = fm.fit_temperature(zv, yv)
+            zv, yv, _, _, rv = attack_rows(va_seq, lv)
+            cal, T, sel, cv = calibrators(zv, yv, rv)
             zt, yt, st, bt, rt = attack_rows(te_seq, lt)
             summ = summarise(fm.softmax(zt), fm.softmax(zt, T), yt, st, bt, rt)
-            summ.update(temperature=T, seed=seed, train_s=round(time.time() - t0, 1))
+            for k, g in cal.items():
+                if k != "raw":
+                    summ["all"][f"ece_{k}"] = ece(g(zt), yt)[0]
+            summ["all"]["ece_sel"] = ece(cal[sel](zt), yt)[0]
+            summ.update(temperature=T, calibrator_sel=sel, calibrator_cv_ece=cv, seed=seed,
+                        train_s=round(time.time() - t0, 1))
             res[model].append(summ)
             if seed == 0:
                 preds[model] = (rt, st, yt, fm.softmax(zt, T))
             log(f"   {model:12s} seed {seed}: acc {summ['all']['acc']:.3f} final {summ['final_acc']:.3f} "
-                f"ece {summ['all']['ece_raw']:.3f}->{summ['all']['ece_cal']:.3f} T={T:.2f} ({summ['train_s']} s)")
+                f"ece {summ['all']['ece_raw']:.3f}->ts {summ['all']['ece_cal']:.3f} iso {summ['all']['ece_iso']:.3f} "
+                f"ts+iso {summ['all']['ece_ts_iso']:.3f} sel[{sel}] {summ['all']['ece_sel']:.3f} T={T:.2f} "
+                f"({summ['train_s']} s)")
     return res, preds
 
 
@@ -264,6 +317,9 @@ def aggregate(per_fold):
         runs = [s for f in per_fold for s in f[model]]
         agg = {k: [r["all"][k] for r in runs] for k in ("acc", "macro_f1", "top3", "nll", "ece_raw", "ece_cal",
                                                         "prefix_bound")}
+        for k in ("ece_ts", "ece_iso", "ece_ts_iso", "ece_sel"):
+            if all(k in r["all"] for r in runs):
+                agg[k] = [r["all"][k] for r in runs]
         agg["final_acc"] = [r["final_acc"] for r in runs]
         o = {k: {"mean": float(np.mean(v)), "sd": float(np.std(v))} for k, v in agg.items()}
         steps = sorted({k for r in runs for k in r["by_step"]})
@@ -274,6 +330,8 @@ def aggregate(per_fold):
         o["confusion_final_seed0"] = cm.tolist()
         o["reliability_cal_seed0"] = [x for r in runs if r["seed"] == 0 for x in r["reliability_cal"]]
         o["reliability_raw_seed0"] = [x for r in runs if r["seed"] == 0 for x in r["reliability_raw"]]
+        o["calibrator_selected"] = dict(pd.Series([r.get("calibrator_sel", "ts") for r in runs]).value_counts())
+        o["calibrator_selected"] = {k: int(v) for k, v in o["calibrator_selected"].items()}
         o["train_s_mean"] = float(np.mean([r["train_s"] for r in runs]))
         o["n_evals"] = len(runs)
         out[model] = o
@@ -291,9 +349,11 @@ def main():
     ap.add_argument("--aug-test-per-flow", type=int, default=8)
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--max-folds", type=int, default=99, help="smoke tests only")
+    ap.add_argument("--val-frac", type=float, default=0.15,
+                    help="share of the training RUNS held out for early stopping and calibration")
     a = ap.parse_args()
-    global EPOCHS, MAX_FOLDS
-    EPOCHS, MAX_FOLDS = a.epochs, a.max_folds
+    global EPOCHS, MAX_FOLDS, VAL_FRAC
+    EPOCHS, MAX_FOLDS, VAL_FRAC = a.epochs, a.max_folds, a.val_frac
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     logf = open(out / "flow40_eval.log", "a")

@@ -73,6 +73,48 @@ def test_common_random_numbers():
     assert a.log == b.log
 
 
+def _static(mech, counter, profile="A2", horizon=600):
+    U = np.random.default_rng(0).random((MAX_ATTEMPTS, SLOTS))
+    sp = lambda m, l, t: 1.0 if (m == mech and t == "mavlink_fingerprint") else 0.0  # noqa: E731
+    a = Attacker(profile, PATH, {}, sp, {}, [3, 3, 3], U, h=10, retries=2, counter=counter)
+    lv = np.zeros(len(MECHS), dtype=int)
+    lv[MECHS.index(mech)] = 3
+    a.begin(1)
+    for t in range(1, horizon):
+        if a.window(t, lv):
+            break
+    return a
+
+
+def test_decoy_detected_and_bypassed_then_objective():
+    a = _static("mav_decoy", {"mav_decoy": {"p_detect": 1.0, "t_detect_s": 7, "p_bypass": 1.0, "t_bypass_s": 20}})
+    cm = [e for e in a.log if e["event"] == "countermove"]
+    assert cm and cm[0]["reason"] == "decoy_identified_and_bypassed" and cm[0]["wait_s"] == 27
+    assert a.reached and a.plan == PATH and "mav_decoy" in a.neutralized
+
+
+def test_decoy_detected_not_bypassed_leaves_branch_without_retries():
+    a = _static("mav_decoy", {"mav_decoy": {"p_detect": 1.0, "t_detect_s": 5, "p_bypass": 0.0}})
+    ev = [e["event"] for e in a.log]
+    assert ev[:2] == ["countermove", "switch"] and "retry" not in ev[:2]
+    assert a.reached and "mavlink_fingerprint" not in a.plan
+
+
+def test_decoy_not_detected_deceives():
+    a = _static("mav_decoy", {"mav_decoy": {"p_detect": 0.0, "t_detect_s": 5, "p_bypass": 1.0}})
+    assert a.gave_up and not a.reached and a.log[-1]["reason"] == "deceived_by_decoy"
+
+
+def test_quarantine_evasion_and_a1_ignores_countermoves():
+    c = {"src_quarantine": {"p_evade": 1.0, "t_evade_s": 3}}
+    a = _static("src_quarantine", c)
+    assert a.reached and a.log[0]["reason"] == "quarantine_evaded_new_source"
+    a1 = _static("src_quarantine", c, profile="A1")
+    assert a1.gave_up and not a1.reached
+    a0 = _static("src_quarantine", {"src_quarantine": {"p_evade": 0.0, "t_evade_s": 3}})
+    assert "quarantine_evaded_new_source" not in {e.get("reason") for e in a0.log}
+
+
 def test_alternatives_and_decomposition():
     assert alternatives(["recon_scan"], ["mavlink_fingerprint"]) == ["cc_bruteforce", "param_extract"]
     rows = decompose(lambda m, l, t, h: 1.0 if np.isinf(h) else 1 - np.exp(-h / (220 - 200 * l)), ["x"],

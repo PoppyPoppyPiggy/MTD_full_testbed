@@ -108,7 +108,7 @@ def load_resources(path):
 
 
 def load_effect(path):
-    rows = json.loads(Path(path).read_text())["rows"]
+    rows = [r for r in json.loads(Path(path).read_text())["rows"] if not r.get("superseded")]
     df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
     S = {}
@@ -411,6 +411,12 @@ def main():
     ap.add_argument("--rediscover-s", type=float, default=None)
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
+                    help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
+    ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
+    ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
+    ap.add_argument("--rediscover-from", default="",
+                    help="comma-separated run dirs: h = median measured recon time (overrides --rediscover-s)")
     x = ap.parse_args()
     torch.set_num_threads(1)                       # small net; leave the other cores to the testbed
     out = Path(x.out)
@@ -418,7 +424,26 @@ def main():
     pred = pd.read_csv(x.pred)
     S, base = load_effect(x.effect)
     U, gap, measured_in = load_resources(x.resources)
-    env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
+    h_src = {"rediscover_s": x.rediscover_s, "source": "argument" if x.rediscover_s is not None else "none"}
+    if x.rediscover_from:
+        from tifs.attacker.profiles import rediscover_from_runs
+        hm = rediscover_from_runs(x.rediscover_from.split(","))
+        if hm:
+            x.rediscover_s = hm["median_s"]
+            h_src = {"rediscover_s": hm["median_s"], "source": "measured", "p95_s": hm["p95_s"], "n": hm["n"],
+                     "dirs": x.rediscover_from}
+        else:
+            h_src["note"] = "no measured recon runs found; kept --rediscover-s"
+    if x.attacker == "A2":
+        from attacker_env import ProfileEnv, load_countermoves
+        counter = load_countermoves(x.countermoves)
+        env = ProfileEnv(pred, S, base, U, gap, profile="A2", rediscover_s=x.rediscover_s,
+                         attack_budget_s=x.attack_budget_s, counter=counter)
+        h_src.update(attacker="A2", attack_budget_s=x.attack_budget_s, countermoves=counter,
+                     countermoves_file=x.countermoves or None)
+    else:
+        env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
+        h_src["attacker"] = "A1"
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
     rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
                                                            for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)}
@@ -433,7 +458,7 @@ def main():
                                                  for i, a in enumerate(RESOURCES)},
                         "max_use_all_mechanisms": dict(zip(RESOURCES, env.scale.tolist())),
                         "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
-           "rediscover_s": x.rediscover_s, "levels": LEVELS, "resources": RESOURCES,
+           "rediscover_s": x.rediscover_s, "attacker_model": h_src, "levels": LEVELS, "resources": RESOURCES,
            "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
                     "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
                     "dropped_incomplete": env.dropped},

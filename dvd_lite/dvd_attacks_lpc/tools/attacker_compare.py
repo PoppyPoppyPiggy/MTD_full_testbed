@@ -35,7 +35,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "mtd"))
-from attacker_env import ProfileEnv, episode  # noqa: E402
+from attacker_env import ProfileEnv, episode, load_countermoves  # noqa: E402
 from multi_mtd_ppo import (L, LEVELS, M, MECHS, RESOURCES, Net, best_static, load_effect,  # noqa: E402
                            load_resources, net_policy, run_scenario, static_policy)
 from scipy import stats  # noqa: E402
@@ -133,13 +133,17 @@ def main():
     ap.add_argument("--profiles", default="A1,A2,A3")
     ap.add_argument("--attack-budget-s", type=float, default=600.0,
                     help="A2/A3: time the attacker may spend from its start (run extended with its last attack window)")
+    ap.add_argument("--ppo-a2-dir", default="", help="policies trained against A2 (multi_mtd_ppo.py --attacker A2)")
+    ap.add_argument("--countermoves", default="", help="results/mtd_countermoves.json (A2/A3 counter-moves)")
+    ap.add_argument("--h-dirs", default=str(DATA / "cti_flows40"), help="measured runs for --h auto")
     a = ap.parse_args()
     torch.set_num_threads(1)
     t0 = time.time()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    counter = load_countermoves(a.countermoves)
 
-    meas = rediscover_from_runs([DATA / "cti_flows40"]) if a.h == "auto" else None
+    meas = rediscover_from_runs(a.h_dirs.split(",")) if a.h == "auto" else None
     if meas:
         h, h_src = meas["median_s"], {"source": "measured", **{k: v for k, v in meas.items() if k != "samples"}}
     else:
@@ -151,7 +155,8 @@ def main():
     ppo_rep = json.loads((Path(a.ppo_dir) / "multi_mtd_ppo_report.json").read_text())
 
     envs = {p: ProfileEnv(pred, S, base, U, gap, profile=p if p != "A3" else "A2", rediscover_s=h,
-                          retries=a.retries, attack_budget_s=a.attack_budget_s) for p in a.profiles.split(",")}
+                          retries=a.retries, attack_budget_s=a.attack_budget_s, counter=counter)
+            for p in a.profiles.split(",")}
     env0 = next(iter(envs.values()))
     policies = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "static_all_1.0": static_policy(np.full(M, L - 1))}
     budget_of = {}
@@ -165,6 +170,15 @@ def main():
             if f.exists():
                 policies[f"ppo_f{b}_s{s}"] = net_policy(load_net(f, env0.obs_dim), True)
                 budget_of[f"ppo_f{b}_s{s}"] = b
+    a2_rep = None
+    if a.ppo_a2_dir and (Path(a.ppo_a2_dir) / "multi_mtd_ppo_report.json").exists():
+        a2_rep = json.loads((Path(a.ppo_a2_dir) / "multi_mtd_ppo_report.json").read_text())
+        for b in sorted(a2_rep["ppo"], key=float):
+            for s in range(len(a2_rep["ppo"][b]["seeds"])):
+                f = Path(a.ppo_a2_dir) / f"policy_f{b}_s{s}.json"
+                if f.exists():
+                    policies[f"ppoA2_f{b}_s{s}"] = net_policy(load_net(f, env0.obs_dim), True)
+                    budget_of[f"ppoA2_f{b}_s{s}"] = b
 
     # the best static vector of multi_mtd_ppo.py was searched against A1; search it again against A2 so the
     # reference is the best FIXED configuration against the reactive attacker (same greedy search, training runs)
@@ -176,7 +190,9 @@ def main():
             best_a2[b] = {"levels": dict(zip(MECHS, np.array(LEVELS)[idx].tolist())), "train_breach": ev["breach"]}
             print("best static vs A2", b, best_a2[b], f"({time.time() - t0:.0f} s)", flush=True)
 
-    res = {"h": h_src, "best_static_A2": best_a2, "retries": a.retries, "attack_budget_s": a.attack_budget_s, "delays": [int(d) for d in a.delays.split(",")], "reps": a.reps,
+    res = {"h": h_src, "countermoves": counter, "countermoves_file": a.countermoves or None,
+           "ppo_a2_dir": a.ppo_a2_dir or None,
+           "ppo_a2_attacker_model": (a2_rep or {}).get("attacker_model"), "best_static_A2": best_a2, "retries": a.retries, "attack_budget_s": a.attack_budget_s, "delays": [int(d) for d in a.delays.split(",")], "reps": a.reps,
            "test_runs": [str(g["run_id"].iloc[0]) for g in env0.test_runs], "profiles": {}, "comparison": {},
            "notes": ["defender observes the CTI outputs of the recorded run; after an A2 switch the real CTI would "
                      "see the new technique (favours the attacker against CTI-driven policies)",
@@ -184,7 +200,7 @@ def main():
                      "training runs, reported on held-out runs of that scenario",
                      "R = mean over the attack horizon of (1 - legit unavailable) x [objective not yet reached]",
                      "PPO policies were trained against the A1 attacker with re-discovery " +
-                     str(ppo_rep.get("rediscover_s")) + " s (mtd/multi_mtd_ppo.py); not retrained here"]}
+                     str(ppo_rep.get("rediscover_s")) + " s (mtd/multi_mtd_ppo.py); ppoA2_* were trained against A2 (--ppo-a2-dir)"]}
     eps_all = {}
     for prof, env in envs.items():
         res["profiles"][prof] = {}
@@ -209,6 +225,8 @@ def main():
         for name, b in budget_of.items():
             if not name.startswith("ppo"):
                 continue
+            if (prof, name) not in eps_all:
+                continue
             ref = f"best_static_A2_f{b}" if prof != "A1" and (prof, f"best_static_A2_f{b}") in eps_all \
                 else f"best_static_f{b}"
             x, y = eps_all[(prof, name)], eps_all[(prof, ref)]
@@ -224,6 +242,28 @@ def main():
             res["comparison"][prof][name] = {"vs": ref, "breach_diff": float(np.mean(bx) - np.mean(by_)),
                                              "R_diff": float(np.mean(rx) - np.mean(ry)), "p_breach": float(tb),
                                              "p_R": float(tr), "tests": tests}
+        # Holm correction over the per-seed tests of this profile; seed-level summary per (family, budget)
+        cmp_ = res["comparison"][prof]
+        for key in ("p_breach", "p_R"):
+            names = sorted(cmp_, key=lambda n: cmp_[n][key])
+            m_, run_max = len(names), 0.0
+            for i, n in enumerate(names):
+                run_max = max(run_max, min(1.0, (m_ - i) * cmp_[n][key]))
+                cmp_[n][key + "_holm"] = run_max
+        fam = {}
+        for n, c in cmp_.items():
+            fam.setdefault((n.split("_")[0], budget_of[n]), []).append((n, c))
+        res.setdefault("seed_summary", {})[prof] = {
+            f"{f}_f{b}": {"n_seeds": len(v), "vs": v[0][1]["vs"],
+                          "breach_diff": ci([c["breach_diff"] for _, c in v]),
+                          "R_diff": ci([c["R_diff"] for _, c in v]),
+                          "seeds_better_breach_holm05": sum(c["breach_diff"] < 0 and c["p_breach_holm"] < 0.05
+                                                            for _, c in v),
+                          "seeds_worse_breach_holm05": sum(c["breach_diff"] > 0 and c["p_breach_holm"] < 0.05
+                                                           for _, c in v),
+                          "seeds_better_R_holm05": sum(c["R_diff"] > 0 and c["p_R_holm"] < 0.05 for _, c in v),
+                          "seeds_worse_R_holm05": sum(c["R_diff"] < 0 and c["p_R_holm"] < 0.05 for _, c in v)}
+            for (f, b), v in fam.items()}
 
     # why one moving mechanism is enough against A1
     techs = sorted({t for (_, _, t) in S})
@@ -242,11 +282,11 @@ def main():
     if not sc.empty:
         res["stop_causes"] = {f"{p}|{n}": g.groupby(["tech", "cause"]).size().unstack(fill_value=0).to_dict()
                               for (p, n), g in sc[sc.policy.isin(["best_static_f0.25", "best_static_A2_f0.25",
-                                                                          "ppo_f0.25_s0", "no_mtd"])]
+                                                                          "ppo_f0.25_s0", "ppoA2_f0.25_s0", "no_mtd"])]
                               .groupby(["profile", "policy"])}
         sc.to_csv(out / "stop_causes.csv", index=False)
     logs = [{"profile": p, "policy": n, "run": e["run"], "rep": e["rep"], **ev}
-            for (p, n), eps in eps_all.items() if n in ("best_static_f0.25", "best_static_A2_f0.25", "ppo_f0.25_s0")
+            for (p, n), eps in eps_all.items() if n in ("best_static_f0.25", "best_static_A2_f0.25", "ppo_f0.25_s0", "ppoA2_f0.25_s0")
             for e in eps[:40]
             for ev in e["log"]]
     pd.DataFrame(logs).to_csv(out / "attacker_decision_log.csv", index=False)
