@@ -1,0 +1,123 @@
+{
+  "ppo_first_update_seed0": {
+    "steps": "2092",
+    "ratio_epoch0_mean": "1.000187955119393",
+    "kl": "0.013168965494542412",
+    "epochs": "10",
+    "clipfrac": "0.1896952480980844",
+    "max_abs_step_reward": "504.2487323949337"
+  },
+  "ppo_first_update_seed1": {
+    "ratio_epoch0_mean": "0.9994690671111598",
+    "kl": "0.011755772217205076",
+    "epochs": "10"
+  },
+  "episode_diversity_seed0": {
+    "episodes": 78,
+    "distinct_first_phase_change_step": 12,
+    "first_phase_change_examples": [
+      2,
+      6,
+      2,
+      7,
+      4,
+      7,
+      2,
+      2,
+      7,
+      4
+    ],
+    "mission_duration_values": [
+      "200.0"
+    ],
+    "levels": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "seed_effect_first5_rewards": {
+    "seed0": [
+      505.648,
+      512.693,
+      548.554,
+      514.699,
+      542.243
+    ],
+    "seed1": [
+      514.579,
+      515.158,
+      507.286,
+      499.613,
+      508.923
+    ],
+    "differ": true
+  },
+  "constant_action_sweep_L2": {
+    "-1.0": {
+      "reward": 441.4,
+      "breach": 0.067,
+      "pdef": 0.231,
+      "cost": 0.0,
+      "len": 40.9
+    },
+    "-0.5": {
+      "reward": 441.4,
+      "breach": 0.067,
+      "pdef": 0.231,
+      "cost": 0.0,
+      "len": 40.9
+    },
+    "0.0": {
+      "reward": 526.4,
+      "breach": 0.0,
+      "pdef": 0.993,
+      "cost": 1.7,
+      "len": 28.1
+    },
+    "0.5": {
+      "reward": 526.1,
+      "breach": 0.0,
+      "pdef": 1.0,
+      "cost": 3.18,
+      "len": 27.3
+    },
+    "1.0": {
+      "reward": 526.3,
+      "breach": 0.0,
+      "pdef": 1.0,
+      "cost": 4.93,
+      "len": 27.4
+    }
+  },
+  "baseline_breach_by_level_L0_L4": {
+    "baseline": [
+      0.0,
+      0.0,
+      0.033,
+      0.1,
+      0.967
+    ],
+    "static_mtd": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.033
+    ],
+    "heuristic_cti": [
+      0.0,
+      0.0,
+      0.0,
+      0.1,
+      0.667
+    ]
+  }
+}
