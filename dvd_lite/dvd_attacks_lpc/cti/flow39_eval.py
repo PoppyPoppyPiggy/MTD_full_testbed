@@ -297,6 +297,7 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     logf = open(out / "flow40_eval.log", "a")
+    fm.HISTORY = out / "train_history.jsonl"
 
     def log(s):
         print(s, flush=True)
@@ -318,6 +319,7 @@ def main():
             if f >= MAX_FOLDS:
                 break
             log(f" fold {f}")
+            fm.FOLD = f"real{f}"
             tr = pd.concat([A, R.iloc[itr]], ignore_index=True)
             res, pr = evaluate_fold(models, tr, R.iloc[ite], base, a.seeds, log)
             folds.append(res); preds.append(pr)
@@ -331,6 +333,7 @@ def main():
             if f >= MAX_FOLDS:
                 break
             log(f" fold {f}")
+            fm.FOLD = f"aug{f}"
             S_tr, S_te = S[~S.run_id.isin(test_src)], S[S.run_id.isin(test_src)]
             A_tr = make_aug(S_tr, a.aug_per_flow, seed=10 + f, tag="augtr")
             A_te = make_aug(S_te, a.aug_test_per_flow, seed=100 + f, tag="augte")

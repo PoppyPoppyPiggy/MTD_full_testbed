@@ -14,7 +14,9 @@ Temperature scaling: one temperature per model, fitted on validation runs taken 
 """
 from __future__ import annotations
 
+import json
 import math
+import time
 from typing import Dict, List
 
 import numpy as np
@@ -23,6 +25,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
+HISTORY = None          # path of a jsonl file for per-epoch validation loss / accuracy (set by flow39_eval)
+FOLD = None
 
 
 # ------------------------------------------------------------------------------------------- sequence models
@@ -155,7 +159,11 @@ def train_seq(kind, train, val, n_flow, n_tech, seed=0, epochs=40, bs=32, lr=2e-
             nn.utils.clip_grad_norm_(m.parameters(), 1.0)
             opt.step()
             sched.step()
-        vl = val_loss(m, val, n_flow)
+        vl, va = val_loss(m, val, n_flow, with_acc=True)
+        if HISTORY is not None:                # per-epoch learning curve for the live dashboard
+            with open(HISTORY, "a") as f:
+                f.write(json.dumps({"t": time.time(), "model": kind, "seed": seed, "fold": FOLD, "epoch": ep + 1,
+                                    "val_loss": round(vl, 4), "val_acc": round(va, 4)}) + "\n")
         if vl < best - 1e-4:
             best, best_state, bad = vl, {k: v.detach().clone() for k, v in m.state_dict().items()}, 0
         else:
@@ -178,16 +186,17 @@ def seq_logits(m, seqs, bs=64) -> List[np.ndarray]:
     return out
 
 
-def val_loss(m, val, n_flow):
+def val_loss(m, val, n_flow, with_acc=False):
     L = seq_logits(m, val)
-    num = den = 0.0
+    num = den = hit = 0.0
     for lg, s in zip(L, val):
         mk = s["y"] >= 0
         if mk.any():
             z = torch.as_tensor(lg[mk])
             num += float(F.cross_entropy(z, torch.as_tensor(s["y"][mk]), reduction="sum"))
+            hit += float((lg[mk].argmax(1) == s["y"][mk]).sum())
             den += mk.sum()
-    return num / max(den, 1)
+    return (num / max(den, 1), hit / max(den, 1)) if with_acc else num / max(den, 1)
 
 
 # ------------------------------------------------------------------------------------------ calibration

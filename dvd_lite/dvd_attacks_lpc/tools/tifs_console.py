@@ -9,6 +9,8 @@ the files this project writes under ~/tifs (data, logs, results).
   python3 tools/tifs_console.py show RUN --pred FILE   ... plus CTI classifier outputs per second
   python3 tools/tifs_console.py mtd RUN                MTD mechanisms applied during a closed-loop run
   python3 tools/tifs_console.py watch                  status every 10 s (Ctrl-C to stop)
+  ~/tifs/.venv_gpu/bin/python tools/tifs_console.py live   full-screen dashboard (pipelines, attack, MTD, GPU,
+                                                       logs) from status.json of tools/live_dashboard.py
 
 Timeline letters: one character per second.
   . benign  R recon_scan  F mavlink_fingerprint  B cc_bruteforce  P param_extract  M mission_extract
@@ -163,6 +165,91 @@ def cmd_mtd(a):
         print(f" {e['t_rel']:5.0f}  {str(e.get('cti_top', ''))[:32]:32s} {row}")
 
 
+def cmd_live(a):
+    """full-screen dashboard (rich) from ~/tifs/results/live/status.json, written by tools/live_dashboard.py"""
+    try:
+        from rich import box
+        from rich.console import Group
+        from rich.layout import Layout
+        from rich.live import Live
+        from rich.panel import Panel
+        from rich.progress_bar import ProgressBar
+        from rich.table import Table
+        from rich.text import Text
+    except ImportError:
+        sys.exit("rich is not installed: use ~/tifs/.venv_gpu/bin/python, or `watch` for the plain view")
+    from datetime import datetime, timedelta, timezone
+    kst = timezone(timedelta(hours=9))
+    f = RES / "live" / "status.json"
+
+    def hhmm(ts):
+        return datetime.fromtimestamp(ts, kst).strftime("%H:%M") if ts else ""
+
+    def view():
+        try:
+            st = json.loads(f.read_text())
+        except Exception:
+            return Panel(f"{f} not found - start tools/live_dashboard.py", title="TIFS testbed")
+        stg = Table(box=box.SIMPLE_HEAD, expand=True, pad_edge=False)
+        for c, kw in (("stage", {"ratio": 5}), ("state", {}), ("done", {"justify": "right"}), ("", {"ratio": 3}),
+                      ("ETA", {"justify": "right"})):
+            stg.add_column(c, **kw)
+        colour = {"running": "cyan", "done": "green", "waiting": "yellow", "stopped": "red"}
+        for p in st["pipelines"]:
+            stg.add_row(Text(p["title"], style="bold"), "", "", "", "")
+            for s in p["stages"]:
+                stg.add_row("  " + s["name"], Text(s["state"], style=colour.get(s["state"], "")),
+                            f"{s['done']}/{s['total']}", ProgressBar(total=max(1, s["total"]), completed=s["done"]),
+                            hhmm(s.get("eta")))
+        r = st.get("current_run") or {}
+        att = Table(box=None, expand=True, show_header=False)
+        if r.get("path"):
+            done = {s["i"]: s for s in r.get("steps") or []}
+            for i, t in enumerate(r["path"]):
+                s = done.get(i)
+                mark = (Text("achieved", "green") if s.get("achieved") else Text("not achieved", "red")) if s else \
+                    (Text("running", "cyan") if r.get("current_i") == i else Text("pending", "dim"))
+                att.add_row(f"{i + 1}. {t}", mark, (s or {}).get("status") or "")
+            head = f"{r.get('flow') or r.get('scenario')}  ({r.get('context')})  {r['run_id'][:34]}"
+        else:
+            head = "no run under way"
+        cl = st.get("last_closed_loop") or {}
+        mtd = Table(box=None, expand=True, show_header=False)
+        if cl.get("log"):
+            last = cl["log"][-1]["applied"]
+            for m, v in last.items():
+                lv = float(v) if isinstance(v, (int, float)) else 1.0
+                mtd.add_row(m, ProgressBar(total=1.0, completed=lv), f"{lv:.2f}")
+        g = st.get("gpu") or {}
+        ev = (st.get("training") or {}).get("evals") or []
+        gp = Table(box=None, expand=True, show_header=False)
+        if g.get("name"):
+            gp.add_row(g["name"], f"{g['util']:.0f} %", f"{g['mem_used'] / 1024:.1f}/{g['mem_total'] / 1024:.0f} GB",
+                       f"{g['temp']:.0f} C")
+        for e in ev[-6:]:
+            gp.add_row(f"{e['proto']} fold {e['fold']}  {e['model']} s{e['seed']}", f"acc {e['acc']:.3f}",
+                       f"final {e['final']:.2f}", f"ECE {e['ece_raw']:.2f}->{e['ece_cal']:.2f}")
+        lg = Text()
+        for x in st.get("logs") or []:
+            lg.append(f"-- {x['file']}\n", style="bold")
+            for ln in x["lines"][-6:]:
+                bad = any(k in ln.lower() for k in ("error", "traceback", "fail", "exception"))
+                lg.append(ln[:160] + "\n", style="red" if bad else "")
+        lay = Layout()
+        lay.split_column(Layout(Panel(stg, title=f"TIFS testbed  -  {st['t_kst']}", border_style="blue"), ratio=7),
+                         Layout(name="mid", ratio=4), Layout(Panel(lg, title="recent log lines"), ratio=4))
+        lay["mid"].split_row(Layout(Panel(Group(Text(head, style="bold"), att), title="attack under way")),
+                             Layout(Panel(mtd if cl.get("log") else Text("no closed-loop run yet", "dim"),
+                                          title=f"MTD levels (last run {cl.get('scenario') or ''})")),
+                             Layout(Panel(gp, title="GPU training")))
+        return lay
+
+    with Live(view(), refresh_per_second=1, screen=True) as live:
+        while True:
+            time.sleep(a.every)
+            live.update(view())
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -171,7 +258,10 @@ def main():
     s = sub.add_parser("show"); s.add_argument("run"); s.add_argument("--pred", default=str(RES / "cti_scenario_eval" / "P3_predictions.csv"))
     m = sub.add_parser("mtd"); m.add_argument("run")
     sub.add_parser("watch")
+    lv = sub.add_parser("live"); lv.add_argument("--every", type=float, default=5)
     a = ap.parse_args()
+    if a.cmd == "live":
+        return cmd_live(a)
     if a.cmd == "watch":
         while True:
             os.system("clear")

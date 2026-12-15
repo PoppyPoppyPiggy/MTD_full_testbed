@@ -15,6 +15,7 @@ import json
 import random
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -42,6 +43,18 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
     procs, meta["bridge"] = start_captures(rdir)
     meta["t_capture_start"] = time.time()
     logs = []
+    live = threading.Event()
+
+    def progress():                          # for the live dashboard: steps finished so far, step under way
+        while not live.wait(3):
+            done = list(meta["steps"])
+            cur = steps[len(done)] if len(done) < len(steps) and time.time() - meta["t_capture_start"] >= PRE_S else None
+            (rdir / "progress.json").write_text(json.dumps(
+                {"run_id": rid, "flow": fid, "context": context, "path": steps, "t_capture_start": meta["t_capture_start"],
+                 "current": cur, "current_i": len(done) if cur else None,
+                 "steps": [{k: s.get(k) for k in ("i", "technique", "t_start", "t_end", "status", "achieved", "elapsed_s")}
+                           for s in done]}, default=str))
+    threading.Thread(target=progress, daemon=True).start()
     try:
         time.sleep(PRE_S)
         run_steps(steps, rng, meta["steps"], logs)
@@ -50,6 +63,7 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
     except Exception as e:  # noqa: BLE001  a crashed run is recorded and collected again
         meta["error"] = repr(e)
     finally:
+        live.set()
         stop(procs)
         meta["t_capture_end"] = time.time()
         (rdir / "attack.jsonl").write_text("".join(logs))

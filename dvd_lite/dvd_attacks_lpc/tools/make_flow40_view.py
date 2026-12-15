@@ -26,9 +26,10 @@ import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs.flow_graph import FLOW_IDS, FLOWS, GRAPH, branch_points  # noqa: E402
+from tifs.plotting import style as S  # noqa: E402
 
-INK, INK2, GRID, SURF = "#191919", "#666666", "#e6e6e6", "#ffffff"
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+INK, INK2, GRID, SURF = "#000000", "#555555", "#E5E5E5", "#ffffff"
+SERIES = S.OKABE_ITO
 MODEL_ORDER = ["rf", "xgb", "minirocket", "gru", "tcn", "transformer"]
 MODEL_NAME = {"rf": "RF two-stage (current)", "xgb": "XGBoost (GPU)", "minirocket": "MiniRocket",
               "gru": "GRU (GPU)", "tcn": "Causal TCN (GPU)", "transformer": "Causal Transformer (GPU)"}
@@ -38,10 +39,14 @@ SHORT = {"recon_scan": "recon", "mavlink_fingerprint": "fingerprint", "cc_brutef
          "flight_termination": "terminate", "waypoint_inject": "waypoint", "mode_inject": "mode",
          "link_flood": "flood"}
 
-plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
-                     "ytick.color": INK2, "axes.spines.top": False, "axes.spines.right": False,
-                     "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6, "figure.facecolor": SURF,
-                     "savefig.dpi": 200, "savefig.bbox": "tight"})
+S.use()
+plt.rcParams.update({"axes.grid": True})
+
+
+def _save(fig, path):
+    """PNG (600 dpi) + vector PDF next to it"""
+    fig.savefig(path, dpi=600)
+    fig.savefig(Path(path).with_suffix(".pdf"))
 
 
 def fig_flow_tree(path):
@@ -79,11 +84,11 @@ def fig_flow_tree(path):
     ax.invert_yaxis()
     ax.set_yticks([])
     ax.set_xticks(range(0, 6))
-    ax.set_xlabel("technique step")
+    ax.set_xlabel("Attack step (technique number)")
     ax.spines["left"].set_visible(False)
     ax.set_title(f"40 attack flows as a prefix tree ({len(bp)} branch points, orange; fixed scenarios SC1-SC7 in blue)",
                  loc="left", fontsize=10, color=INK)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
 
 
@@ -121,7 +126,7 @@ def fig_flow_graph(path):
         ax.scatter([x], [y], s=520, color=SERIES[1] if branching else "#d9d9d9", edgecolor=SURF, linewidth=2, zorder=3)
         ax.text(x, y - 0.32, SHORT.get(n, n), ha="center", va="top", fontsize=8, color=INK)
     ax.set_title("Technique graph of the DVD kill chain (orange = branching technique)", loc="left", fontsize=10, color=INK)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
 
 
@@ -139,13 +144,13 @@ def fig_acc_bound(rep, proto, path):
         ax.errorbar(steps, mu, yerr=sd, color=COLOR[m], lw=2, marker="o", ms=5, capsize=2,
                     mec=SURF, mew=1.2, label=MODEL_NAME[m])
     ax.set_xticks(steps)
-    ax.set_xlabel("attack steps seen")
-    ax.set_ylabel("flow identification accuracy")
+    ax.set_xlabel("Attack steps seen")
+    ax.set_ylabel("Flow identification accuracy")
     ax.set_ylim(0, 1.02)
     ax.legend(fontsize=7, frameon=False, loc="upper left")
     ax.set_title(f"Accuracy vs prefix bound - protocol '{proto}' (mean ± SD over folds × seeds)", loc="left",
                  fontsize=9.5, color=INK)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
 
 
@@ -166,12 +171,12 @@ def fig_confusion(rep, proto, path):
     labels = [FLOW_IDS[i] for i in keep]
     ax.set_xticks(range(len(keep)), labels, rotation=90, fontsize=6)
     ax.set_yticks(range(len(keep)), labels, fontsize=6)
-    ax.set_xlabel("predicted flow (last attack window)")
-    ax.set_ylabel("true flow")
-    fig.colorbar(im, ax=ax, fraction=0.04, label="share of the true flow's runs")
+    ax.set_xlabel("Predicted flow (last attack window)")
+    ax.set_ylabel("True flow")
+    fig.colorbar(im, ax=ax, fraction=0.04, label="Share of the true flow's runs")
     ax.set_title(f"Final-decision confusion - {MODEL_NAME[m]}, protocol '{proto}' (seed 0, all folds)",
                  loc="left", fontsize=9, color=INK)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
 
 
@@ -194,12 +199,12 @@ def fig_reliability(rep, proto, path):
                 xs.append(float((s[:, 0] * w).sum())); ys.append(float((s[:, 1] * w).sum()))
         ax.plot(xs, ys, color=col, lw=2, marker="o", ms=5, mec=SURF, mew=1.2, label=lab)
     ax.set_xlim(0, 1); ax.set_ylim(0, 1)
-    ax.set_xlabel("predicted confidence"); ax.set_ylabel("observed accuracy")
+    ax.set_xlabel("Predicted confidence"); ax.set_ylabel("Observed accuracy")
     ax.legend(fontsize=7, frameon=False, loc="upper left")
     ece0, ece1 = pm[m]["ece_raw"]["mean"], pm[m]["ece_cal"]["mean"]
     ax.set_title(f"Reliability - {MODEL_NAME[m]}, '{proto}'\nECE {ece0:.3f} -> {ece1:.3f}", loc="left",
                  fontsize=9, color=INK)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
 
 

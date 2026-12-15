@@ -52,13 +52,35 @@ from tifs.scenarios import SCENARIOS
 from tifs.taxonomy import STAGE
 pd.set_option("display.precision", 3); pd.set_option("display.max_columns", 30); pd.set_option("display.width", 200)
 
-# categorical slots in fixed order (validated reference palette); text stays in text inks
-PAL = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
-plt.rcParams.update({"figure.dpi": 110, "axes.edgecolor": INK2, "axes.labelcolor": INK2, "xtick.color": INK2,
-                     "ytick.color": INK2, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
-                     "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2,
-                     "font.size": 9, "axes.titlesize": 10, "axes.titlecolor": INK, "legend.frameon": False})
+# one figure style for the whole project (tifs/plotting: Nature figure rules, Okabe-Ito colours, 600 dpi + PDF)
+from tifs.plotting import style as S
+S.use()
+PAL = S.OKABE_ITO
+INK, INK2, GRID = "#000000", "#555555", "#E5E5E5"
+plt.rcParams.update({"figure.dpi": 200, "axes.grid": True})
+FIG_DIR = RESULTS / "figures"
+_subplots, _fig_n = plt.subplots, [0]
+
+def _nature_subplots(*a, figsize=None, **kw):
+    """keep each figure's aspect but draw it at the journal's double-column width (183 mm)"""
+    if figsize is not None:
+        w, h = figsize
+        figsize = (183 / 25.4, 183 / 25.4 * h / w)
+    kw.setdefault("constrained_layout", True)
+    return _subplots(*a, figsize=figsize, **kw)
+plt.subplots = _nature_subplots
+plt.tight_layout = lambda *a, **k: None          # constrained layout instead
+
+_show = plt.show
+def _show_and_save(*a, **k):
+    """every figure is also written as fig_NN.png (600 dpi) and fig_NN.pdf (vector) under results/figures"""
+    _fig_n[0] += 1
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    fig = plt.gcf()
+    for ext in ("png", "pdf"):
+        fig.savefig(FIG_DIR / f"fig_{_fig_n[0]:02d}.{ext}", dpi=600)
+    _show(*a, **k)
+plt.show = _show_and_save
 ANALYSIS = RESULTS / "analysis"
 
 def jload(p):
@@ -118,11 +140,11 @@ def timeline(meta, s, title):
     fig, ax = plt.subplots(2, 1, figsize=(10, 4.2), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
     ax[0].plot(s.t_rel, s.br_kbps, color=PAL[0], label="bridge (attacker side)")
     ax[0].plot(s.t_rel, s.wifi_kbps, color=PAL[1], label="C2 Wi-Fi link")
-    ax[0].set_ylabel("kbit/s"); ax[0].legend(loc="upper left", ncol=2); ax[0].set_title(title)
+    ax[0].set_ylabel("Throughput (kbit/s)"); ax[0].legend(loc="upper left", ncol=2); ax[0].set_title(title)
     ax[1].plot(s.t_rel, s.hb_age_s, color=PAL[2])
     ax[1].axhline(FS_GCS_TIMEOUT_S, color=INK2, ls="--", lw=1)
     ax[1].text(s.t_rel.max(), FS_GCS_TIMEOUT_S, " GCS failsafe", va="center", color=INK2, fontsize=8)
-    ax[1].set_ylabel("heartbeat age (s)"); ax[1].set_xlabel("time since capture start (s)")
+    ax[1].set_ylabel("Heartbeat age (s)"); ax[1].set_xlabel("Time since capture start (s)")
     steps = meta.get("steps") or ([{"technique": meta["attack"], "t_start": meta["t_attack_start"],
                                     "t_end": meta["t_attack_end"]}] if meta.get("t_attack_start") else [])
     for i, st in enumerate(steps):
@@ -181,13 +203,13 @@ if net is not None:
     d = pd.concat([ref, ph])
     order = ["benign"] + sorted(set(ph.group) - {"benign"})
     fig, ax = plt.subplots(1, 3, figsize=(12, 3.8), sharey=True)
-    for k, (col, lab) in enumerate([("jitter_ms_p95", "jitter p95 (ms)"), ("pdv_ms_p95", "PDV p95 (ms)"),
-                                     ("br_kbps_p95", "bridge throughput p95 (kbit/s)")]):
+    for k, (col, lab) in enumerate([("jitter_ms_p95", "Jitter, 95th percentile (ms)"), ("pdv_ms_p95", "Packet delay variation, 95th percentile (ms)"),
+                                     ("br_kbps_p95", "Bridge throughput, 95th percentile (kbit/s)")]):
         data = [d[d.group == g][col].dropna().to_numpy() for g in order]
         ax[k].boxplot(data, vert=False, widths=0.5, patch_artist=True,
                       boxprops=dict(facecolor="#cce3fd", edgecolor=PAL[0]), medianprops=dict(color=PAL[0], lw=2),
                       whiskerprops=dict(color=INK2), capprops=dict(color=INK2), flierprops=dict(markeredgecolor=INK2, ms=4))
-        ax[k].set_yticks(range(1, len(order) + 1)); ax[k].set_yticklabels(order); ax[k].set_xlabel(lab)
+        ax[k].set_yticks(range(1, len(order) + 1)); ax[k].set_yticklabels(order); ax[k].set_xlabel(lab); ax[0].set_ylabel("Attack technique / benign")
     fig.suptitle("Attack phase of each run vs. benign runs (one box = runs of that technique)", color=INK, fontsize=10)
     plt.tight_layout(); plt.show()
 ''')
@@ -210,7 +232,7 @@ if net is not None:
             ax.plot(x, y, color=PAL[i], label=f"{lab} (n={len(x)})")
             p95 = np.quantile(x, 0.95); ax.axvline(p95, color=PAL[i], lw=1, ls=":")
             ax.text(p95, 0.05 + 0.1 * i, f" p95={p95:.1f} ms", color=INK2, fontsize=8)
-        ax.set_xlabel("per-second median PDV on the C2 link (ms)"); ax.set_ylabel("fraction of windows"); ax.legend(loc="lower right")
+        ax.set_xlabel("Per-second median packet delay variation on the C2 link (ms)"); ax.set_ylabel("Cumulative fraction of 1 s windows"); ax.legend(loc="lower right")
         plt.tight_layout(); plt.show()
 ''')
 
@@ -245,9 +267,9 @@ if rep:
     if first:
         o = pd.Series(first); o.index = o.index.astype(int)
         ax[0].plot(o.index, o.values, color=INK2, lw=1.5, ls="--", label="prefix-oracle bound")
-    ax[0].set_xlabel("attack steps already seen"); ax[0].set_ylabel("scenario"); ax[0].set_ylim(0, 1.05); ax[0].legend(fontsize=7)
-    ax[1].plot([0, 1], [0, 1], color=INK2, lw=1, ls="--"); ax[1].set_xlabel("predicted probability (top scenario)")
-    ax[1].set_ylabel("observed accuracy"); ax[1].set_title("Reliability of P(scenario)"); ax[1].legend()
+    ax[0].set_xlabel("Attack steps seen"); ax[0].set_ylabel("Scenario identification accuracy"); ax[0].set_ylim(0, 1.05); ax[0].legend(fontsize=7)
+    ax[1].plot([0, 1], [0, 1], color=INK2, lw=1, ls="--"); ax[1].set_xlabel("Predicted probability of the top scenario")
+    ax[1].set_ylabel("Observed accuracy"); ax[1].set_title("Reliability of P(scenario)"); ax[1].legend()
     plt.tight_layout(); plt.show()
 ''')
 
@@ -284,7 +306,7 @@ if sw:
         for _, b in B[B.calibration == cal].iterrows():
             ax[j].scatter([b.cost], [b.breach], marker="s", s=48, color=INK2, edgecolor="white")
             ax[j].annotate(b.policy, (b.cost, b.breach), xytext=(4, 4), textcoords="offset points", fontsize=8, color=INK2)
-        ax[j].set_title(f"calibration: {cal}"); ax[j].set_xlabel("MTD cost per episode"); ax[0].set_ylabel("breach rate")
+        ax[j].set_title(f"calibration: {cal}"); ax[j].set_xlabel("MTD cost per episode (normalised)"); ax[0].set_ylabel("Breach rate (fraction of episodes)")
     ax[0].legend(title="reward family", loc="upper right")
     plt.tight_layout(); plt.show()
 ''')
@@ -305,9 +327,10 @@ if em:
     im = ax.imshow(piv.to_numpy(dtype=float), cmap="Blues", vmin=0, vmax=1, aspect="auto")
     ax.set_xticks(range(piv.shape[1])); ax.set_xticklabels(piv.columns, rotation=35, ha="right")
     ax.set_yticks(range(piv.shape[0])); ax.set_yticklabels(piv.index); ax.grid(False)
+    ax.set_xlabel("Attack technique"); ax.set_ylabel("MTD mechanism @ level")
     for (i, j), v in np.ndenumerate(piv.to_numpy(dtype=float)):
-        if not np.isnan(v): ax.text(j, i, f"{v:.0%}", ha="center", va="center", fontsize=7, color="white" if v > 0.6 else INK)
-    fig.colorbar(im, ax=ax, label="technique achieved its real effect"); ax.set_title("Measured effect matrix (lower = MTD stopped it)")
+        if not np.isnan(v): ax.text(j, i, f"{v:.0%}", ha="center", va="center", fontsize=5, color="white" if v > 0.6 else INK)
+    fig.colorbar(im, ax=ax, label="Share of runs in which the technique achieved its effect"); ax.set_title("Measured effect matrix (lower = MTD stopped it)")
     plt.tight_layout(); plt.show()
 ''')
 
@@ -370,8 +393,8 @@ else:
         fig, ax = plt.subplots(figsize=(10, 3))
         im = ax.imshow(L.T.to_numpy(), aspect="auto", cmap="Blues", vmin=0, vmax=1, interpolation="nearest")
         ax.set_yticks(range(len(L.columns))); ax.set_yticklabels(L.columns); ax.grid(False)
-        ax.set_xlabel("time (s)"); ax.set_title(f'Chosen intensity per mechanism, {m["run_id"]}')
-        fig.colorbar(im, ax=ax, label="intensity"); plt.tight_layout(); plt.show()
+        ax.set_xlabel("Time since capture start (s)"); ax.set_ylabel("MTD mechanism"); ax.set_title(f'Chosen intensity per mechanism, {m["run_id"]}')
+        fig.colorbar(im, ax=ax, label="Level applied (0-1)"); plt.tight_layout(); plt.show()
 ''')
 
 md("""
@@ -426,7 +449,7 @@ if res is not None and not res.empty:
         ax.plot(t, np.nanmean(M, 0), color=PAL[i], label=f"{name} (n={len(curves)})")
         ax.fill_between(t, np.nanquantile(M, 0.05, 0), np.nanquantile(M, 0.95, 0), color=PAL[i], alpha=0.12, lw=0)
     ax.axvline(0, color=INK2, lw=1, ls="--"); ax.text(0, 1.02, " attack starts", color=INK2, fontsize=8)
-    ax.set_ylim(-0.02, 1.08); ax.set_xlabel("time from first attack step (s)"); ax.set_ylabel("Q(t)")
+    ax.set_ylim(-0.02, 1.08); ax.set_xlabel("Time from first attack step (s)"); ax.set_ylabel("Mission quality Q(t) (0-1)")
     ax.legend(loc="lower left", ncol=3); ax.set_title("Mean performance curve (band: 5th-95th percentile of runs)")
     plt.tight_layout(); plt.show()
 ''')
@@ -474,8 +497,8 @@ else:
                     b = base.loc[f"{cal}/{name}"]
                     ax[j].scatter([b.cost], [b.breach], marker="s", s=48, color=INK2, edgecolor="white")
                     ax[j].annotate(name, (b.cost, b.breach), xytext=(4, 4), textcoords="offset points", fontsize=8, color=INK2)
-            ax[j].set_title(f"calibration: {cal}"); ax[j].set_xlabel("MTD cost"); ax[j].legend()
-        ax[0].set_ylabel("breach rate")
+            ax[j].set_title(f"calibration: {cal}"); ax[j].set_xlabel("MTD cost per episode (normalised)"); ax[j].legend()
+        ax[0].set_ylabel("Breach rate (fraction of episodes)")
         fig.suptitle("Every weight setting of each reward family (one dot = one configuration, mean of seeds)")
         plt.tight_layout(); plt.show()
     rc = wv["resilience_constants"]
