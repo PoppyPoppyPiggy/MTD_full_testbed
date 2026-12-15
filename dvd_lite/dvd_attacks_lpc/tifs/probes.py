@@ -1,0 +1,87 @@
+"""Measurement probes used while an MTD mechanism is active (WSL host, root).
+
+  gcs_heartbeat_monitor  passive sniffer in the GCS netns: FC heartbeat arrival times on UDP 14550
+                         (MAVProxy owns the port, so we sniff instead of binding)
+  legit_probe            a legitimate operator client on the GCS host using MAVLink TCP and the web UI
+  decoy_lines            number of messages the MAVLink decoy has logged (ground truth of deception)
+"""
+import json
+import subprocess
+import threading
+from typing import Dict, List, Tuple
+
+from .config import CC, CC_IP, GCS, GCS_UDP_PORT, MAV_PORT, VENV_PY, WEB_PORT
+from .testbed import pid, sh
+
+GCS_MON = r'''
+import json,sys
+from scapy.all import sniff, Raw, get_if_list
+from pymavlink.dialects.v20 import ardupilotmega as mavd
+p=mavd.MAVLink(None); p.robust_parsing=True
+st={"last":None,"gaps":[],"n":0}
+def cb(pkt):
+    if Raw not in pkt: return
+    for m in p.parse_buffer(bytes(pkt[Raw].load)) or []:
+        if m.get_type()=="HEARTBEAT" and m.get_srcSystem()==1 and m.get_srcComponent()==1:
+            now=float(pkt.time); st["n"]+=1
+            if st["last"] is not None: st["gaps"].append((st["last"],now-st["last"]))
+            st["last"]=now
+sniff(iface=[i for i in get_if_list() if i != "lo"], filter="udp dst port %d", prn=cb, store=False,
+      timeout=float(sys.argv[1]))
+print(json.dumps({"n":st["n"],"gaps":st["gaps"]}))
+''' % GCS_UDP_PORT
+
+
+def _run_monitor(window: float, store: Dict, key: str) -> None:
+    cmd = ["nsenter", "-t", pid(GCS), "-n", VENV_PY, "-c", GCS_MON, str(window)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=window + 60)
+    try:
+        store[key] = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        store[key] = {"error": r.stderr[-300:]}
+
+
+def gcs_heartbeat_monitor(window: float, store: Dict, key: str = "gcs") -> threading.Thread:
+    """Start the monitor in a thread; after join(), store[key] = {"n": ..., "gaps": [(t, gap_s), ...]}."""
+    th = threading.Thread(target=_run_monitor, args=(window, store, key))
+    th.start()
+    return th
+
+
+def max_gap_since(result: Dict, t0: float) -> float:
+    gaps: List[Tuple[float, float]] = result.get("gaps", []) if result else []
+    g = [d for (s, d) in gaps if s >= t0]
+    return round(max(g), 3) if g else None
+
+
+LEGIT_PROBE = r'''
+import json,socket,sys,urllib.request
+ip,mp,wp=sys.argv[1],int(sys.argv[2]),int(sys.argv[3])
+out={}
+try:
+    s=socket.create_connection((ip,mp),timeout=3); s.settimeout(3); d=s.recv(64); out["mav_tcp"]=len(d)>0; s.close()
+except Exception: out["mav_tcp"]=False
+try:
+    urllib.request.urlopen(f"http://{ip}:{wp}/login",timeout=4); out["web"]=True
+except Exception as e: out["web"]=getattr(e,"code",None) is not None
+print(json.dumps(out))
+'''
+
+
+def legit_probe(ip: str = CC_IP, mp: int = MAV_PORT, wp: int = WEB_PORT) -> Dict:
+    """Default = published endpoints (operator tool not told about the move); pass the current mapping for an
+    informed client."""
+    r = subprocess.run(["docker", "exec", GCS, "python3", "-c", LEGIT_PROBE, ip, str(mp), str(wp)],
+                       capture_output=True, text=True, timeout=30)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {"error": r.stderr[-200:]}
+
+
+def decoy_lines() -> int:
+    r = sh(f"docker exec {CC} sh -c 'wc -l < /tmp/mavlink_decoy.jsonl 2>/dev/null || echo 0'")
+    try:
+        return int(r.stdout.strip() or 0)
+    except ValueError:
+        return 0

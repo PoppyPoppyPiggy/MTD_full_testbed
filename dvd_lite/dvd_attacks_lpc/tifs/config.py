@@ -1,0 +1,49 @@
+"""Single source of truth for paths, testbed addresses and experiment constants.
+
+Every constant here is either a property of the testbed / autopilot (with its source) or a design choice that is
+reported as such.  Nothing in this file is a tuned reward weight.
+"""
+import os
+from pathlib import Path
+
+# ----------------------------------------------------------------------------- paths
+CODE = Path(__file__).resolve().parents[1]                    # dvd_lite/dvd_attacks_lpc
+HOME = Path("/home/user/tifs") if os.geteuid() == 0 else Path.home() / "tifs"
+DATA, RESULTS, LOGS, INFRA = HOME / "data", HOME / "results", HOME / "logs", HOME / "infra"
+SINGLE_DIR = DATA / "cti_raw"                  # 01 single-attack runs
+SCENARIO_DIR = DATA / "cti_campaigns"          # 02 fixed-scenario runs
+CLOSED_LOOP_DIR = DATA / "mtd_closed_loop"     # 08 closed-loop runs
+WINDOWS_ALL = DATA / "cti_windows_all.csv"     # 03
+CTI_EVAL_DIR = RESULTS / "cti_scenario_eval"   # 04
+RESOURCE_COSTS = RESULTS / "mtd_resource_costs.json"   # 05
+EFFECT_MATRIX = RESULTS / "mtd_effect_matrix.json"     # 06
+POLICY_DIR = RESULTS / "multi_mtd"             # 07
+VENV_PY = "/home/user/tifs/.venv/bin/python"   # scapy / sklearn / pymavlink (torch lives in /usr/bin/python3)
+
+# ----------------------------------------------------------------------------- testbed (DVD-lite)
+FC, CC, GCS, SIM, ATTACKER = ("flight-controller-lite", "companion-computer-lite", "ground-control-station-lite",
+                              "simulator-lite", "attacker")
+FC_IP, CC_IP, GCS_IP, SIM_IP, ATTACKER_IP = "10.13.0.2", "10.13.0.3", "10.13.0.4", "10.13.0.5", "10.13.0.240"
+WIFI_SUBNET, CC_WIFI_IP, GCS_WIFI_IP = "192.168.13.0/24", "192.168.13.1", "192.168.13.14"
+SIM_API = "http://127.0.0.1:8000"              # /reset, /stage1..5
+MAV_PORT, WEB_PORT, DECOY_PORT = 5760, 3000, 5770
+GCS_UDP_PORT = 14550                           # router -> GCS (MAVProxy) telemetry
+ALLOW_LIST = [FC_IP, GCS_IP, SIM_IP, WIFI_SUBNET, "127.0.0.0/8"]   # legitimate system members
+
+# ----------------------------------------------------------------------------- safety constants (sourced)
+FS_GCS_TIMEOUT_S = 5.0     # ArduPilot FS_GCS_TIMEOUT default (ardupilot.org Copter parameter docs)
+HEARTBEAT_HZ = 1.0         # MAVLink HEARTBEAT nominal rate (MAVLink common message set)
+
+# ----------------------------------------------------------------------------- MTD mechanism catalogue
+MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
+         "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
+NETWORK_MECHS = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
+MOVING_MECHS = {"ip_shuffle", "mav_port_hop", "web_port_hop", "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"}
+WIFI_MECHS = {"wifi_psk_rot", "wifi_chan_hop"}          # drop the C2 link: refused in flight
+LEVELS = [0.0, 0.5, 0.75, 1.0]                          # intensity levels the policy chooses from (0 = off)
+RESOURCES = ["cc_cpu_s", "c2_bytes_s", "legit_unavail", "fc_param_writes_per_min"]
+
+
+def move_period_s(level: float) -> float:
+    """Re-randomisation period of a moving mechanism: level 0.5 -> 120 s, 1.0 -> 20 s (design choice, reported)."""
+    return 220.0 - 200.0 * max(0.5, min(1.0, level))

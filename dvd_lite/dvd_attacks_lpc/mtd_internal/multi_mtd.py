@@ -33,24 +33,17 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dvd_internal_mtd import CC, InternalMTD, ns, sh  # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+from dvd_internal_mtd import InternalMTD  # noqa: E402
+from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV_PORT as MAV  # noqa: E402
+from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
+from tifs.testbed import ns, sh  # noqa: E402
 
-MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
-         "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
-ALLOW = ["10.13.0.2", "10.13.0.4", "10.13.0.5", "192.168.13.0/24", "127.0.0.0/8"]
-CC_IP, MAV, WEB, DECOY = "10.13.0.3", 5760, 3000, 5770
 SERVICES = f"{MAV},{WEB},554,8554"
-LINK_BREAKING = {"wifi_psk_rot", "wifi_chan_hop"}
 CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_decoy": ("nat",),
           "web_port_hop": ("nat", "filter"), "rate_limit": ("filter",), "src_quarantine": ("filter",)}
-
-
-def period(a: float) -> float:
-    """re-randomisation period: a=0.5 -> 120 s, a=1.0 -> 20 s"""
-    return 220.0 - 200.0 * max(0.5, min(1.0, a))
 
 
 class MultiMTD:

@@ -3,12 +3,12 @@
 Observation-based flow augmentation: build multi-step attack flows ONLY from really observed windows.
 
 Collecting a real campaign takes ~4 min of testbed time, so the training set is enlarged the way the
-original pipeline did (real observation first, then augmentation), but along the attack graph:
+original pipeline did (real observation first, then augmentation), along the fixed scenarios:
   - segment bank : the attack interval of every single-attack run (all its 1 s windows, attributed
                    labels kept as measured), per technique and context
   - benign bank  : benign runs + pre-attack lead-ins, per context
   - a flow       : benign lead-in -> seg(tech_1) -> benign dwell -> seg(tech_2) -> ... -> benign tail,
-                   path sampled from campaign_graph.GRAPH
+                   path = the step list of one fixed scenario (tifs/scenarios.py)
   - variation    : random crop (60-100 % of the observed segment), time warp (index resampling x0.8-1.25),
                    multiplicative count jitter (log-normal, sigma 0.1); nothing is generated from scratch
 Augmented rows carry kind="aug" and are used for TRAINING only; every test set is real.
@@ -18,13 +18,16 @@ disarmed after flight termination) - real campaigns in the test set expose this 
 from __future__ import annotations
 
 import random
+import sys
+from pathlib import Path
 from typing import List
 
 import numpy as np
 import pandas as pd
 
-from campaign_graph import STAGE, sample_path
-from scenarios import SCENARIOS
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs.scenarios import SCENARIOS  # noqa: E402
+from tifs.taxonomy import STAGE  # noqa: E402
 
 META = {"run_id", "attack", "context", "w", "kind", "path", "step_i", "t_rel_attack", "label_time", "label",
         "stage", "attacker_pkts", "scenario", "latest_step", "next_tech"}
@@ -79,25 +82,19 @@ def jitter(blk: pd.DataFrame, cols, rng: np.random.Generator):
     return blk
 
 
-def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0, path_source: str = "scenario") -> pd.DataFrame:
-    """path_source: 'scenario' = the fixed scenarios of cti/scenarios.py (same scenarios as the real runs),
-    'graph' = paths from campaign_graph transition probabilities (old probabilistic baseline)."""
+def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0) -> pd.DataFrame:
+    """Flows follow the fixed scenarios of tifs/scenarios.py (the same scenarios as the real runs)."""
     rng, nrng = random.Random(seed), np.random.default_rng(seed)
     b = Banks(singles)
     have = {t for t, _ in b.seg}
     usable = [s for s, v in SCENARIOS.items() if set(v["steps"]) <= have]
-    if path_source == "scenario" and not usable:
+    if not usable:
         raise RuntimeError(f"no scenario fully covered by observed segments; have {sorted(have)}")
     out = []
     for k in range(n_flows):
         ctx = rng.choice(["ground", "flight"])
-        if path_source == "scenario":
-            scen = usable[k % len(usable)]
-            path = SCENARIOS[scen]["steps"]
-        else:
-            scen, path = "graph", sample_path(rng)
-            while not set(path) <= have:
-                path = sample_path(rng)
+        scen = usable[k % len(usable)]
+        path = SCENARIOS[scen]["steps"]
         lead = b.benign_block(ctx, rng.randint(10, 25), rng)
         lead["latest_step"], lead["next_tech"] = -1, "none"
         parts = [lead]

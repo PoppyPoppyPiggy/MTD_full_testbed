@@ -31,9 +31,9 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 from augment_flows import feature_cols, make_flows  # noqa: E402
-from scenarios import SCENARIOS  # noqa: E402
+from tifs.scenarios import SCENARIOS  # noqa: E402
 
 BRANCH = {("recon_scan",), ("recon_scan", "mavlink_fingerprint"),
           ("recon_scan", "mavlink_fingerprint", "param_extract")}

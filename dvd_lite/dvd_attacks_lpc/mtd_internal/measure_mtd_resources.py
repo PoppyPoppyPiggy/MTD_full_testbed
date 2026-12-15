@@ -25,21 +25,16 @@ import argparse
 import glob
 import json
 import resource
-import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "cti")]
-from collect_dvd_dataset import prepare, sh  # noqa: E402
-from dvd_internal_mtd import CC, FC, ns  # noqa: E402
-from measure_internal_mtd import GCS, GCS_MON, bg  # noqa: E402
-from measure_mtd_effect import legit_probe  # noqa: E402
-from multi_mtd import MECHS, MultiMTD  # noqa: E402
-
-WIFI = {"wifi_psk_rot", "wifi_chan_hop"}
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from multi_mtd import MultiMTD  # noqa: E402
+from tifs.config import CC, FC, MECHS, RESOURCE_COSTS, WIFI_MECHS as WIFI  # noqa: E402
+from tifs.probes import gcs_heartbeat_monitor, legit_probe, max_gap_since  # noqa: E402
+from tifs.testbed import ns, prepare, sh  # noqa: E402
 
 
 def cg_usage(container):
@@ -70,8 +65,7 @@ def hold(mm, mech, level, window):
     if mech != "none":
         a[MECHS.index(mech)] = level
     store = {}
-    mon = threading.Thread(target=bg, args=(GCS, GCS_MON, window + 2, store, "gcs"))
-    mon.start()
+    mon = gcs_heartbeat_monitor(window + 2, store)
     time.sleep(1)
     c0, f0, b0, s0, t0 = cg_usage(CC), cg_usage(FC), link_bytes(), self_cpu(), time.time()
     n_log0 = len(mm.log)
@@ -90,12 +84,12 @@ def hold(mm, mech, level, window):
     mon.join()
     acts = mm.log[n_log0:]
     mm.revert_all()
-    gaps = [g for (s, g) in (store.get("gcs") or {}).get("gaps", []) if s >= t0]
+    gap = max_gap_since(store.get("gcs"), t0)
     return {"mech": mech, "level": level, "window_s": round(dt, 1),
             "cc_cpu_s": None if c0 is None else (c1 - c0 + s1 - s0) / dt,
             "fc_cpu_s": None if f0 is None else (f1 - f0) / dt,
             "c2_bytes_s": None if b0 is None else (b1 - b0) / dt,
-            "c2_gap_s": round(max(gaps), 3) if gaps else None,
+            "c2_gap_s": gap,
             "legit_unavail": 1 - ok / max(probes, 1),
             "moves": sum(1 for e in acts if e["what"] in ("move", "set")),
             "refused": sum(1 for e in acts if e["what"] == "refused"),
@@ -107,7 +101,7 @@ def main():
     ap.add_argument("--window", type=float, default=60)
     ap.add_argument("--levels", default="0.5,0.75,1.0")
     ap.add_argument("--ref-reps", type=int, default=3)
-    ap.add_argument("--out", default="/home/user/tifs/results/mtd_resource_costs.json")
+    ap.add_argument("--out", default=str(RESOURCE_COSTS))
     x = ap.parse_args()
     out = Path(x.out)
     res = json.loads(out.read_text()) if out.exists() else {"rows": []}
@@ -122,7 +116,7 @@ def main():
         if (mech, level, ctx, k) in done:
             continue
         if ctx != cur_ctx or i % 8 == 0:              # re-prepare periodically (battery drain, mission end)
-            prepare(ctx, {})
+            prepare(ctx)
             cur_ctx = ctx
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()

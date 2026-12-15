@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cti"))
-from scenarios import SCENARIOS  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs.scenarios import SCENARIOS  # noqa: E402
 
 ROOT = Path(os.path.expanduser("~user/tifs")) if os.geteuid() == 0 else Path.home() / "tifs"
 RES, DATA = ROOT / "results", ROOT / "data"

@@ -3,7 +3,7 @@
 Real-time closed loop on the DVD-lite testbed (WSL host, root, venv python):
 
    live packets (bridge + C2 Wi-Fi, tcpdump pipes)
-     -> cti/build_windows.Featurizer           (same code as the offline dataset)
+     -> tifs/features.Featurizer               (same code as the offline dataset)
      -> CTI classifier (cti_model.pkl)         P(technique), P(scenario | so far), P(next technique)
      -> MTD policy (PPO, numpy forward)        one on/off probability per mechanism
      -> mtd_internal/multi_mtd.MultiMTD        all selected mechanisms applied concurrently
@@ -32,19 +32,15 @@ import pandas as pd
 from scapy.all import PcapReader
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "cti"), str(ROOT / "mtd_internal")]
-from build_windows import Featurizer  # noqa: E402
-from campaign_graph import STAGE  # noqa: E402
-from collect_campaigns import DEFAULT_RATE, env_flags, fc_state, learned_endpoints, parse_events  # noqa: E402
-from collect_dvd_dataset import bridge_iface, cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
-from multi_mtd import MECHS, MultiMTD  # noqa: E402
-from scenarios import SCENARIOS  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal")]
+from multi_mtd import MultiMTD  # noqa: E402
+from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, LEVELS, MECHS  # noqa: E402
+from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
+from tifs.features import Featurizer  # noqa: E402
+from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
+from tifs.scenarios import SCENARIOS  # noqa: E402
+from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 from train_eval_scenario import flow_features  # noqa: E402
-
-RES = Path("/home/user/tifs/results")
-OUT = Path("/home/user/tifs/data/mtd_closed_loop")
-NETWORK = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
-LEVELS = [0.0, 0.5, 0.75, 1.0]          # intensity levels (multi_mtd_ppo.LEVELS); 0 = off
 
 
 class LiveCTI:
@@ -105,28 +101,23 @@ def live_capture(fz, lock, cmd, cap, stop_evt):
 
 
 def attacker_thread(scen, rng, meta, done_evt):
-    steps = SCENARIOS[scen]["steps"]
-    known = {}
-    for i, tech in enumerate(steps):
-        dur = rng.uniform(15, 30)
-        rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
-        before = fc_state() if STAGE[tech] in ("MANIP", "IMPACT") else None
-        t_s = time.time()
-        r = sh(f"docker exec -e ATT_WORDLIST=dvd {env_flags(known)} attacker python3 /tmp/attack_lib.py {tech} "
-               f"--duration {dur:.1f} --rate {rate:.3f}", timeout=dur + 240)
-        st = {"i": i, "technique": tech, "stage": STAGE[tech], "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
-              "t_start": t_s, "t_end": time.time(), "rc": r.returncode, "attacker_endpoints": known,
-              "attacker_log": parse_events(r.stdout)}
-        if tech == "recon_scan":
-            known = learned_endpoints(st["attacker_log"], known)
-        if before is not None:
-            after = fc_state()
-            st["ground_truth"] = {"fc_before": before, "fc_after": after,
-                                  "vehicle_changed": (before != after) if "error" not in after else None}
-        meta["steps"].append(st)
-        if i < len(steps) - 1:
-            time.sleep(rng.uniform(5, 20))
-    done_evt.set()
+    try:
+        run_steps(scen, rng, meta["steps"])
+    finally:
+        done_evt.set()
+
+
+def level_mask(flight: bool, report: Path) -> np.ndarray:
+    """Levels the drone may use: in flight none whose measured C2 heartbeat gap reaches FS_GCS_TIMEOUT and no
+    Wi-Fi mechanism (both would trip the GCS failsafe)."""
+    mask = np.ones((len(MECHS), len(LEVELS)), dtype=bool)
+    gaps = json.loads(report.read_text())["measured"]["c2_gap_s"] if report.exists() else {}
+    if flight:
+        for i, m in enumerate(MECHS):
+            for j, lv in enumerate(LEVELS[1:], start=1):
+                if m in WIFI_MECHS or (gaps.get(m, {}).get(str(lv)) or 0) >= FS_GCS_TIMEOUT_S:
+                    mask[i, j] = False
+    return mask
 
 
 def run(a):
@@ -138,7 +129,7 @@ def run(a):
     meta = {"run_id": rid, "kind": "closed_loop", "scenario": a.scenario, "objective": SCENARIOS[a.scenario]["objective"],
             "context": a.context, "policy": a.policy, "ppo_file": a.ppo, "path": SCENARIOS[a.scenario]["steps"],
             "path_str": ">".join(SCENARIOS[a.scenario]["steps"]), "attack": "campaign", "steps": [], "mtd_log": []}
-    meta["prepare"] = prepare(a.context, {})
+    meta["prepare"] = prepare(a.context)
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl")
     mm.revert_all()
     cti = LiveCTI(a.model)
@@ -163,15 +154,8 @@ def run(a):
     att.start()
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
-    # levels the drone may use: in flight none whose measured C2 gap reaches FS_GCS_TIMEOUT, no Wi-Fi moves
-    mask = np.ones((len(MECHS), len(LEVELS)), dtype=bool)
-    rc = RES / "multi_mtd" / "multi_mtd_ppo_report.json"
-    gaps = json.loads(rc.read_text())["measured"]["c2_gap_s"] if rc.exists() else {}
-    if flight:
-        for i, m in enumerate(MECHS):
-            for j, l in enumerate(LEVELS[1:], start=1):
-                if m.startswith("wifi_") or (gaps.get(m, {}).get(str(l)) or 0) >= 5.0:
-                    mask[i, j] = False
+    report = (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json"
+    mask = level_mask(bool(flight), report)
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     w_done, post_until = 0, None
     try:
@@ -223,10 +207,8 @@ def run(a):
         meta["t_capture_end"] = time.time()
         meta["t_attack_start"] = meta["steps"][0]["t_start"] if meta["steps"] else None
         meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
-        last = meta["steps"][-1] if meta["steps"] else {}
-        gt = last.get("ground_truth")
-        meta["objective_reached"] = (gt or {}).get("vehicle_changed") if gt else \
-            bool(last.get("attacker_log", {}).get("connected")) and "error" not in last.get("attacker_log", {})
+        meta["objective_complete_run"] = len(meta["steps"]) == len(SCENARIOS[a.scenario]["steps"])
+        meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
         meta["mtd_actions"] = mm.log
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return meta
@@ -237,7 +219,7 @@ def main():
     ap.add_argument("--scenario", required=True, choices=list(SCENARIOS))
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
     ap.add_argument("--policy", default="ppo", choices=["ppo", "none", "static_all", "static_network", "threshold"])
-    ap.add_argument("--model", default=str(RES / "cti_scenario_eval" / "cti_model.pkl"))
+    ap.add_argument("--model", default=str(CTI_EVAL_DIR / "cti_model.pkl"))
     ap.add_argument("--ppo", default="")
     ap.add_argument("--rep", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)

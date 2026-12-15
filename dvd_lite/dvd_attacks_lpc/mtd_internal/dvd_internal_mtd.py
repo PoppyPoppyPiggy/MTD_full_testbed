@@ -31,14 +31,16 @@ from __future__ import annotations
 
 import json
 import random
-import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional
 
-CC, GCS, FC = "companion-computer-lite", "ground-control-station-lite", "flight-controller-lite"
-ROUTER_PORT = 5760                 # real mavlink-routerd TCP endpoint inside the CC
-DECOY_PORT = 5770                  # where the decoy listens inside the CC
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs.config import CC, DECOY_PORT, FC, GCS, MAV_PORT as ROUTER_PORT  # noqa: E402,F401
+from tifs.testbed import ns, pid, sh  # noqa: E402,F401
+
 ENDPOINT_POOL = list(range(20000, 60000, 7))
 PSK_DEFAULT, CHANNEL_DEFAULT = "1234567890", 6
 CHAIN = "TIFS_MAVEP"               # nat/filter chains owned by this module inside the CC netns
@@ -46,21 +48,6 @@ SAFE_PARAMS = {                    # telemetry stream rates only (Hz); never fli
     "SR0_POSITION": (1, 10), "SR0_EXTRA1": (2, 10), "SR0_EXTRA2": (2, 10), "SR0_EXT_STAT": (1, 5),
     "SR0_RAW_SENS": (1, 5), "SR0_RC_CHAN": (1, 5),
 }
-
-
-def sh(cmd: str, check: bool = False, timeout: int = 60) -> subprocess.CompletedProcess:
-    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"{cmd}: {r.stderr.strip()}")
-    return r
-
-
-def pid(container: str) -> str:
-    return sh(f"docker inspect -f '{{{{.State.Pid}}}}' {container}", check=True).stdout.strip()
-
-
-def ns(container: str, cmd: str, check: bool = True):
-    return sh(f"nsenter -t {pid(container)} -n {cmd}", check=check)
 
 
 @dataclass

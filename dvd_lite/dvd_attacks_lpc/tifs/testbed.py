@@ -1,0 +1,185 @@
+"""Testbed I/O helpers (run on the WSL host as root): shell, container netns, SIM API, captures, FC ground truth.
+
+Previously duplicated across collect_dvd_dataset.py, collect_campaigns.py and dvd_internal_mtd.py; those modules
+now import from here.  (mtd_internal/measure_internal_mtd.py is a first-round script and keeps its own copies.)
+"""
+import json
+import signal
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from .config import (ATTACKER, ATTACKER_IP, CC, CC_WIFI_IP, FC_IP, GCS, GCS_IP, INFRA, MAV_PORT, SIM_API, SIM_IP,
+                     WEB_PORT)
+
+
+# ----------------------------------------------------------------------------- shell / containers
+def sh(cmd: str, check: bool = False, timeout: Optional[float] = 300) -> subprocess.CompletedProcess:
+    """Shell command; a default timeout keeps an unattended pipeline from hanging on a stuck docker exec."""
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{cmd}: {r.stderr.strip()}")
+    return r
+
+
+def pid(container: str) -> str:
+    return sh(f"docker inspect -f '{{{{.State.Pid}}}}' {container}", check=True).stdout.strip()
+
+
+def ns(container: str, cmd: str, check: bool = True) -> subprocess.CompletedProcess:
+    """Run a host binary inside a container's network namespace (iptables, ip, tcpdump ...)."""
+    return sh(f"nsenter -t {pid(container)} -n {cmd}", check=check)
+
+
+def cc_pid() -> str:
+    return pid(CC)
+
+
+def bridge_iface() -> str:
+    nid = sh("docker network inspect simulator -f '{{.Id}}'").stdout.strip()[:12]
+    for cand in ("br-simulator", f"br-{nid}"):
+        if sh(f"ip link show {cand}").returncode == 0:
+            return cand
+    raise RuntimeError("simulator bridge not found")
+
+
+# ----------------------------------------------------------------------------- SIM API / vehicle preparation
+def post(stage: str, timeout: float = 180):
+    req = urllib.request.Request(f"{SIM_API}/{stage}", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status
+    except Exception as e:
+        return f"err:{e}"
+
+
+def wait_heartbeat(timeout: int = 90) -> bool:
+    """FC heartbeat seen by the GCS over the C2 Wi-Fi link (end-to-end check of the operating system)."""
+    code = ("from pymavlink import mavutil as m\n"
+            f"c=m.mavlink_connection('tcp:{CC_WIFI_IP}:5760',source_system=254)\n"
+            "print(c.wait_heartbeat(timeout=%d) is not None)" % timeout)
+    r = sh(f"docker exec {GCS} python3 -c \"{code}\"", timeout=timeout + 20)
+    return "True" in r.stdout
+
+
+def reattach_wifi() -> str:
+    """A CC container restart drops its hwsim radio back to the host; re-attach it (idempotent)."""
+    return sh(f"bash {INFRA / 'reattach_cc_wifi.sh'}", timeout=90).stdout.strip()[-60:]
+
+
+def prepare(context: str, log: Optional[Dict] = None) -> Dict:
+    """Fresh SITL. ground = stage1 (powered, C2 up, on the pad); flight = + stage2 (arm, takeoff) + stage3 (AUTO)."""
+    log = {} if log is None else log
+    log["reset"] = post("reset", 60)
+    time.sleep(3)
+    log["stage1"] = post("stage1", 180)
+    log["wifi_reattach"] = reattach_wifi()
+    log["hb"] = wait_heartbeat()
+    time.sleep(5)
+    if context == "flight":
+        log["stage2"] = post("stage2", 180)
+        time.sleep(3)
+        log["stage3"] = post("stage3", 180)
+        time.sleep(8)                      # mission uploaded, AUTO leg running
+    return log
+
+
+# ----------------------------------------------------------------------------- packet captures
+def start_captures(rdir: Path) -> Tuple[List[subprocess.Popen], str]:
+    """br.pcap = simulator bridge (attacker, CC, FC, SIM); wifi.pcap = CC wlan1 (C2 link to the GCS)."""
+    br = bridge_iface()
+    p1 = subprocess.Popen(["tcpdump", "-i", br, "-s", "512", "-U", "-w", str(rdir / "br.pcap")],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p2 = subprocess.Popen(["nsenter", "-t", cc_pid(), "-n", "tcpdump", "-i", "wlan1", "-s", "512", "-U",
+                           "-w", str(rdir / "wifi.pcap")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    return [p1, p2], br
+
+
+def stop(procs: List[subprocess.Popen]) -> None:
+    for p in procs:
+        p.send_signal(signal.SIGINT)
+    for p in procs:
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+# ----------------------------------------------------------------------------- ground truth / attacker side
+FC_STATE = r'''
+import json,time
+from pymavlink import mavutil
+c=mavutil.mavlink_connection("tcp:127.0.0.1:5760",source_system=250,source_component=191)
+hb=None;e=time.time()+8
+while time.time()<e:
+    x=c.recv_match(type="HEARTBEAT",blocking=True,timeout=1)
+    if x and x.get_srcSystem()==1 and x.autopilot!=8: hb=x;break
+c.mav.mission_request_list_send(1,1); mc=c.recv_match(type="MISSION_COUNT",blocking=True,timeout=3)
+print(json.dumps({"mode":hb.custom_mode if hb else None,"armed":bool(hb.base_mode&128) if hb else None,
+                  "mission_count":mc.count if mc else None}))
+'''
+
+
+def fc_state() -> Dict:
+    """Real vehicle state read on the CC loopback (not reachable by, and not affected by, the MTD rules)."""
+    r = sh(f"docker exec {CC} python3 -c '{FC_STATE}'", timeout=30)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {"error": r.stderr[-200:]}
+
+
+def state_changed(before: Dict, after: Dict) -> Optional[bool]:
+    """True / False when every field was read both times; None (unknown) if a read failed or timed out, so a
+    missing MISSION_COUNT under load is not mistaken for a manipulated mission."""
+    if "error" in before or "error" in after:
+        return None
+    keys = ("mode", "armed", "mission_count")
+    if any(before.get(k) is None or after.get(k) is None for k in keys):
+        changed = any(before.get(k) is not None and after.get(k) is not None and before[k] != after[k] for k in keys)
+        return True if changed else None
+    return any(before[k] != after[k] for k in keys)
+
+
+def parse_events(stdout: str) -> Dict:
+    """attack_lib.py JSON lines -> {connected, <end-event fields>, error}"""
+    out = {}
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        e = json.loads(line)
+        if e["event"] == "connected":
+            out["connected"] = e.get("ok")
+        elif e["event"] == "end":
+            out.update({k: v for k, v in e.items() if k not in ("t", "attack", "event")})
+        elif e["event"] == "error":
+            out["error"] = e.get("error")
+    return out
+
+
+def learned_endpoints(log: Dict, known: Dict) -> Dict:
+    """The scripted attacker targets what its recon found (host with 5760 -> MAVLink, with 3000 -> web UI);
+    if recon finds nothing new (e.g. the port moved) the last known endpoint is kept."""
+    known = dict(known)
+    for host, ports in (log.get("open_ports") or {}).items():
+        if not host.startswith("10.13.0.") or host in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+            continue
+        if MAV_PORT in ports:
+            known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"
+        if WEB_PORT in ports:
+            known["ATT_WEB"] = f"http://{host}:{WEB_PORT}/login"
+    return known
+
+
+def env_flags(known: Dict) -> str:
+    return " ".join(f"-e {k}={v}" for k, v in known.items())
+
+
+def run_attack(tech: str, dur: float, rate: Optional[float] = None, known: Optional[Dict] = None,
+               extra_env: str = "") -> subprocess.CompletedProcess:
+    rate_arg = "" if rate is None else f" --rate {rate:.3f}"
+    return sh(f"docker exec {extra_env} {env_flags(known or {})} {ATTACKER} python3 /tmp/attack_lib.py {tech} "
+              f"--duration {dur:.1f}{rate_arg}", timeout=dur + 240)

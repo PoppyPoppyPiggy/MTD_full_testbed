@@ -43,6 +43,7 @@ import argparse
 import json
 import math
 import random
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -50,20 +51,13 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
-MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
-         "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs.config import FS_GCS_TIMEOUT_S as FS_GCS_TIMEOUT, LEVELS, MECHS, RESOURCES  # noqa: E402
+from tifs.config import MOVING_MECHS as MOVING, NETWORK_MECHS as NETWORK, WIFI_MECHS as WIFI  # noqa: E402
+from tifs.config import move_period_s as period  # noqa: E402,F401
+
 M = len(MECHS)
-LEVELS = [0.0, 0.5, 0.75, 1.0]
 L = len(LEVELS)
-MOVING = {"ip_shuffle", "mav_port_hop", "web_port_hop", "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"}
-WIFI = {"wifi_psk_rot", "wifi_chan_hop"}
-NETWORK = {"ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine"}
-RESOURCES = ["cc_cpu_s", "c2_bytes_s", "legit_unavail", "fc_param_writes_per_min"]
-FS_GCS_TIMEOUT = 5.0
-
-
-def period(l):
-    return 220.0 - 200.0 * l
 
 
 # ----------------------------------------------------------------------------------------- measured model
