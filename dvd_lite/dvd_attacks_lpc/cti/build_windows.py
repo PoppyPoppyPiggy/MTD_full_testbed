@@ -55,25 +55,29 @@ class FlowParser:
             return []
 
 
-def window_rows(run_dir: Path):
-    meta = json.loads((run_dir / "meta.json").read_text())
-    t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
-    ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
-    n = int(t1 - t0) + 1
-    W = [Counter() for _ in range(n)]
-    sets = [defaultdict(set) for _ in range(n)]
-    attacker_pkts = np.zeros(n, dtype=int)
-    tele = {"mode": None, "armed": None, "batt": None, "alt": None}
-    parser = FlowParser()
+class Featurizer:
+    """Per-second window features from packets of the two capture points ("br" bridge, "wifi" C2 link).
+    Used offline (pcap files, window_rows) and online (live tcpdump pipes, mtd/closed_loop.py) - the same code,
+    so the classifier sees identical features in both cases."""
 
-    for cap in ("br", "wifi"):
-        f = run_dir / f"{cap}.pcap"
-        if not f.exists() or f.stat().st_size < 30:
-            continue
-        for pkt in PcapReader(str(f)):
-            w = int(float(pkt.time) - t0)
-            if w < 0 or w >= n or IP not in pkt:
-                continue
+    def __init__(self, t0: float, n: int = 0):
+        self.t0 = t0
+        self.W, self.sets, self.attacker_pkts = defaultdict(Counter), defaultdict(lambda: defaultdict(set)), Counter()
+        self.tele = {"mode": None, "armed": None, "batt": None, "alt": None}
+        self.parser = FlowParser()
+
+    def row(self, w: int) -> dict:
+        r = dict(self.W[w])
+        for k, s in self.sets[w].items():
+            r[f"{k}_n"] = len(s)
+        return r
+
+    def add(self, cap: str, pkt):
+        w = int(float(pkt.time) - self.t0)
+        if w < 0 or IP not in pkt:
+            return
+        W, sets, attacker_pkts, tele, parser = self.W, self.sets, self.attacker_pkts, self.tele, self.parser
+        if True:
             ip = pkt[IP]
             c = W[w]
             c[f"{cap}_pkts"] += 1
@@ -83,7 +87,7 @@ def window_rows(run_dir: Path):
             sets[w][f"{cap}_src"].add(ip.src)
             l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
             if l4 is None:
-                continue
+                return
             sets[w][f"{cap}_dport"].add(l4.dport)
             if TCP in pkt:
                 fl = int(pkt[TCP].flags)
@@ -95,14 +99,14 @@ def window_rows(run_dir: Path):
             else:
                 c[f"{cap}_udp"] += 1
             if Raw not in pkt:
-                continue
+                return
             data = bytes(pkt[Raw].load)
             if data[:5] == b"POST ":
                 c["http_post"] += 1
             elif data[:4] == b"GET ":
                 c["http_get"] += 1
             if data[:1] not in (b"\xfd", b"\xfe") and b"\xfd" not in data[:64]:
-                continue
+                return
             for m in parser.feed((cap, ip.src, l4.sport, ip.dst, l4.dport), data):
                 t = m.get_type()
                 c[f"{cap}_mav"] += 1
@@ -137,6 +141,22 @@ def window_rows(run_dir: Path):
                         c["tele_alt_delta"] = max(c["tele_alt_delta"], int(100 * abs(alt - tele["alt"])))
                     tele["alt"] = alt
 
+
+def window_rows(run_dir: Path):
+    meta = json.loads((run_dir / "meta.json").read_text())
+    t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
+    ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
+    n = int(t1 - t0) + 1
+    fz = Featurizer(t0)
+    for cap in ("br", "wifi"):
+        f = run_dir / f"{cap}.pcap"
+        if not f.exists() or f.stat().st_size < 30:
+            continue
+        for pkt in PcapReader(str(f)):
+            if float(pkt.time) - t0 < n:
+                fz.add(cap, pkt)
+    attacker_pkts = fz.attacker_pkts
+
     # ground-truth intervals: one per campaign step, or the single attack of a single-attack run
     if meta.get("steps"):
         steps = [(s["technique"], s["t_start"], s["t_end"], s["i"]) for s in meta["steps"]]
@@ -145,18 +165,22 @@ def window_rows(run_dir: Path):
     else:
         steps = []
     path = meta.get("path_str", meta["attack"])
+    nexts = {s["i"]: s.get("next_technique", "END") for s in meta.get("steps", [])}
     rows = []
     for w in range(n):
         ts = t0 + w
         act = [(tech, i) for tech, s, e, i in steps if ts + 1 > s and ts < e]
         tech, step_i = act[-1] if act else ("benign", -1)
         in_atk = bool(act)
+        started = [i for _, s, _, i in steps if ts + 1 > s]          # latest step already started (or running)
+        last_i = max(started) if started else -1
         r = {"run_id": meta["run_id"], "attack": meta["attack"], "context": meta["context"], "w": w,
              "kind": meta.get("kind", "single"), "path": path, "step_i": step_i,
+             "scenario": meta.get("scenario", "none"), "latest_step": last_i,
+             # ground truth for the forecaster: technique the scenario performs after the latest started step
+             "next_tech": ("none" if last_i < 0 else nexts.get(last_i, "END")) if nexts else "none",
              "t_rel_attack": (ts - ta) if ta else np.nan}
-        r.update(W[w])
-        for k, s in sets[w].items():
-            r[f"{k}_n"] = len(s)
+        r.update(fz.row(w))
         r["label_time"] = tech
         r["label"] = tech if (in_atk and attacker_pkts[w] > 0) else "benign"
         r["stage"] = STAGE[r["label"]]

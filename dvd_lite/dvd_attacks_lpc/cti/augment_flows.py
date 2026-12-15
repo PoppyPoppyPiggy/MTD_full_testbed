@@ -23,11 +23,11 @@ from typing import List
 import numpy as np
 import pandas as pd
 
-from attacker_model import simulate_path
 from campaign_graph import STAGE, sample_path
+from scenarios import SCENARIOS
 
 META = {"run_id", "attack", "context", "w", "kind", "path", "step_i", "t_rel_attack", "label_time", "label",
-        "stage", "attacker_pkts"}
+        "stage", "attacker_pkts", "scenario", "latest_step", "next_tech"}
 
 
 def feature_cols(df: pd.DataFrame) -> List[str]:
@@ -79,34 +79,41 @@ def jitter(blk: pd.DataFrame, cols, rng: np.random.Generator):
     return blk
 
 
-def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0, path_source: str = "agent") -> pd.DataFrame:
-    """path_source: 'agent' = goal/precondition attacker rollouts (attacker_model.simulate_path),
-    'graph' = fixed transition probabilities (campaign_graph, kept as the probabilistic baseline)."""
+def make_flows(singles: pd.DataFrame, n_flows: int, seed: int = 0, path_source: str = "scenario") -> pd.DataFrame:
+    """path_source: 'scenario' = the fixed scenarios of cti/scenarios.py (same scenarios as the real runs),
+    'graph' = paths from campaign_graph transition probabilities (old probabilistic baseline)."""
     rng, nrng = random.Random(seed), np.random.default_rng(seed)
     b = Banks(singles)
+    have = {t for t, _ in b.seg}
+    usable = [s for s, v in SCENARIOS.items() if set(v["steps"]) <= have]
+    if path_source == "scenario" and not usable:
+        raise RuntimeError(f"no scenario fully covered by observed segments; have {sorted(have)}")
     out = []
     for k in range(n_flows):
         ctx = rng.choice(["ground", "flight"])
-        have = {t for t, _ in b.seg}
-        draw = (lambda: sample_path(rng)) if path_source == "graph" else \
-            (lambda: simulate_path(rng, ctx == "flight", rng.choice(["none", "none", "rotate", "rotate_decoy"])))
-        path = draw()
-        for _ in range(200):                     # only paths whose techniques were really observed
-            if set(path) <= have and path:
-                break
-            path = draw()
+        if path_source == "scenario":
+            scen = usable[k % len(usable)]
+            path = SCENARIOS[scen]["steps"]
         else:
-            raise RuntimeError(f"no observed segments for a full path; have {sorted(have)}")
-        parts = [b.benign_block(ctx, rng.randint(10, 25), rng)]
+            scen, path = "graph", sample_path(rng)
+            while not set(path) <= have:
+                path = sample_path(rng)
+        lead = b.benign_block(ctx, rng.randint(10, 25), rng)
+        lead["latest_step"], lead["next_tech"] = -1, "none"
+        parts = [lead]
         for i, tech in enumerate(path):
+            nxt = path[i + 1] if i + 1 < len(path) else "END"
             seg = b.attack_block(tech, ctx, rng)
             seg["step_i"] = i
             seg["label_time"] = tech
-            parts.append(seg)
-            parts.append(b.benign_block(ctx, rng.randint(5, 20) if i < len(path) - 1 else rng.randint(10, 15), rng))
+            gap = b.benign_block(ctx, rng.randint(5, 20) if i < len(path) - 1 else rng.randint(10, 15), rng)
+            for blk in (seg, gap):
+                blk["latest_step"], blk["next_tech"] = i, nxt
+            parts += [seg, gap]
         f = pd.concat(parts, ignore_index=True)
         f = jitter(f, b.cols, nrng)
         f["run_id"], f["kind"], f["context"], f["attack"] = f"aug_{seed}_{k}", "aug", ctx, "campaign"
+        f["scenario"] = scen
         f["path"] = ">".join(path)
         f["w"] = np.arange(len(f))
         f["stage"] = f["label"].map(STAGE)

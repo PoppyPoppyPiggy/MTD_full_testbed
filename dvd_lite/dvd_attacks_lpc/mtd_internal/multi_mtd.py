@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""
+Concurrent multi-mechanism MTD on the DVD-lite testbed (WSL host, root).
+
+The defender's action is NOT one choice among several MTDs.  It is a vector a in [0,1]^M with one entry per
+mechanism; every mechanism whose entry exceeds its threshold is active at the same time, and the entry sets its
+intensity (how often the moving parameter is re-randomised).  Each mechanism owns its own iptables chain inside
+the companion-computer (CC) network namespace, so mechanisms compose without interfering, and each can be
+turned off independently (revert).
+
+  #  name            what moves (asset)                    how                          blocks / affects
+  -  --------------  ------------------------------------  ---------------------------  -----------------------------
+  0  ip_shuffle      CC service address (alias IP)          shuffling: services answer  every attack that targets
+                                                            only on a fresh alias IP    10.13.0.3 by address
+  1  mav_port_hop    MAVLink router TCP endpoint            shuffling: port remap       MAVLink techniques via TCP
+  2  mav_decoy       old MAVLink endpoint -> fake autopilot deception                   MAVLink techniques via TCP
+  3  web_port_hop    C2 web UI port (3000)                  shuffling: port remap       cc_bruteforce, web pivot
+  4  rate_limit      per-source new-connection/packet rate  hardening (hashlimit)       link_flood, bruteforce, scans
+  5  src_quarantine  non-allow-listed sources to CC         blocking (time-limited)     everything from a new source
+  6  fc_stream_div   FC telemetry stream rates (SR0_*)      diversity (non-safety)      fingerprinting baselines
+  7  wifi_psk_rot    C2 Wi-Fi PSK (AP + GCS)                credential rotation         Wi-Fi attacker (ground only)
+  8  wifi_chan_hop   C2 Wi-Fi channel                       frequency shuffling         Wi-Fi attacker (ground only)
+
+Allow-list (legitimate system): FC 10.13.0.2, GCS 10.13.0.4, SIM 10.13.0.5, loopback, Wi-Fi subnet 192.168.13.0/24.
+Flight-safety rule: 7 and 8 are refused in flight (they drop the C2 link).
+"""
+from __future__ import annotations
+
+import json
+import random
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dvd_internal_mtd import CC, InternalMTD, ns, sh  # noqa: E402
+
+MECHS = ["ip_shuffle", "mav_port_hop", "mav_decoy", "web_port_hop", "rate_limit", "src_quarantine",
+         "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
+M = len(MECHS)
+ON, OFF = 0.5, 0.4                                  # hysteresis thresholds on a_i
+ALLOW = ["10.13.0.2", "10.13.0.4", "10.13.0.5", "192.168.13.0/24", "127.0.0.0/8"]
+CC_IP, MAV, WEB, DECOY = "10.13.0.3", 5760, 3000, 5770
+SERVICES = f"{MAV},{WEB},554,8554"
+LINK_BREAKING = {"wifi_psk_rot", "wifi_chan_hop"}
+CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_decoy": ("nat",),
+          "web_port_hop": ("nat", "filter"), "rate_limit": ("filter",), "src_quarantine": ("filter",)}
+
+
+def period(a: float) -> float:
+    """re-randomisation period: a=0.5 -> 120 s, a=1.0 -> 20 s"""
+    return 220.0 - 200.0 * max(0.5, min(1.0, a))
+
+
+class MultiMTD:
+    def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None):
+        self.im = InternalMTD()
+        self.in_flight = in_flight
+        self.active: Dict[str, float] = {}            # mechanism -> intensity
+        self.next_move: Dict[str, float] = {}
+        self.param: Dict[str, object] = {}
+        self.log: List[Dict] = []
+        self.log_path = log_path
+        self.cc_dev = None
+        self._chains()
+
+    # ------------------------------------------------------------------ plumbing
+    def _chain(self, mech):
+        return "TM_" + mech.upper()[:12]
+
+    def _chains(self):
+        hooks = {"nat": "PREROUTING", "filter": "INPUT"}
+        for mech, tables in CHAINS.items():
+            for t in tables:
+                ch = self._chain(mech)
+                if ns(CC, f"iptables -t {t} -L {ch} -n", check=False).returncode != 0:
+                    ns(CC, f"iptables -t {t} -N {ch}")
+                    ns(CC, f"iptables -t {t} -A {hooks[t]} -j {ch}")
+        # order matters for nat: decoy (old port -> decoy) must see packets before port-hop REDIRECTs;
+        # both only match their own ports, so the order of the jump rules is irrelevant otherwise.
+        dev = ns(CC, f"ip -o -4 addr show", check=False).stdout
+        for line in dev.splitlines():
+            if f" {CC_IP}/" in line:
+                self.cc_dev = line.split()[1]
+
+    def _flush(self, mech):
+        for t in CHAINS.get(mech, ()):
+            ns(CC, f"iptables -t {t} -F {self._chain(mech)}", check=False)
+
+    def _rec(self, mech, what, **kw):
+        e = {"t": time.time(), "mech": mech, "what": what, **kw}
+        self.log.append(e)
+        if self.log_path:
+            with open(self.log_path, "a") as f:
+                f.write(json.dumps(e, default=str) + "\n")
+        return e
+
+    def _allow_rules(self, ch, tail):
+        for a in ALLOW:
+            ns(CC, f"iptables -A {ch} -s {a} {tail} -j RETURN")
+
+    # ------------------------------------------------------------------ mechanisms: (re)apply
+    def _apply(self, mech, a):
+        ch = self._chain(mech)
+        t0 = time.time()
+        if mech == "ip_shuffle":
+            old = self.param.get(mech)
+            new = f"10.13.0.{random.choice([x for x in range(100, 200) if f'10.13.0.{x}' != old])}"
+            ns(CC, f"ip addr add {new}/24 dev {self.cc_dev}")
+            self._flush(mech)
+            # match the ORIGINAL destination: REDIRECT (port hop) rewrites the destination to the primary address
+            self._allow_rules(ch, "")
+            ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_IP} -p tcp -m multiport --dports {SERVICES},{DECOY} "
+                   f"-j REJECT --reject-with tcp-reset")
+            if old:
+                ns(CC, f"ip addr del {old}/24 dev {self.cc_dev}", check=False)
+            self.param[mech] = new
+            return self._rec(mech, "move", service_ip=new, apply_s=round(time.time() - t0, 3))
+        if mech in ("mav_port_hop", "web_port_hop"):
+            real = MAV if mech == "mav_port_hop" else WEB
+            port = random.randrange(20000, 60000)
+            self._flush(mech)
+            ns(CC, f"iptables -t nat -A {ch} -p tcp --dport {port} -j REDIRECT --to-ports {real}")
+            ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack ! --ctorigdstport {port} "
+                   f"-j REJECT --reject-with tcp-reset")
+            self.param[mech] = port
+            return self._rec(mech, "move", port=port, apply_s=round(time.time() - t0, 3))
+        if mech == "mav_decoy":
+            if not self.param.get(mech):
+                self.im._start_decoy()
+                self.im.state["decoy"] = True
+            self._flush(mech)
+            ns(CC, f"iptables -t nat -A {ch} ! -i lo ! -s 10.13.0.4 -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
+            self.param[mech] = DECOY
+            return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
+        if mech == "rate_limit":
+            # stronger a -> lower allowed rate (new TCP connections / s and packets / s per source)
+            conn = max(1, int(round(10 * (1.5 - a))))
+            pps = max(20, int(round(400 * (1.5 - a))))
+            self._flush(mech)
+            self._allow_rules(ch, "")
+            ns(CC, f"iptables -A {ch} -p tcp --syn -m hashlimit --hashlimit-name tm_conn --hashlimit-mode srcip "
+                   f"--hashlimit-above {conn}/sec --hashlimit-burst {conn * 2} -j DROP")
+            ns(CC, f"iptables -A {ch} -m hashlimit --hashlimit-name tm_pps --hashlimit-mode srcip "
+                   f"--hashlimit-above {pps}/sec --hashlimit-burst {pps} -j DROP")
+            self.param[mech] = {"conn_per_s": conn, "pkt_per_s": pps}
+            return self._rec(mech, "set", **self.param[mech], apply_s=round(time.time() - t0, 3))
+        if mech == "src_quarantine":
+            self._flush(mech)
+            self._allow_rules(ch, "")
+            ns(CC, f"iptables -A {ch} -j DROP")
+            self.param[mech] = "allow-list only"
+            return self._rec(mech, "set", apply_s=round(time.time() - t0, 3))
+        if mech == "fc_stream_div":
+            r = self.im.fc_stream_randomize()
+            self.param[mech] = r.get("rates")
+            return self._rec(mech, "move", **{k: v for k, v in r.items() if k not in ("t", "action")})
+        if mech in LINK_BREAKING:
+            if self.in_flight:
+                return self._rec(mech, "refused", reason="in flight: C2 link loss is a safety event")
+            r = self.im.wifi_psk_rotate() if mech == "wifi_psk_rot" else self.im.wifi_channel_hop()
+            self.param[mech] = True
+            return self._rec(mech, "move", **{k: v for k, v in r.items() if k not in ("t", "action")})
+        raise KeyError(mech)
+
+    def _revert(self, mech):
+        t0 = time.time()
+        self._flush(mech)
+        if mech == "ip_shuffle" and self.param.get(mech):
+            ns(CC, f"ip addr del {self.param[mech]}/24 dev {self.cc_dev}", check=False)
+        if mech == "mav_decoy":
+            sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
+            self.im.state["decoy"] = False
+        if mech == "wifi_psk_rot" and self.im.state["psk"] != "1234567890":
+            self.im.wifi_psk_rotate("1234567890", force=True)
+        if mech == "wifi_chan_hop" and self.im.state["channel"] != 6:
+            self.im.wifi_channel_hop(6, force=True)
+        self.param.pop(mech, None)
+        return self._rec(mech, "off", apply_s=round(time.time() - t0, 3))
+
+    # ------------------------------------------------------------------ control step
+    def step(self, a) -> Dict[str, float]:
+        """Apply action vector a (len M, values in [0,1]).  Returns the active set {mech: intensity}."""
+        now = time.time()
+        for i, mech in enumerate(MECHS):
+            ai = float(a[i])
+            on = mech in self.active
+            if (not on and ai > ON) or (on and ai > OFF):
+                if not on or now >= self.next_move.get(mech, 0):
+                    if on and mech in ("rate_limit", "src_quarantine", "mav_decoy") and \
+                            abs(ai - self.active[mech]) < 0.1:
+                        pass                                       # static mechanisms: nothing to re-randomise
+                    else:
+                        e = self._apply(mech, ai)
+                        if e["what"] == "refused":
+                            continue
+                    self.next_move[mech] = now + period(ai)
+                self.active[mech] = ai
+            elif on:
+                self._revert(mech)
+                self.active.pop(mech)
+                self.next_move.pop(mech, None)
+        return dict(self.active)
+
+    def revert_all(self):
+        for mech in list(self.active):
+            self._revert(mech)
+        self.active.clear()
+        for mech in CHAINS:
+            self._flush(mech)
+        sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
+        dev = ns(CC, "ip -o -4 addr show", check=False).stdout
+        for line in dev.splitlines():                          # stale alias IPs from an aborted run
+            addr = line.split()[3]
+            if addr.startswith("10.13.0.") and addr.split("/")[0] != CC_IP:
+                ns(CC, f"ip addr del {addr} dev {line.split()[1]}", check=False)
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["apply", "revert_all", "status"])
+    ap.add_argument("--a", default="", help="comma separated vector, e.g. 0,1,1,0,0.7,0,0,0,0")
+    ap.add_argument("--flight", action="store_true")
+    x = ap.parse_args()
+    m = MultiMTD(in_flight=x.flight)
+    if x.cmd == "apply":
+        print(json.dumps(m.step([float(v) for v in x.a.split(",")]), indent=1))
+        print(json.dumps(m.log, indent=1, default=str))
+    elif x.cmd == "revert_all":
+        m.revert_all()
+        print("reverted")
+    else:
+        for t in ("nat", "filter"):
+            print(ns(CC, f"iptables -t {t} -S", check=False).stdout)
+        print(ns(CC, "ip -o -4 addr show", check=False).stdout)
