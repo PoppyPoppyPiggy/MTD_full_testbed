@@ -36,6 +36,17 @@ class CausalConv(nn.Module):
         return self.conv(F.pad(x, (self.pad, 0)))
 
 
+class ChanNorm(nn.Module):
+    """LayerNorm over channels at each time step.  (GroupNorm / BatchNorm over the time axis would mix future
+    windows - and the zero padding - into every step: a first version did, and reached 100 % at step 1.)"""
+    def __init__(self, h):
+        super().__init__()
+        self.ln = nn.LayerNorm(h)
+
+    def forward(self, x):                      # (B, C, T)
+        return self.ln(x.transpose(1, 2)).transpose(1, 2)
+
+
 class TCN(nn.Module):
     def __init__(self, d_in, h=96, levels=6, k=3, drop=0.1):
         super().__init__()
@@ -43,7 +54,7 @@ class TCN(nn.Module):
         self.blocks = nn.ModuleList()
         for i in range(levels):
             self.blocks.append(nn.ModuleDict({"c1": CausalConv(h, h, k, 2 ** i), "c2": CausalConv(h, h, k, 2 ** i),
-                                              "n1": nn.GroupNorm(1, h), "n2": nn.GroupNorm(1, h)}))
+                                              "n1": ChanNorm(h), "n2": ChanNorm(h)}))
         self.drop = nn.Dropout(drop)
         self.h = h
 
