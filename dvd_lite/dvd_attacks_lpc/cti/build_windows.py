@@ -25,6 +25,9 @@ import pandas as pd
 from scapy.all import IP, TCP, UDP, PcapReader, Raw  # noqa: E402
 from pymavlink.dialects.v20 import ardupilotmega as mavd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from campaign_graph import STAGE  # noqa: E402
+
 ATTACKER = "10.13.0.240"
 CMD = {"COMMAND_LONG", "COMMAND_INT", "SET_MODE", "COMMAND_ACK"}
 MISSION = {"MISSION_COUNT", "MISSION_ITEM", "MISSION_ITEM_INT", "MISSION_REQUEST", "MISSION_REQUEST_INT",
@@ -134,26 +137,38 @@ def window_rows(run_dir: Path):
                         c["tele_alt_delta"] = max(c["tele_alt_delta"], int(100 * abs(alt - tele["alt"])))
                     tele["alt"] = alt
 
+    # ground-truth intervals: one per campaign step, or the single attack of a single-attack run
+    if meta.get("steps"):
+        steps = [(s["technique"], s["t_start"], s["t_end"], s["i"]) for s in meta["steps"]]
+    elif ta is not None:
+        steps = [(meta["attack"], ta, tb, 0)]
+    else:
+        steps = []
+    path = meta.get("path_str", meta["attack"])
     rows = []
     for w in range(n):
         ts = t0 + w
-        in_atk = ta is not None and ts + 1 > ta and ts < tb
+        act = [(tech, i) for tech, s, e, i in steps if ts + 1 > s and ts < e]
+        tech, step_i = act[-1] if act else ("benign", -1)
+        in_atk = bool(act)
         r = {"run_id": meta["run_id"], "attack": meta["attack"], "context": meta["context"], "w": w,
+             "kind": meta.get("kind", "single"), "path": path, "step_i": step_i,
              "t_rel_attack": (ts - ta) if ta else np.nan}
         r.update(W[w])
         for k, s in sets[w].items():
             r[f"{k}_n"] = len(s)
-        r["label_time"] = meta["attack"] if in_atk else "benign"
-        r["label"] = meta["attack"] if (in_atk and attacker_pkts[w] > 0) else "benign"
+        r["label_time"] = tech
+        r["label"] = tech if (in_atk and attacker_pkts[w] > 0) else "benign"
+        r["stage"] = STAGE[r["label"]]
         r["attacker_pkts"] = int(attacker_pkts[w])       # ground truth only, dropped before training
         rows.append(r)
     return rows
 
 
 def main():
-    raw, out = Path(sys.argv[1]), Path(sys.argv[2])
+    raws, out = [Path(x) for x in sys.argv[1].split(",")], Path(sys.argv[2])   # RAW_DIR[,RAW_DIR2]
     rows = []
-    for d in sorted(p for p in raw.iterdir() if (p / "meta.json").exists()):
+    for d in sorted(p for raw in raws for p in raw.iterdir() if (p / "meta.json").exists()):
         try:
             rows += window_rows(d)
             print("ok", d.name, flush=True)

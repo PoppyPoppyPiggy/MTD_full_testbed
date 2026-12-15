@@ -21,22 +21,28 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dvd_internal_mtd import GCS, InternalMTD, sh  # noqa: E402
+from dvd_internal_mtd import GCS, InternalMTD, pid, sh  # noqa: E402
 
+# passive: sniff UDP 14550 inside the GCS netns (MAVProxy owns the socket, so we must not bind it)
 GCS_MON = r'''
 import json,sys,time
-from pymavlink import mavutil
-c=mavutil.mavlink_connection("udpin:0.0.0.0:14550")
-end=time.time()+float(sys.argv[1]); last=None; gaps=[]; n=0
-while time.time()<end:
-    m=c.recv_match(type="HEARTBEAT",blocking=True,timeout=0.5)
-    now=time.time()
-    if m is not None and m.get_srcSystem()==1 and m.get_srcComponent()==1:
-        n+=1
-        if last is not None: gaps.append((last,now-last))
-        last=now
-print(json.dumps({"n":n,"gaps":gaps}))
+from scapy.all import sniff, UDP, Raw
+from pymavlink.dialects.v20 import ardupilotmega as mavd
+p=mavd.MAVLink(None); p.robust_parsing=True
+st={"last":None,"gaps":[],"n":0}
+def cb(pkt):
+    if Raw not in pkt: return
+    for m in p.parse_buffer(bytes(pkt[Raw].load)) or []:
+        if m.get_type()=="HEARTBEAT" and m.get_srcSystem()==1 and m.get_srcComponent()==1:
+            now=float(pkt.time); st["n"]+=1
+            if st["last"] is not None: st["gaps"].append((st["last"],now-st["last"]))
+            st["last"]=now
+from scapy.all import get_if_list
+sniff(iface=[i for i in get_if_list() if i != "lo"], filter="udp dst port 14550", prn=cb, store=False,
+      timeout=float(sys.argv[1]))
+print(json.dumps({"n":st["n"],"gaps":st["gaps"]}))
 '''
+VENV_PY = "/home/user/tifs/.venv/bin/python"
 
 ATT_SESSION = r'''
 import json,sys,time
@@ -70,8 +76,11 @@ print(json.dumps({"connected":ok,"sysid":sysid,"params_seen":params,"t":round(ti
 
 
 def bg(container, code, arg, store, key):
-    r = subprocess.run(["docker", "exec", container, "python3", "-c", code, str(arg)],
-                       capture_output=True, text=True, timeout=float(arg) + 60)
+    if container == GCS:     # host-side sniffer in the GCS network namespace
+        cmd = ["nsenter", "-t", pid(GCS), "-n", VENV_PY, "-c", code, str(arg)]
+    else:
+        cmd = ["docker", "exec", container, "python3", "-c", code, str(arg)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=float(arg) + 60)
     try:
         store[key] = json.loads(r.stdout.strip().splitlines()[-1])
     except Exception:
