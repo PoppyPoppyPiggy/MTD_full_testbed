@@ -45,6 +45,7 @@ from train_eval_scenario import flow_features  # noqa: E402
 
 GRACE_S = 0.4                       # wait this long after a window closes before deciding on it
 BENIGN_S = 20.0                     # pre-attack benign period; the policy already decides during it (harness >= v2)
+THR_ON, THR_HOLD_S = 2, 30          # threshold policy: 2 alarm windows in a row switch on, 30 s quiet switch off
 HOLD = Path("/home/user/tifs/closed_loop.hold")   # while this file exists a new closed-loop run waits to start
 
 
@@ -174,6 +175,8 @@ def run(a):
     mask = level_mask(bool(flight), report)
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     w_done, post_until = 0, None
+    thr = {"run": 0, "on": False, "last_alarm": -10 ** 6}
+    meta["threshold_rule"] = {"on_after_windows": THR_ON, "hold_s": THR_HOLD_S}
     try:
         while True:
             now = time.time()
@@ -195,7 +198,20 @@ def run(a):
                 elif a.policy == "static_network":
                     level = np.where(mask[:, -1], [1.0 if m in NETWORK else 0.0 for m in MECHS], 0.0)
                 elif a.policy == "threshold":
-                    level = np.where(mask[:, -1], float(pt.get("pt_benign", 1.0) < 0.5), 0.0)
+                    # alarm after THR_ON consecutive windows with P(benign) < 0.5; released only after THR_HOLD_S
+                    # without an alarm window (v1 switched every mechanism on and off each second when P(benign)
+                    # hovered around 0.5 - quarantine and decoy flapped, and gaps let the attacker through)
+                    # alarm window: an attack technique is the most probable class AND P(benign) < 0.5 (P(benign) < 0.5
+                    # alone fired in 4 of 16 benign windows of the r90 check, with benign still the top class)
+                    alarm_win = pt.get("pt_benign", 1.0) < 0.5 and max(pt, key=pt.get) != "pt_benign"
+                    thr["run"] = thr["run"] + 1 if alarm_win else 0
+                    if thr["run"] >= THR_ON:
+                        thr["on"], thr["last_alarm"] = True, w_last
+                    elif thr["on"] and w_last - thr["last_alarm"] >= THR_HOLD_S:
+                        thr["on"] = False
+                    if alarm_win and thr["on"]:
+                        thr["last_alarm"] = w_last
+                    level = np.where(mask[:, -1], float(thr["on"]), 0.0)
                 else:
                     level = np.zeros(len(MECHS))
                 t_step = time.time()
