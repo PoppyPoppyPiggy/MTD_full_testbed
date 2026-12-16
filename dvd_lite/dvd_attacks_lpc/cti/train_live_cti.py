@@ -71,7 +71,8 @@ def main():
     meta = {"base": list(base), "scaler_mu": np.asarray(sc.mu), "scaler_sd": np.asarray(sc.sd),
             "T_flow": float(Tf), "T_tech": float(Tt), "T_next": float(Tn), "Pc": np.asarray(Pc), "yc": np.asarray(yc),
             "TECHS": list(TECHS), "FLOW_IDS": list(FLOW_IDS), "NEXT": list(AL.NEXT), "POS": [list(p) for p in AL.POS],
-            "model_kwargs": {"d_in": len(base), "kind": "hier", "enc": a.encoder}, "epochs": ep, "seed": a.seed}
+            "model_kwargs": {"d_in": len(base), "kind": "hier", "enc": a.encoder}, "epochs": ep, "seed": a.seed,
+            "pool": any(c.startswith("pool_") for c in base)}
     (out / "tcn_hier_meta.pkl").write_bytes(pickle.dumps(meta))
     stats = {"epochs": ep, "T_flow": Tf, "T_tech": Tt, "T_next": Tn, "n_measured_runs": len(runs),
              "n_cal_runs": len(cal_ids), "n_es_runs": len(es_ids), "n_train_measured_runs": Rtrain.run_id.nunique(),

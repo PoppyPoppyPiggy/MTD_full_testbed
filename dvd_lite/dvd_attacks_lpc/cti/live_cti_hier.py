@@ -83,6 +83,9 @@ class LiveCTIHier:
     def features(self, rows) -> np.ndarray:
         """Featurizer rows (list of dicts) or a DataFrame -> scaled (T, F) array, missing columns = 0"""
         df = rows if isinstance(rows, pd.DataFrame) else pd.DataFrame(list(rows))
+        if self.meta.get("pool"):                       # path-pooled model (cti/pool_features.py)
+            from pool_features import pool_df
+            df = pool_df(df)
         X = df.reindex(columns=self.base).apply(pd.to_numeric, errors="coerce").fillna(0.0).to_numpy(float)
         return ((np.log1p(np.clip(X, 0, None)) - self.mu) / self.sd).astype(np.float32)
 
