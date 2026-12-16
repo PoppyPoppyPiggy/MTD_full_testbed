@@ -160,7 +160,7 @@ class TraceEnv:
     def __init__(self, pred, S, base, U, gap, rediscover_s=None, seed=0):
         self.rng = random.Random(seed)
         self.S, self.base, self.U, self.gap, self.h = S, base, U, gap, rediscover_s
-        self.stop_rule = "first_contact"
+        self.stop_rule = "until_end"
         self.pt = sorted(c for c in pred if c.startswith("pt_"))
         self.ps = sorted(c for c in pred if c.startswith("ps_"))
         self.pn = sorted(c for c in pred if c.startswith("pn_"))
@@ -212,6 +212,7 @@ class TraceEnv:
         # alive[k]: step k of the kill chain still succeeds; drawn[k][i]: stop probability of mechanism i already
         # applied to step k (one draw per mechanism per step, at the highest level it was used at)
         self.alive, self.drawn = {}, {}
+        self.run, self.tech_k = {}, {}       # until_end: level each mechanism has held without a break, per step
         return self._obs()
 
     def _obs(self):
@@ -228,11 +229,20 @@ class TraceEnv:
             if first:
                 self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)
                 self.drawn[k] = np.zeros(M)
-            # stop_rule "first_contact" (default since 2026-12-17): only mechanisms in force at the step's first attack
-            # window count, as measured (the effect matrix applies a mechanism before the technique starts).
-            # "any_window" (earlier runs) credits a mechanism switched on for one window anywhere in the step with
-            # its full stop probability, which a policy that flickers mechanisms can exploit.
-            for i in (np.flatnonzero(lv > 0) if first or self.stop_rule == "any_window" else []):
+                self.run[k], self.tech_k[k] = np.zeros(M, dtype=int), tech
+            # stop rules (2026-12-17):
+            #   until_end (default): a mechanism counts if it stays on without a break from some window of the step
+            #     to the step's last window, at the lowest level of that stretch; drawn when the episode ends.
+            #     Reactive switching (on after detection, kept on) is credited; flickering is not.
+            #   first_contact: only mechanisms in force at the step's first attack window (what the effect matrix
+            #     measures: the mechanism is applied before the technique starts); pessimistic for reactive rules.
+            #   any_window (runs before 2026-12-17): one window anywhere in the step earns the full stop
+            #     probability, which a policy that flickers mechanisms exploits.
+            if self.stop_rule == "until_end":
+                r = self.run[k]
+                self.run[k] = np.where(lv > 0, np.where(r > 0, np.minimum(r, lv), lv), 0)
+            for i in (np.flatnonzero(lv > 0) if self.stop_rule == "any_window" or
+                      (first and self.stop_rule == "first_contact") else []):
                 p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
                 p0 = self.drawn[k][i]
                 if p > p0:
@@ -241,6 +251,11 @@ class TraceEnv:
                         self.alive[k] = False
                     self.drawn[k][i] = p
         done = self.t >= self.horizon
+        if done and self.stop_rule == "until_end":
+            for k in sorted(self.run):
+                for i in np.flatnonzero(self.run[k] > 0):
+                    if self.alive[k] and self.rng.random() < self.stop_p(MECHS[i], LEVELS[self.run[k][i]], self.tech_k[k]):
+                        self.alive[k] = False
         # kill chain: the objective is reached only if every step succeeded
         breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
         return (None if done else self._obs()), -breach, use, done, {"breach": breach}
@@ -385,9 +400,15 @@ def best_static(env, budgets, reps=4):
         cur, best = cand_lv, cand
 
 
-def threshold_policy(levels, pt_b):
-    """activate the given levels while the CTI says the current window is not benign"""
-    return lambda o, env, rng: static_policy(levels * int(o[pt_b] < 0.5))(o, env, rng)
+def threshold_policy(levels, pt_b, on_after=2):
+    """the deployed rule (mtd/closed_loop.py, latched since 2026-12-17): activate the given levels once the CTI has
+    called `on_after` windows not benign, and keep them on for the rest of the episode"""
+    def pol(o, env, rng):
+        if env.t == 0:
+            env._thr_n = 0
+        env._thr_n += int(o[pt_b] < 0.5)
+        return static_policy(levels * int(env._thr_n >= on_after))(o, env, rng)
+    return pol
 
 
 def export_numpy(net, path):
@@ -426,8 +447,8 @@ def main():
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
                     help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
     ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
-    ap.add_argument("--stop-rule", default="first_contact", choices=["first_contact", "any_window"],
-                    help="which windows of a step can stop it (A1 trace env): the first attack window only, or any")
+    ap.add_argument("--stop-rule", default="until_end", choices=["until_end", "first_contact", "any_window"],
+                    help="which windows of a step can stop it (A1 trace env): see TraceEnv.step")
     ap.add_argument("--scenarios", default="", help="comma-separated scenarios to keep (e.g. the ones measured "
                                                    "over the Wi-Fi path)")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
