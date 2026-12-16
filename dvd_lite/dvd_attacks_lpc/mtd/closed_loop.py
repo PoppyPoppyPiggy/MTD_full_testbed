@@ -146,7 +146,12 @@ def run(a):
     meta["prepare"] = prepare(a.context)
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True)
     mm.revert_all()
-    cti = LiveCTI(a.model)
+    if a.cti == "hier":                  # 40-flow hierarchical TCN (cti/live_cti_hier.py); needs torch (.venv_gpu)
+        from live_cti_hier import LiveCTIHier
+        cti = LiveCTIHier(a.cti_dir)
+    else:
+        cti = LiveCTI(a.model)
+    meta["cti"] = {"kind": a.cti, "model": a.cti_dir if a.cti == "hier" else a.model}
     pol = None
     if a.policy == "ppo":
         layout = json.loads((Path(a.ppo).parent / "multi_mtd_ppo_report.json").read_text())["obs_layout"]
@@ -270,6 +275,9 @@ def main():
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
     ap.add_argument("--policy", default="ppo", choices=["ppo", "none", "static_all", "static_network", "threshold"])
     ap.add_argument("--model", default=str(CTI_EVAL_DIR / "cti_model.pkl"))
+    ap.add_argument("--cti", default="rf", choices=["rf", "hier"],
+                    help="rf = cti_model.pkl (v1 runs); hier = hierarchical TCN, run with the .venv_gpu python")
+    ap.add_argument("--cti-dir", default="/home/user/tifs/results/cti_live")
     ap.add_argument("--ppo", default="")
     ap.add_argument("--rep", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
