@@ -162,10 +162,67 @@ def stage_gpu_eval():
     return out
 
 
+def stage_followup():
+    log = read(LOGS / "followup_pipeline.log")
+    alive = bool(running("followup_pipeline.sh"))
+    eff = re.findall(r"\[(\d+)/(\d+)\]", read(LOGS / "mtd_effect_r5.log"))
+    cm = re.findall(r"\[(\d+)/(\d+)\]", read(LOGS / "mtd_countermoves.log"))
+    cl_done = len(re.findall(r"closed loop r\d \S+ \S+ rc=", log))
+    an = {}
+    try:
+        an = json.loads((RES / "effect_analysis" / "effect_analysis.json").read_text()).get("state", {})
+    except Exception:  # noqa: BLE001
+        pass
+    cal_run = bool(running("flow40_eval_real_cal"))
+    eff_run = bool(running("measure_mtd_effect.py"))
+    st = [
+        {"name": "CTI re-calibration (GPU, validation share 0.3)", "done": int("cti recalibration rc" in log), "total": 1,
+         "state": "done" if "cti recalibration rc" in log else ("running" if cal_run else None)},
+        {"name": "Effect matrix, 5 repetitions (cells measured)", "done": int(eff[-1][0]) if eff else 0,
+         "total": int(eff[-1][1]) if eff else 600,
+         "state": "done" if "effect matrix x5 rc" in log else ("running" if eff_run else None)},
+        {"name": f"Effect analysis (repetitions analysed: {an.get('reps_complete', 0)} of {an.get('reps_planned', 5)})",
+         "done": an.get("reps_complete", 0), "total": an.get("reps_planned", 5)},
+        {"name": "Counter-moves: decoy / quarantine (trials)", "done": int(cm[-1][0]) if cm else 0,
+         "total": int(cm[-1][1]) if cm else 1, "state": "done" if "countermoves rc" in log else None},
+        {"name": "Closed loop, repetitions 1-4 (7 scenarios x 4 policies)", "done": cl_done, "total": 112},
+        {"name": "PPO-Lagrangian against A2 (3 budgets x 10 seeds)", "done": int("ppo A2 training done" in log), "total": 1},
+        {"name": "Tests, attacker comparison, figures, notebook", "done": int("DONE" in log), "total": 1},
+    ]
+    for s in st:
+        if s.get("state") is None:
+            s.pop("state", None)
+    s = _states(st, alive)
+    m = re.search(r"(.*) effect matrix x5 start", log)
+    if eff and m and "effect matrix x5 rc" not in log:
+        try:
+            t0 = datetime.strptime(m.group(1).strip(), "%a %b %d %H:%M:%S KST %Y").replace(tzinfo=KST).timestamp()
+            s[1]["eta"] = eta(t0, int(eff[-1][0]), int(eff[-1][1]))
+        except ValueError:
+            pass
+    return {"id": "followup", "title": "Follow-up measurements (attacker strengthening)", "alive": alive,
+            "finished": "DONE" in log, "stages": s}
+
+
+def effect_state():
+    try:
+        an = json.loads((RES / "effect_analysis" / "effect_analysis.json").read_text())
+    except Exception:  # noqa: BLE001
+        return None
+    c, no = an["consistency"], an["noisy_or"]
+    return {"state": an["state"], "summary": an["summary"], "mtime": (RES / "effect_analysis" / "effect_analysis.json").stat().st_mtime,
+            "kappa": c.get("fleiss_kappa"), "mixed": c["mixed"], "flips": c["vs_single"]["flips"],
+            "flips_out": c["vs_single"]["flips_outside_ci"], "compared": c["vs_single"]["compared"],
+            "noisy": no["by_n_active"], "flagged": [(g["tech"], g["n_active"], g["k"], g["n"], g["pred"], g["verdict"])
+                                                    for g in no["flagged"]],
+            "front": an["pareto"]["front"]}
+
+
 def _states(st, alive):
     first_open = True
     for s in st:
-        if "state" in s and s["state"] == "done":
+        if s.get("state") in ("done", "running"):      # set by the stage itself (parallel stages)
+            first_open = first_open and s["state"] == "done"
             continue
         if s["done"] >= s["total"]:
             s["state"] = "done"
@@ -348,7 +405,9 @@ def identification():
 
 
 LOG_FILES = ["mtd_pipeline5.log", "mtd_effect.log", "multi_mtd_ppo_none.log", "multi_mtd_ppo_60.log",
-             "closed_loop.log", "flows40_pipeline.log", "cti_flows40.log", "flow40_eval_aug.log", "flow40_eval.log"]
+             "closed_loop.log", "flows40_pipeline.log", "cti_flows40.log", "flow40_eval_aug.log", "flow40_eval.log",
+             "followup_pipeline.log", "mtd_effect_r5.log", "mtd_countermoves.log", "flow40_eval_cal.log",
+             "effect_analysis.log"]
 
 
 def logs():
@@ -364,7 +423,8 @@ def logs():
 
 def collect(prev=None):
     return {"t": time.time(), "t_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
-            "pipelines": [stage_mtd5(), stage_flows40(), *stage_gpu_eval()], "current_run": current_run(),
+            "pipelines": [stage_followup(), stage_flows40(), stage_mtd5(), *stage_gpu_eval()],
+            "current_run": current_run(), "effect": effect_state(),
             "last_closed_loop": last_closed_loop(), "network": network(), "latency": latency(), "gpu": gpu((prev or {}).get("gpu")),
             "training": training(), "identification": identification(), "logs": logs()}
 
@@ -671,6 +731,39 @@ def gpu_kv(st):
             f"<div><b>{len(st['training']['evals'])}</b>evaluations finished</div></div>")
 
 
+EFF_FIGS = [("eff_cells", "Stop probability per mechanism and technique.", "Cell: S and Wilson 95 % CI; P0: "
+              "achieved / runs without MTD."),
+             ("eff_consistency", "Repeatability.", "a, cells by repetitions achieved (hatched: mixed); b, cells that "
+              "differ from the earlier single-repetition matrix."),
+             ("eff_noisy_or", "Independent blocking (noisy-OR) in closed loop.", "a, observed vs predicted P(achieve); "
+              "b, combinations that deviate most, Holm-adjusted exact binomial test."),
+             ("eff_strength", "Effect vs intensity.", "a, measured (rate limiting); b, moving mechanisms, model with "
+              "measured h; ★ knee."),
+             ("eff_pareto", "Effect vs resource cost.", "Filled + dashed staircase: non-dominated mechanisms.")]
+
+
+def effect_body(st):
+    e = st.get("effect")
+    if not e:
+        return ("<p class='empty'>No repetition of the 5-repetition matrix is complete yet - the first interim "
+                "analysis appears when repetition 1 of 5 is finished.</p>")
+    s, sm, nz = e["state"], e["summary"], e["noisy"]
+    tag = "final" if s["status"] == "final" else f"interim - {s['reps_complete']} of {s['reps_planned']} repetitions"
+    two = nz.get(">=2") or {}
+    kap = "-" if e["kappa"] is None else f"{e['kappa']:.2f}"
+    kv = (f"<div class='kv'><div><b>{esc(tag)}</b>updated {kst(e['mtime'])}</div>"
+          f"<div><b>{sm['cells_S_1']} / {sm['cells_0_lt_S_lt_1']} / {sm['cells_S_0']}</b>cells S = 1 / 0 &lt; S &lt; 1 / S = 0</div>"
+          f"<div><b>{kap}</b>Fleiss κ across repetitions</div>"
+          f"<div><b>{e['flips']} ({e['flips_out']})</b>cells changed vs single run (outside CI)</div>"
+          f"<div><b>{two.get('O', '-')} / {two.get('E', 0):.1f}</b>≥ 2 mechanisms: achieved / expected</div></div>")
+    figs = ""
+    for name, cap, sub in EFF_FIGS:
+        if (RES / "effect_analysis" / "screen" / f"{name}.png").exists():
+            figs += (f"<figure><img src='effect/{name}.png' style='width:100%' alt='{esc(name)}'>"
+                     f"<figcaption><b>{esc(cap)}</b> {esc(sub)}</figcaption></figure>")
+    return kv + figs
+
+
 def render(st, refresh):
     pg = Page()
     pg.cell("Pipeline progress", "Each stage of the running pipelines, read from their logs and output folders. "
@@ -720,6 +813,11 @@ def render(st, refresh):
             f"<figure style='max-width:430px'>{f}</figure>" if f else "<p class='empty'>No evaluation finished yet.</p>",
             fn=fig_ident, caption=("Identification accuracy by steps seen.", "Mean ± s.d. over folds x seeds; dashed: "
                                    "prefix bound (1 / number of flows consistent with the steps seen).") if f else None)
+    pg.cell("Effect analysis of the 5-repetition matrix", "tools/effect_analysis.py, re-run after every finished "
+            "repetition (interim) and at the end (final): blocking probability with Wilson 95 % CI, repeatability, "
+            "independence of combined mechanisms (noisy-OR, from closed-loop runs), effect vs intensity, effect vs "
+            "resource cost. Figures are the IEEE ones at screen resolution; full size in figures_gallery.html.",
+            effect_body(st), fn=effect_body)
     pg.cell("Console", "Last lines of the three most recently written logs (warnings removed; errors in red).",
             console(st), fn=None)
     return (f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
@@ -731,6 +829,19 @@ def render(st, refresh):
             f"attack under way, MTD actions, link cost and GPU model training.</p>"
             f"<div class='meta'>Read-only: this page is rebuilt from log and result files; it sends nothing to the testbed.</div>"
             f"{''.join(pg.parts)}</main><script>const REFRESH={refresh};{JS}</script></body></html>")
+
+
+def sync_effect_figures(dst: Path):
+    """screen-resolution effect figures next to live.html (referenced as effect/<name>.png), copied when newer"""
+    src = RES / "effect_analysis" / "screen"
+    if not src.exists():
+        return
+    dst.mkdir(parents=True, exist_ok=True)
+    for p in src.glob("*.png"):
+        q = dst / p.name
+        if not q.exists() or q.stat().st_mtime < p.stat().st_mtime:
+            shutil.copyfile(p, dst / (p.name + ".tmp"))
+            os.replace(dst / (p.name + ".tmp"), q)
 
 
 def write_atomic(path: Path, text: str):
@@ -763,6 +874,8 @@ def main():
                 dst.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(LIVE / "live.html", dst / "live.html.tmp")
                 os.replace(dst / "live.html.tmp", dst / "live.html")
+                sync_effect_figures(dst / "effect")
+            sync_effect_figures(LIVE / "effect")
             prev = st
         except Exception as e:  # noqa: BLE001  never die: log and try again next round
             print(f"{datetime.now(KST):%H:%M:%S} update failed: {e!r}", flush=True)

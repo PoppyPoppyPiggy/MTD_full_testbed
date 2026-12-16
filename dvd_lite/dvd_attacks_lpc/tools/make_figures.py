@@ -758,9 +758,75 @@ def fig_attacker_v2():
     return fig
 
 
+# ------------------------------------------------------------------ effect analysis of the 5-repetition matrix
+_EFF = {}
+
+
+def _effect_analysis():
+    """tools/effect_analysis.py on the current files (interim while the matrix is being measured)"""
+    if "an" not in _EFF:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import effect_analysis as EA
+        _EFF["EA"], _EFF["an"] = EA, EA.analyze()
+    an = _EFF["an"]
+    return (_EFF["EA"], an) if an and an.get("cells") else (None, None)
+
+
+@figure("eff_cells", "Blocking of every attack technique by every MTD mechanism, 5 repetitions",
+        "Stop probability S = 1 − P(achieve | mechanism) / P(achieve | no MTD) per mechanism (intensity 1.0 unless "
+        "marked) and technique, with its Wilson 95 % interval; P0 under each technique: achieved / runs without "
+        "MTD. Cells measured in shuffled order per repetition; environment failures re-measured. 'ref 0': the "
+        "technique never achieved its effect without MTD, S undefined. An interim figure says how many "
+        "repetitions it contains.")
+def fig_eff_cells():
+    EA, an = _effect_analysis()
+    return EA.fig_cells(an, S, plt) if an else None
+
+
+@figure("eff_consistency", "Repeatability of the effect matrix",
+        "(a) Cells by the number of repetitions in which the technique achieved its effect; hatched: mixed "
+        "outcomes. Fleiss' κ across repetitions and Cochran's Q for drift between repetitions in the title. "
+        "(b) Cells whose majority outcome differs from the earlier single-repetition matrix, per mechanism; filled: "
+        "the old outcome lies outside the Wilson 95 % interval of the repeated measurement.")
+def fig_eff_consistency():
+    EA, an = _effect_analysis()
+    return EA.fig_consistency(an, S, plt) if an else None
+
+
+@figure("eff_noisy_or", "Do mechanisms block independently? Closed-loop check of the noisy-OR model",
+        "Every attack step of the valid closed-loop runs; predicted P(achieve) = P(achieve | no MTD) × Π(1 − S_i) "
+        "over the mechanisms in force during the step (the PPO environment's model). (a) Observed rate (Wilson 95 % "
+        "CI) against predicted, steps binned by prediction, by number of active mechanisms; dotted: perfect "
+        "agreement. (b) Combinations of ≥ 2 mechanisms that deviate most; stars: exact binomial test, "
+        "Holm-adjusted. Observed above predicted = interference (less blocking than independent), below = synergy.")
+def fig_eff_noisy_or():
+    EA, an = _effect_analysis()
+    return EA.fig_noisy_or(an, S, plt, A) if an else None
+
+
+@figure("eff_strength", "Effect against intensity",
+        "(a) Measured stop probability of rate limiting at intensity 0.5, 0.75 and 1.0 (grey: techniques it "
+        "affects; blue: mean over all techniques); ★: knee (Kneedle). (b) Moving mechanisms: S(l) = S(1)·(1 − "
+        "exp(−h/T(l))) with the measured re-discovery time h (median of the recon steps of the 40-flow "
+        "collection) and the re-randomisation period T(l); ★: knee. Model, not measured per level.")
+def fig_eff_strength():
+    EA, an = _effect_analysis()
+    return EA.fig_strength(an, S, plt, A) if an else None
+
+
+@figure("eff_pareto", "Effect against resource cost",
+        "Mean stop probability over techniques (bootstrap 95 % CI over repetitions) against the extra use of each "
+        "resource over the no-MTD reference in the same context (medians of the resource measurement). Filled "
+        "markers and dashed staircase: non-dominated mechanisms (no other is both cheaper and more effective).")
+def fig_eff_pareto():
+    EA, an = _effect_analysis()
+    return EA.fig_pareto(an, S, plt) if an else None
+
+
 ALL = [fig_flow_tree, fig_ident_steps, fig_ident_models, fig_model_bars, fig_confusion, fig_reliability,
        fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_attacker, fig_resource,
-       fig_training, fig_effect_r5, fig_countermoves, fig_closed_loop_stats, fig_attacker_v2]
+       fig_training, fig_eff_cells, fig_eff_consistency, fig_eff_noisy_or, fig_eff_strength, fig_eff_pareto,
+       fig_countermoves, fig_closed_loop_stats, fig_attacker_v2]
 
 
 # ------------------------------------------------------------------------------------------------ gallery
