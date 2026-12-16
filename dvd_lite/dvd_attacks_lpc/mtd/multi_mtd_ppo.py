@@ -467,6 +467,9 @@ def main():
     ap.add_argument("--rediscover-s", type=float, default=None)
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--static-check", default="",
+                    help="evaluate static vectors 'mech=level,...;...' and/or 'search' (wider static search), then exit")
+    ap.add_argument("--static-samples", type=int, default=400)
     ap.add_argument("--val-frac", type=float, default=0.0,
                     help="share of the training runs (per scenario) held out to select the deployed seed")
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
@@ -562,6 +565,50 @@ def main():
         "static_all_1.0": evaluate(env, static_policy(np.full(M, L - 1) * keep)),
         "static_network_1.0": evaluate(env, static_policy(net_i)),
         "threshold_rule_1.0": evaluate(env, threshold_policy(np.full(M, L - 1) * keep, pt_b))}
+    if x.static_check:
+        # is a learned policy's gain only a better STATIC vector than the greedy search found?  Evaluate given vectors
+        # ("mech=level,..." separated by ';') and a wider search: random feasible vectors on the training runs, the
+        # best then improved one coordinate at a time (any level, up or down); held-out evaluation of the winners
+        out_s = {}
+        for frac in [float(v) for v in x.budgets.split(",")]:
+            B = np.full(len(RESOURCES), frac)
+            res_f = {}
+            for spec in [s for s in x.static_check.split(";") if s and s != "search"]:
+                lv = np.zeros(M, dtype=int)
+                for kv in spec.split(","):
+                    k, v = kv.split("=")
+                    lv[MECHS.index(k)] = int(np.argmin(np.abs(np.array(LEVELS) - float(v))))
+                res_f[spec] = evaluate(env, static_policy(lv * keep), budgets=B)
+            if "search" in x.static_check.split(";"):
+                rng = np.random.default_rng(0)
+                best_lv, best_ev = None, None
+                for _ in range(x.static_samples):
+                    lv = rng.integers(0, L, M) * keep * (rng.random(M) < 0.5)
+                    ev = evaluate(env, static_policy(lv), runs=env.train_runs, reps=2, budgets=B)
+                    if ev["feasible_all"] and (best_ev is None or ev["breach"] < best_ev["breach"]):
+                        best_lv, best_ev = lv, ev
+                improved = best_lv is not None
+                while improved:
+                    improved = False
+                    for i in range(M):
+                        for j in range(L):
+                            if j == best_lv[i] or not keep[i]:
+                                continue
+                            lv = best_lv.copy(); lv[i] = j
+                            ev = evaluate(env, static_policy(lv), runs=env.train_runs, reps=2, budgets=B)
+                            if ev["feasible_all"] and ev["breach"] < best_ev["breach"] - 1e-9:
+                                best_lv, best_ev, improved = lv, ev, True
+                if best_lv is not None:
+                    res_f["search_best"] = {"levels": dict(zip(MECHS, np.array(LEVELS)[best_lv].tolist())),
+                                            "train": {k: best_ev[k] for k in ("breach", "resource_use")},
+                                            "heldout": evaluate(env, static_policy(best_lv), budgets=B)}
+            out_s[str(frac)] = res_f
+            for k, v in res_f.items():
+                h = v.get("heldout", v)
+                print(frac, k, "breach", h["breach"], "feasible", h.get("feasible_all"),
+                      {a: round(b, 3) for a, b in h["resource_use"].items()}, flush=True)
+        (out / "static_check.json").write_text(json.dumps(out_s, indent=1))
+        return
     rep["ppo"] = {}
     for frac in [float(v) for v in x.budgets.split(",")]:
         B = np.full(len(RESOURCES), frac)
