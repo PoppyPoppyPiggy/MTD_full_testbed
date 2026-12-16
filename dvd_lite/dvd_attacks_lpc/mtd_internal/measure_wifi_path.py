@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""
+Effect of the MTD mechanisms on an attacker on the C2 Wi-Fi segment (tifs/wifi_attacker.py), vehicle on the ground
+(the Wi-Fi mechanisms are refused in flight).  Same protocol as measure_mtd_effect.one(): the attacker is already
+associated and knows the published endpoints (pre-MTD knowledge), the mechanism is switched on, 1 s settle, the
+technique runs through the Wi-Fi segment.  Recorded in addition: association state after the mechanism and after the
+attack, time to completion of the tool (a slowed-down technique is visible as elapsed_s, not only as achieved).
+
+Output results/mtd_wifi_path/wifi_path_<harness>.json.  usage: measure_wifi_path.py [--mechs ...] [--techs ...]
+"""
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from multi_mtd import MultiMTD  # noqa: E402
+from tifs import wifi_attacker as wa  # noqa: E402
+from tifs.config import HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
+from tifs.probes import decoy_lines, gcs_heartbeat_monitor  # noqa: E402
+from tifs.provenance import provenance  # noqa: E402
+from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
+from tifs.taxonomy import CHANGES_VEHICLE  # noqa: E402
+from tifs.testbed import fc_state, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
+
+DUR = {"cc_bruteforce": 20}
+RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
+MECH_DEFAULT = "none,wifi_psk_rot,wifi_chan_hop,src_quarantine,mav_decoy,ip_shuffle,mav_port_hop,rate_limit"
+TECH_DEFAULT = "mavlink_fingerprint,param_extract,mission_extract,mode_inject,battery_spoof,cc_bruteforce"
+
+
+def one(spec, tech):
+    mm = MultiMTD(in_flight=False)
+    mm.revert_all()
+    j = wa.join()
+    row = {"mech": spec, "tech": tech, "join": j, "harness_version": HARNESS_VERSION}
+    if not j["associated"] or not j["ping_replies"]:
+        row["status"] = "env_error"
+        row["achieved"] = None
+        return row
+    a = [0.0] * len(MECHS)
+    if spec != "none":
+        a[MECHS.index(spec)] = 1.0
+    gt_before = fc_state() if tech in CHANGES_VEHICLE else None
+    store = {}
+    dur = DUR.get(tech, 15)
+    mon = gcs_heartbeat_monitor(dur + 40, store)
+    t0 = time.time()
+    row["active"] = mm.step(a)
+    row["applied"] = [e for e in mm.log if e["t"] >= t0]
+    time.sleep(1.0)
+    row["assoc_after_mech"] = wa.status()
+    d0 = decoy_lines()
+    t_att = time.time()
+    timed_out = False
+    try:
+        r = run_attack(tech, dur, RATE.get(tech, 1.0), wa.endpoints(), extra_env="-e ATT_WORDLIST=dvd")
+        rc, out = r.returncode, r.stdout
+    except subprocess.TimeoutExpired as e:
+        timed_out, rc = True, None
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        sh("docker exec attacker pkill -f attack_lib.py", check=False)
+    log = parse_events(out)
+    row["elapsed_s"] = round(time.time() - t_att, 2)
+    row["status"] = attack_status(rc, timed_out, log)
+    if timed_out:
+        log["timeout"] = True
+    row["attacker_log"] = log
+    row["deceived"] = decoy_lines() > d0
+    row["assoc_after_attack"] = wa.status()
+    gt = None
+    if gt_before is not None:
+        after = fc_state()
+        gt = {"fc_before": gt_before, "fc_after": after, "vehicle_changed": state_changed(gt_before, after)}
+    mon.join()
+    if HARNESS_V3 and gt is not None and tech == "battery_spoof":
+        gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
+    row["ground_truth"] = gt
+    try:
+        row["achieved"] = step_achieved(tech, log, gt, row["deceived"])
+    except KeyError:
+        row["achieved"] = False
+    mm.revert_all()
+    wa.leave()
+    return row
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mechs", default=MECH_DEFAULT)
+    ap.add_argument("--techs", default=TECH_DEFAULT)
+    ap.add_argument("--out", default=str(RESULTS / "mtd_wifi_path"))
+    x = ap.parse_args()
+    out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    res = {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "rows": []}
+    sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
+    cells = [(m, t) for m in x.mechs.split(",") for t in x.techs.split(",")]
+    for i, (m, t) in enumerate(cells):
+        if i % 6 == 0:
+            res.setdefault("prepare", []).append(prepare("ground"))
+        try:
+            row = one(m, t)
+        except Exception as e:
+            row = {"mech": m, "tech": t, "error": repr(e), "achieved": None}
+            MultiMTD(in_flight=False).revert_all()
+            wa.leave()
+        res["rows"].append(row)
+        out.write_text(json.dumps(res, indent=1, default=str))
+        print(f"[{i+1}/{len(cells)}] {m:15s} {t:20s} achieved={row.get('achieved')} status={row.get('status')} "
+              f"elapsed={row.get('elapsed_s')} assoc_after={row.get('assoc_after_mech', {}).get('associated')} "
+              f"err={row.get('error')}", flush=True)
+    wa.leave()
+    prepare("flight")
+
+
+if __name__ == "__main__":
+    main()

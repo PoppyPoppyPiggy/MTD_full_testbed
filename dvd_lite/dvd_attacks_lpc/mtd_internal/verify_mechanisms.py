@@ -34,7 +34,7 @@ import json,socket,sys,time
 src,dst,ports,n=sys.argv[1],sys.argv[2],[int(p) for p in sys.argv[3].split(",")],int(sys.argv[4])
 out={}
 for p in ports:
-    ok=0; res=[]
+    ok=0; res=[]; t_all=time.time(); slow=0
     for i in range(n):
         t=time.time()
         s=socket.socket(); s.settimeout(1.5)
@@ -45,14 +45,19 @@ for p in ports:
         except socket.timeout: r="timeout"
         except OSError as e: r="oserr:%s"%e.errno
         finally: s.close()
+        if time.time()-t>0.5: slow+=1      # connected only after a SYN retransmission (first SYN dropped)
         res.append(r)
-    out[str(p)]={"open":ok,"n":n,"first":res[0],"kinds":sorted(set(res))}
+    out[str(p)]={"open":ok,"n":n,"first":res[0],"kinds":sorted(set(res)),"slow":slow,"t_total":round(time.time()-t_all,2)}
 print(json.dumps(out))
 '''
 
 
 def probe_in(where, dst, ports, n=1):
-    """connect probes towards the CC; where = wired | wifi | member"""
+    """connect probes towards the CC; where = wired | wifi | member.  On the Wi-Fi side the CC is reached at its
+    Wi-Fi address (10.13.0.0/24 is not routed over the C2 link): CC_IP is mapped to CC_WIFI_IP there, other
+    destinations (e.g. a shuffled service address) are probed as given."""
+    if where == "wifi" and dst == CC_IP:
+        dst = CC_WIFI_IP
     if where == "wired":
         cmd = ["docker", "exec", ATTACKER, "python3", "-c", PROBE, "-", dst, ports, str(n)]
     else:

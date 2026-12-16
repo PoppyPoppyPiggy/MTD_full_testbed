@@ -40,7 +40,9 @@ from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV
 from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
 from tifs.testbed import ns, sh  # noqa: E402
 
-from tifs.config import HARNESS_V3, SSH_PORT  # noqa: E402
+from tifs.config import CC_WIFI_IP, HARNESS_V3, SSH_PORT  # noqa: E402
+
+CC_WIFI_DEV = "wlan1"                               # hostapd interface of the CC (infra: start.sh --wifi)
 
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
@@ -122,10 +124,23 @@ class MultiMTD:
             self._allow_rules(ch, "")
             ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_IP} -p tcp -m multiport --dports {SERVICES},{DECOY} "
                    f"-j REJECT --reject-with tcp-reset")
+            extra = {}
+            if HARNESS_V3:
+                # the Wi-Fi segment too: the CC's Wi-Fi address stops serving non-members, the services move to a
+                # new Wi-Fi alias (members are allow-listed above and keep the published address)
+                old_w = self.param.get("ip_shuffle_wifi")
+                new_w = f"192.168.13.{random.choice([x for x in range(150, 200) if f'192.168.13.{x}' != old_w])}"
+                ns(CC, f"ip addr add {new_w}/24 dev {CC_WIFI_DEV}", check=False)
+                ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_WIFI_IP} -p tcp -m multiport "
+                       f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
+                if old_w:
+                    ns(CC, f"ip addr del {old_w}/24 dev {CC_WIFI_DEV}", check=False)
+                self.param["ip_shuffle_wifi"] = new_w
+                extra = {"wifi_service_ip": new_w}
             if old:
                 ns(CC, f"ip addr del {old}/24 dev {self.cc_dev}", check=False)
             self.param[mech] = new
-            return self._rec(mech, "move", service_ip=new, apply_s=round(time.time() - t0, 3))
+            return self._rec(mech, "move", service_ip=new, apply_s=round(time.time() - t0, 3), **extra)
         if mech in ("mav_port_hop", "web_port_hop"):
             real = MAV if mech == "mav_port_hop" else WEB
             port = random.randrange(20000, 60000)
@@ -197,6 +212,8 @@ class MultiMTD:
         self._flush(mech)
         if mech == "ip_shuffle" and self.param.get(mech):
             ns(CC, f"ip addr del {self.param[mech]}/24 dev {self.cc_dev}", check=False)
+        if mech == "ip_shuffle" and self.param.get("ip_shuffle_wifi"):
+            ns(CC, f"ip addr del {self.param.pop('ip_shuffle_wifi')}/24 dev {CC_WIFI_DEV}", check=False)
         if mech == "mav_decoy":
             sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
             self.im.state["decoy"] = False
@@ -251,6 +268,8 @@ class MultiMTD:
         for line in dev.splitlines():                          # stale alias IPs from an aborted run
             addr = line.split()[3]
             if addr.startswith("10.13.0.") and addr.split("/")[0] != CC_IP:
+                ns(CC, f"ip addr del {addr} dev {line.split()[1]}", check=False)
+            if addr.startswith("192.168.13.") and addr.split("/")[0] != CC_WIFI_IP:
                 ns(CC, f"ip addr del {addr} dev {line.split()[1]}", check=False)
 
 

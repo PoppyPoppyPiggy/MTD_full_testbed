@@ -22,7 +22,7 @@ st={"last":None,"gaps":[],"n":0,"forged_batt":0,"forged_t":[]}
 def cb(pkt):
     if Raw not in pkt: return
     for m in p.parse_buffer(bytes(pkt[Raw].load)) or []:
-        # battery_spoof signature (attack_lib.battery_spoof): SYS_STATUS load 500, 9.5 V, 3 % remaining
+        # battery_spoof signature (attack_lib.battery_spoof): SYS_STATUS load 500, 9.5 V, 3 percent remaining
         if m.get_type()=="SYS_STATUS" and m.load==500 and m.voltage_battery==9500 and m.battery_remaining==3:
             st["forged_batt"]+=1
             if len(st["forged_t"])<50: st["forged_t"].append(float(pkt.time))

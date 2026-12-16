@@ -83,6 +83,15 @@ def test_battery_spoof_v3_rule():
     assert achieved("battery_spoof", log, {"forged_at_gcs": 12}, deceived=True) is False
 
 
+def test_harness_modules_import():
+    """every module the testbed scripts import must load (round 1 / 2 failed on a '%' in a format string)"""
+    import importlib
+    for m in ("tifs.probes", "tifs.scenario_runner", "verify_mechanisms", "measure_mtd_effect"):
+        importlib.import_module(m)
+    from tifs.probes import GCS_MON
+    assert "forged_batt" in GCS_MON and "14550" in GCS_MON
+
+
 def test_closed_loop_decides_during_benign_period():
     src = (ROOT / "mtd" / "closed_loop.py").read_text()
     assert "time.sleep(20)" not in src
