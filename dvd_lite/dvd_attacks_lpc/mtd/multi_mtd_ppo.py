@@ -379,12 +379,15 @@ def static_policy(levels):
     return lambda o, env, rng: np.where(env._mk[np.arange(M), levels], levels, 0)
 
 
-def best_static(env, budgets, reps=4):
+def best_static(env, budgets, reps=4, make=None):
     """Best budget-feasible STATIC intensity vector (no CTI), by greedy search on the training runs: repeatedly
     raise the one (mechanism, level) that lowers breach the most while all budgets still hold.  This is the
-    baseline a learned policy has to beat at the same budget."""
+    baseline a learned policy has to beat at the same budget.  `make(levels)` builds the policy (default static;
+    with the threshold rule this gives the best budget-feasible reactive rule, which can afford mechanisms that are
+    too expensive to keep on all the time)."""
+    static_policy_ = make or static_policy
     cur = np.zeros(M, dtype=int)
-    best = evaluate(env, static_policy(cur), runs=env.train_runs, reps=reps, budgets=budgets)
+    best = evaluate(env, static_policy_(cur), runs=env.train_runs, reps=reps, budgets=budgets)
     while True:
         cand = None
         for i in range(M):
@@ -392,7 +395,7 @@ def best_static(env, budgets, reps=4):
                 continue
             for j in range(cur[i] + 1, L):
                 lv = cur.copy(); lv[i] = j
-                ev = evaluate(env, static_policy(lv), runs=env.train_runs, reps=reps, budgets=budgets)
+                ev = evaluate(env, static_policy_(lv), runs=env.train_runs, reps=reps, budgets=budgets)
                 if ev["feasible_all"] and ev["breach"] < (cand or best)["breach"] - 1e-9:
                     cand, cand_lv = ev, lv
         if cand is None:
@@ -538,6 +541,10 @@ def main():
         best["static"] = evaluate(env, static_policy(lv_s), budgets=B)
         best["threshold"] = evaluate(env, threshold_policy(lv_s, pt_b), budgets=B)
         rep["baselines"][f"best_feasible_static_f{frac}"] = best
+        lv_t, _ = best_static(env, B, make=lambda lv: threshold_policy(lv, pt_b))
+        rep["baselines"][f"best_feasible_threshold_f{frac}"] = {
+            "levels": dict(zip(MECHS, np.array(LEVELS)[lv_t].tolist())),
+            "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
         res = []
         for s in range(x.seeds):
             env.rng.seed(s)
