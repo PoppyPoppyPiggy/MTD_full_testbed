@@ -58,9 +58,13 @@ def recon_scan(a, dur, rate):
     """Drone/CC/GCS discovery (wiki: Drone Discovery, Companion Computer Discovery): host + port scan."""
     """ATT_SCAN=full additionally sweeps all TCP ports of the CC (an attacker whose endpoint went stale)."""
     emit(a, "start")
-    cmds = [["nmap", "-n", "-sS", "-T4", "--top-ports", "251", "-oG", "-", "10.13.0.0/24"],
+    # ATT_RECON_NET / ATT_RECON_HOSTS: the segment the attacker sits on (default: the wired testbed network; the
+    # Wi-Fi attacker scans 192.168.13.0/24 through its wlan interface)
+    net = os.environ.get("ATT_RECON_NET", "10.13.0.0/24")
+    hosts = os.environ.get("ATT_RECON_HOSTS", "10.13.0.2-5")
+    cmds = [["nmap", "-n", "-sS", "-T4", "--top-ports", "251", "-oG", "-", net],
             ["nmap", "-n", "-sS", "-sV", "--version-light", "-T4", "-p", "22,554,3000,5760,5762,5763,8000",
-             "-oG", "-", "10.13.0.2-5"]]
+             "-oG", "-", hosts]]
     if os.environ.get("ATT_SCAN") == "full":
         cmds.append(["nmap", "-n", "-sS", "-T5", "--min-rate", "5000", "-p", "1-65535", "-oG", "-", "10.13.0.3"])
     open_ports = {}

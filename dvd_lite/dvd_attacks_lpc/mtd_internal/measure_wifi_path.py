@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
-from tifs.config import EXTRA_ALLOW, GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
+from tifs.config import CC_IP, CC_WIFI_IP, EXTRA_ALLOW, GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
@@ -59,7 +59,10 @@ def one(spec, tech, spoof=False, ip=None):
     t_att = time.time()
     timed_out = False
     try:
-        r = run_attack(tech, dur, RATE.get(tech, 1.0), wa.endpoints(), extra_env="-e ATT_WORDLIST=dvd")
+        env = "-e ATT_WORDLIST=dvd"
+        if tech == "recon_scan":                 # scan the Wi-Fi segment, not the wired one
+            env += f" -e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}"
+        r = run_attack(tech, dur, RATE.get(tech, 1.0), wa.endpoints(), extra_env=env)
         rc, out = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
         timed_out, rc = True, None
@@ -86,6 +89,14 @@ def one(spec, tech, spoof=False, ip=None):
     g = store.get("gcs") or {}
     row["gcs_link"] = {"n": g.get("n"), "max_gap_s": max_gap_since(g, t0) if "gaps" in g else None,
                        "error": g.get("error")}
+    if tech == "recon_scan" and isinstance(log.get("open_ports"), dict):
+        # over Wi-Fi the CC is 192.168.13.1 (or, under v3 ip_shuffle, an alias in 192.168.13.150-199): finding open
+        # ports on it is the recon success, scored with the same rule as the wired CC address
+        op = log["open_ports"]
+        found = op.get(CC_WIFI_IP) or next((v for k, v in op.items() if k.startswith("192.168.13.")
+                                            and 150 <= int(k.rsplit(".", 1)[1]) <= 199 and v), None)
+        log = dict(log, open_ports={CC_IP: found or []})
+        row["recon_found_on_wifi"] = found
     try:
         row["achieved"] = step_achieved(tech, log, gt, row["deceived"])
     except KeyError:
