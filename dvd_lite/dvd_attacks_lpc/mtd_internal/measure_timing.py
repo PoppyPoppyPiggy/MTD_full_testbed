@@ -91,6 +91,13 @@ def trial(spec, rng):
         mover.stop_evt.set()
         mover.join(5)
     moves = [e["t"] for e in mm.log if e["what"] == "move"]
+    # endpoint in force when the attack started vs the one the recon learned (stale knowledge = the cause of a
+    # failure; the recon's end time is not when it probed the CC: nmap version detection keeps running on the
+    # GCS ports for up to ~30 s after the CC was scanned)
+    mv = [e for e in mm.log if e["what"] == "move" and e["t"] <= t_as]
+    live = mv[-1] if mv else {}
+    live_ep = (f"tcp:{live['service_ip']}:{MAV_PORT}" if "service_ip" in live else
+               f"tcp:{CC_IP}:{live['port']}" if "port" in live else f"tcp:{CC_IP}:{MAV_PORT}")
     mm.revert_all()
     try:
         ach = step_achieved("mavlink_fingerprint", log, None, False)
@@ -100,6 +107,9 @@ def trial(spec, rng):
             "t_recon_start": t_rs, "t_recon_end": t_re, "t_attack_start": t_as, "t_attack_end": t_ae,
             "learned": known, "recon_open_cc": (rlog.get("open_ports") or {}).get(CC_IP),
             "moves": moves, "move_between_recon_and_attack": any(t_re - 5 <= t <= t_as + 1 for t in moves),
+            "move_log": [{k: e.get(k) for k in ("t", "service_ip", "port")} for e in mm.log if e["what"] == "move"],
+            "endpoint_live_at_attack": live_ep, "endpoint_learned": known.get("ATT_ROUTER"),
+            "knowledge_fresh": known.get("ATT_ROUTER") == live_ep,
             "attacker_log": log, "achieved": ach,
             "predicted_p": None if not period else round(max(0.0, 1 - (dwell + 5) / period), 3)}
 
