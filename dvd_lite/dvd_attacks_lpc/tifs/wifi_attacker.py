@@ -8,6 +8,7 @@ simulator bridge.  WSL host, root.
   leave()     supplicant stopped, address flushed, radio down (idempotent)
   endpoints() ATT_ROUTER / ATT_WEB for attack_lib.py through the Wi-Fi segment
 """
+import subprocess
 import time
 from typing import Dict
 
@@ -53,8 +54,19 @@ def join(psk: str = DEFAULT_PSK, timeout: float = 25, ip: str = IP) -> Dict:
         time.sleep(0.5)
     t_assoc = round(time.time() - t0, 2)
     _x(f"ip addr add {ip}/24 dev {DEV} 2>/dev/null; true")
-    ping = _x(f"ping -c 2 -W 1 -I {DEV} {CC_WIFI_IP}").stdout.count("bytes from")
-    return {"associated": assoc, "t_assoc_s": t_assoc if assoc else None, "ping_replies": ping}
+    # reachability over the Wi-Fi segment: TCP connect to the CC's MAVLink port from the Wi-Fi address (the attacker
+    # image has no ping); a few tries while the WPA2 4-way handshake completes
+    code = ("import socket,time\nok=0\nfor i in range(6):\n try:\n  s=socket.socket();s.bind(('%s',0));"
+            "s.settimeout(2);s.connect(('%s',%d));s.close();ok=1;break\n except Exception:\n  time.sleep(1)\n"
+            "print(ok)") % (ip, CC_WIFI_IP, MAV_PORT)
+    try:
+        r = subprocess.run(["docker", "exec", ATTACKER, "python3", "-c", code], capture_output=True, text=True,
+                           timeout=40)
+        reach = r.stdout.strip().endswith("1")
+    except subprocess.TimeoutExpired:
+        reach = False
+    return {"associated": assoc, "t_assoc_s": t_assoc if assoc else None, "ping_replies": int(reach),
+            "reach": "tcp_connect"}
 
 
 def endpoints() -> Dict:
