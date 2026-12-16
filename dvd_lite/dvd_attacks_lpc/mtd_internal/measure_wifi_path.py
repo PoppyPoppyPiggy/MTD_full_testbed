@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
-from tifs.config import HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
+from tifs.config import GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
@@ -32,11 +32,11 @@ MECH_DEFAULT = "none,wifi_psk_rot,wifi_chan_hop,src_quarantine,mav_decoy,ip_shuf
 TECH_DEFAULT = "mavlink_fingerprint,param_extract,mission_extract,mode_inject,battery_spoof,cc_bruteforce"
 
 
-def one(spec, tech):
+def one(spec, tech, spoof=False):
     mm = MultiMTD(in_flight=False)
     mm.revert_all()
-    j = wa.join()
-    row = {"mech": spec, "tech": tech, "join": j, "harness_version": HARNESS_VERSION}
+    j = wa.join(ip=GCS_WIFI_IP if spoof else wa.IP)
+    row = {"mech": spec, "tech": tech, "join": j, "harness_version": HARNESS_VERSION, "spoof_member": spoof}
     if not j["associated"] or not j["ping_replies"]:
         row["status"] = "env_error"
         row["achieved"] = None
@@ -93,8 +93,10 @@ def main():
     ap.add_argument("--mechs", default=MECH_DEFAULT)
     ap.add_argument("--techs", default=TECH_DEFAULT)
     ap.add_argument("--out", default=str(RESULTS / "mtd_wifi_path"))
+    ap.add_argument("--spoof-member", action="store_true",
+                    help="the Wi-Fi attacker takes the GCS Wi-Fi address (allow-listed member)")
     x = ap.parse_args()
-    out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}.json"
+    out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}{'_spoof' if x.spoof_member else ''}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     res = {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "rows": []}
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
@@ -103,7 +105,7 @@ def main():
         if i % 6 == 0:
             res.setdefault("prepare", []).append(prepare("ground"))
         try:
-            row = one(m, t)
+            row = one(m, t, x.spoof_member)
         except Exception as e:
             row = {"mech": m, "tech": t, "error": repr(e), "achieved": None}
             MultiMTD(in_flight=False).revert_all()

@@ -184,6 +184,9 @@ class TraceEnv:
         """allowed levels per mechanism: in flight, no Wi-Fi mechanism and no level whose C2 gap, measured in
         flight, reaches the failsafe timeout"""
         mk = np.ones((M, L), dtype=bool)
+        for i, m in enumerate(MECHS):                  # ablation: mechanisms removed from the catalogue
+            if m in getattr(self, "exclude", ()):
+                mk[i, 1:] = False
         if flight:
             for i, m in enumerate(MECHS):
                 for j in range(1, L):
@@ -363,6 +366,8 @@ def best_static(env, budgets, reps=4):
     while True:
         cand = None
         for i in range(M):
+            if MECHS[i] in getattr(env, "exclude", ()):
+                continue
             for j in range(cur[i] + 1, L):
                 lv = cur.copy(); lv[i] = j
                 ev = evaluate(env, static_policy(lv), runs=env.train_runs, reps=reps, budgets=budgets)
@@ -414,6 +419,7 @@ def main():
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
                     help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
     ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
+    ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
                     help="comma-separated run dirs: h = median measured recon time (overrides --rediscover-s)")
@@ -444,6 +450,10 @@ def main():
     else:
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
+    env.exclude = set(m for m in x.exclude.split(",") if m)
+    env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
+    h_src["excluded_mechanisms"] = sorted(env.exclude)
+    keep = np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
     rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
                                                            for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)}
@@ -471,13 +481,13 @@ def main():
                      "shadow price = averaged lambda of the last 50 iterations, in breach probability per unit "
                      "of time-averaged use (fraction of the all-mechanisms-at-max use)"]}
     pt_b = env.pt.index("pt_benign")
-    net_i = np.array([L - 1 if m in NETWORK else 0 for m in MECHS])
+    net_i = np.array([L - 1 if m in NETWORK else 0 for m in MECHS]) * keep
     rep["baselines"] = {
         "no_mtd": evaluate(env, static_policy(np.zeros(M, dtype=int))),
-        "static_all_0.5": evaluate(env, static_policy(np.full(M, 1))),
-        "static_all_1.0": evaluate(env, static_policy(np.full(M, L - 1))),
+        "static_all_0.5": evaluate(env, static_policy(np.full(M, 1) * keep)),
+        "static_all_1.0": evaluate(env, static_policy(np.full(M, L - 1) * keep)),
         "static_network_1.0": evaluate(env, static_policy(net_i)),
-        "threshold_rule_1.0": evaluate(env, threshold_policy(np.full(M, L - 1), pt_b))}
+        "threshold_rule_1.0": evaluate(env, threshold_policy(np.full(M, L - 1) * keep, pt_b))}
     rep["ppo"] = {}
     for frac in [float(v) for v in x.budgets.split(",")]:
         B = np.full(len(RESOURCES), frac)
