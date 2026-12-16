@@ -204,6 +204,17 @@ def run(a):
     report = (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json"
     mask = level_mask(bool(flight), report)
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
+    # the level vector static_all and threshold switch on: every mechanism at 1.0 (default), or a budget-feasible
+    # vector from the simulator ("mech=level,..." via --on-levels); levels the drone may not afford are dropped
+    on_vec = np.where(mask[:, -1], 1.0, 0.0)
+    if a.on_levels:
+        on_vec = np.zeros(len(MECHS))
+        for kv in a.on_levels.split(","):
+            k, v = kv.split("=")
+            j = int(np.argmin(np.abs(np.array(LEVELS) - float(v))))
+            if mask[MECHS.index(k), j]:
+                on_vec[MECHS.index(k)] = LEVELS[j]
+    meta["on_levels"] = dict(zip(MECHS, on_vec.tolist()))
     w_done, post_until = 0, None
     thr = {"run": 0, "on": False, "last_alarm": -10 ** 6}
     meta["threshold_rule"] = {"on_after_windows": THR_ON, "hold_s": "latched" if THR_HOLD_S == float("inf") else THR_HOLD_S}
@@ -224,7 +235,7 @@ def run(a):
                     lv_probs = pol.level_probs(pol.obs(pt, ps, pn, flight, active), mask)
                     level = np.array(LEVELS)[lv_probs.argmax(1)]
                 elif a.policy == "static_all":
-                    level = np.where(mask[:, -1], 1.0, 0.0)
+                    level = on_vec.copy()
                 elif a.policy == "static_network":
                     level = np.where(mask[:, -1], [1.0 if m in NETWORK else 0.0 for m in MECHS], 0.0)
                 elif a.policy == "threshold":
@@ -241,7 +252,7 @@ def run(a):
                         thr["on"] = False
                     if alarm_win and thr["on"]:
                         thr["last_alarm"] = w_last
-                    level = np.where(mask[:, -1], float(thr["on"]), 0.0)
+                    level = on_vec * float(thr["on"])
                 else:
                     level = np.zeros(len(MECHS))
                 t_step = time.time()
@@ -303,6 +314,8 @@ def main():
     ap.add_argument("--scenario", required=True, choices=list(SCENARIOS))
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
     ap.add_argument("--policy", default="ppo", choices=["ppo", "none", "static_all", "static_network", "threshold"])
+    ap.add_argument("--on-levels", default="",
+                    help="'mech=level,...': the vector static_all / threshold switch on (default: every mechanism 1.0)")
     ap.add_argument("--model", default=str(CTI_EVAL_DIR / "cti_model.pkl"))
     ap.add_argument("--cti", default="rf", choices=["rf", "hier"],
                     help="rf = cti_model.pkl (v1 runs); hier = hierarchical TCN, run with the .venv_gpu python")
