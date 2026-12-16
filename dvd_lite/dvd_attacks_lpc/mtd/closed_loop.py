@@ -45,7 +45,10 @@ from train_eval_scenario import flow_features  # noqa: E402
 
 GRACE_S = 0.4                       # wait this long after a window closes before deciding on it
 BENIGN_S = 20.0                     # pre-attack benign period; the policy already decides during it (harness >= v2)
-THR_ON, THR_HOLD_S = 2, 30          # threshold policy: 2 alarm windows in a row switch on, 30 s quiet switch off
+# threshold policy: 2 alarm windows in a row switch on; latched for the rest of the run (THR_HOLD_S = inf).  A 30 s
+# release was tried (r90 SC4): the blocked attacker produced no traffic, the CTI saw "benign", the policy released
+# quarantine after 30 s and the attacker's pending connection went through - a blocked intrusion is not a finished one.
+THR_ON, THR_HOLD_S = 2, float("inf")
 HOLD = Path("/home/user/tifs/closed_loop.hold")   # while this file exists a new closed-loop run waits to start
 
 
@@ -181,7 +184,7 @@ def run(a):
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     w_done, post_until = 0, None
     thr = {"run": 0, "on": False, "last_alarm": -10 ** 6}
-    meta["threshold_rule"] = {"on_after_windows": THR_ON, "hold_s": THR_HOLD_S}
+    meta["threshold_rule"] = {"on_after_windows": THR_ON, "hold_s": "latched" if THR_HOLD_S == float("inf") else THR_HOLD_S}
     try:
         while True:
             now = time.time()
