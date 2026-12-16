@@ -20,7 +20,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
 from tifs.config import GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
-from tifs.probes import decoy_lines, gcs_heartbeat_monitor  # noqa: E402
+from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE  # noqa: E402
@@ -79,6 +79,11 @@ def one(spec, tech, spoof=False):
     if HARNESS_V3 and gt is not None and tech == "battery_spoof":
         gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
     row["ground_truth"] = gt
+    # legitimate GCS link during the cell: heartbeat count and largest gap after the mechanism step (needed to see
+    # whether the spoofing attacker, or the mechanism, disturbs the real GCS)
+    g = store.get("gcs") or {}
+    row["gcs_link"] = {"n": g.get("n"), "max_gap_s": max_gap_since(g, t0) if "gaps" in g else None,
+                       "error": g.get("error")}
     try:
         row["achieved"] = step_achieved(tech, log, gt, row["deceived"])
     except KeyError:
