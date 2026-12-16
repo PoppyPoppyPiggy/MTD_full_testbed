@@ -73,7 +73,13 @@ def recon_scan(a, dur, rate):
             # the service-port scan also covers every host the sweep found (a moved address such as an ip_shuffle
             # alias): the top-251 sweep does not include 5760, so without this a moved MAVLink endpoint was never
             # re-discovered, whatever the timing
-            extra = sorted(h for h in open_ports if h not in cmd)
+            # never the attacker's own addresses: version detection against itself ran into the nmap timeout and
+            # doubled the recon time (recon_versions, 2026-12-17)
+            try:
+                own = set(subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout.split())
+            except Exception:  # noqa: BLE001
+                own = set()
+            extra = sorted(h for h in open_ports if h not in cmd and h not in own)
             cmd = cmd + extra
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(60, 2 * dur))
