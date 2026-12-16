@@ -53,10 +53,38 @@ Figures: `fig_eff_*` in the figure gallery (600 dpi PNG + PDF) and screen-resolu
 
 Each stage updates this section. Numbers are from `results/effect_analysis/effect_analysis.json`.
 
-### Interim 1 of 5
+### Interim 1 of 5 (repetition 1 complete 16:35 KST, 2026-12-16)
 
-(pending: repetition 1 ends about 16:15 KST, 2026-12-16)
+One outcome per cell, so every cell's Wilson interval is wide (one success: [0.21, 1.00]). Read as a reproduction check
+of the earlier single-repetition matrix, not as estimates.
+
+- Cells: 120 (11 specs × 10 techniques, plus rate_limit levels). S is defined in 110 cells (the no-MTD reference
+  achieved). 37 cells S = 1, 73 cells S = 0, none in between yet.
+- Single mechanisms at full strength, techniques stopped (of 10): ip_shuffle 9, mav_port_hop 8, mav_decoy 7;
+  fc_stream_div 0; rate_limit 0 at every level (0.5, 0.75, 1.0).
+- Against the earlier single-repetition matrix: 1 of 120 cells changed (wifi_chan_hop × waypoint_inject, blocked →
+  achieved); with one outcome per cell it cannot lie outside a CI. κ and Cochran's Q need ≥ 2 repetitions.
+- Pareto front (every resource: CC CPU, C2 bytes, legitimate unavailability, FC parameter writes): src_quarantine.
+- Noisy-OR on the 28 closed-loop runs of repetition 0 (96 attack steps):
+  - no mechanism active: 25 steps, observed 25, expected 25.0;
+  - ≥ 2 mechanisms active: 71 steps, observed 20 achieved, expected 0.0;
+  - 5 of 21 (technique, active set) combinations differ after Holm correction, all with 5–7 mechanisms active:
+    recon_scan with 7 (13/14 achieved), recon_scan with 5 under PPO (4/4 and 1/3), battery_spoof with 7 (1/2),
+    mission_extract with 7 (1/4). Every combination with 4 mechanisms was blocked as predicted.
+  - These are not yet attributed to interaction between mechanisms: the closed loop and the controlled matrix differ
+    in timing (mechanisms applied after a step began), setup and possibly path. See "Confounds of the noisy-OR test".
+
+### Confounds of the noisy-OR test
+
+(being checked offline: timing of application vs step start and success, rule-order conflicts between mechanisms,
+Wi-Fi vs wired path, attacker re-discovery, and differences in the definition of "achieved" between the closed loop and
+the effect matrix. Combinations that remain unexplained are queued for a controlled combination measurement after
+repetition 5.)
 
 ## Implications for the PPO / static-policy conclusions
 
-(written with the interim and final results)
+Interim (1 of 5; revised with the final results):
+1. Single-mechanism effects reproduce: 1 of 120 cells changed against the earlier matrix.
+2. src_quarantine is the only spec on the cost Pareto front; rate_limit stops nothing at any level.
+3. Policies that switch on many mechanisms at once are not blocked as the independent-effect model predicts; whether
+   that is interaction or a measurement confound is being checked before it is used as an argument.

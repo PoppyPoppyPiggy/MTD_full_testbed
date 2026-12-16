@@ -823,9 +823,61 @@ def fig_eff_pareto():
     return EA.fig_pareto(an, S, plt) if an else None
 
 
+# ------------------------------------------------------------------ structural diagnosis of the identification ECE
+def _diag():
+    d = jload(RESULTS / "flow40_diag" / "diagnosis.json")
+    if not d:
+        return None, None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cti"))
+    import flow40_diag_analyze as DG
+    return DG, d
+
+
+@figure("diag_reliability", "Calibration of the 40-flow identification: which calibration fixes it",
+        "Causal TCN, 5 folds × 3 seeds on the measured runs. (a) Reliability (confidence vs accuracy, 10 bins with "
+        "≥ 30 windows): temperature fitted on the early-stopping validation split (94 % augmented flows; current), on "
+        "held-out measured runs, and the graph-constrained filter. (b) ECE by attack steps seen, mean ± s.d.; dashed: "
+        "target 0.10. (c) Mean confidence minus accuracy by steps seen (> 0: over-confident).")
+def fig_diag_reliability():
+    DG, d = _diag()
+    return DG.fig_reliability(d, S, plt, A) if d else None
+
+
+@figure("diag_factors", "Contribution of each structural factor to ECE and accuracy",
+        "Same test runs, folds and seeds. (a) ECE; dashed blue: expected ECE of a perfectly calibrated predictor with "
+        "the same confidences when windows of one (run, step) segment share their outcome (estimator floor); dotted: "
+        "target 0.10. (b) Accuracy on attack windows. Oracle rows use the true technique label as input (upper bound "
+        "for technique recognition); the last row is uniform over the flows consistent with the true prefix.")
+def fig_diag_factors():
+    DG, d = _diag()
+    return DG.fig_factors(d, S, plt, A) if d else None
+
+
+@figure("diag_shift", "Distribution shift between augmented and measured runs",
+        "(a) Accuracy and mean confidence of the same model on its measured training runs, the augmented and measured "
+        "parts of the validation split, held-out measured runs and the test runs (temperature from the validation "
+        "split); title: AUC of a window classifier separating augmented from measured windows and measured training "
+        "from test runs (grouped by run). (b) Learning curve in measured training runs per flow (0, ≤ 1, ≤ 2, all), "
+        "mean ± s.d.")
+def fig_diag_shift():
+    DG, d = _diag()
+    return DG.fig_shift(d, S, plt, A) if d else None
+
+
+@figure("diag_alt", "Fixed protocol and classifier alternatives for the 40-flow identification",
+        "Causal TCN, 5 folds × 3 seeds; early stopping and calibration on held-out measured runs except the first "
+        "row. (a) ECE and (b) accuracy on attack windows, window-weighted and step-segment-weighted (each (run, step) "
+        "segment equal). Masked: flow softmax restricted to flows consistent with the technique prefix (decoded from "
+        "the technique head, or true as a bound). Hierarchical: position in the attack graph + next technique. "
+        "(c) ECE by attack steps seen, mean ± s.d.; dotted: target 0.10.")
+def fig_diag_alt():
+    DG, d = _diag()
+    return DG.fig_alt(d, S, plt, A) if d else None
+
+
 ALL = [fig_flow_tree, fig_ident_steps, fig_ident_models, fig_model_bars, fig_confusion, fig_reliability,
        fig_link_ecdf, fig_phase_p95, fig_resilience, fig_rtt, fig_mtd_raster, fig_ppo, fig_attacker, fig_resource,
-       fig_training, fig_eff_cells, fig_eff_consistency, fig_eff_noisy_or, fig_eff_strength, fig_eff_pareto,
+       fig_training, fig_diag_reliability, fig_diag_factors, fig_diag_shift, fig_diag_alt, fig_eff_cells, fig_eff_consistency, fig_eff_noisy_or, fig_eff_strength, fig_eff_pareto,
        fig_countermoves, fig_closed_loop_stats, fig_attacker_v2]
 
 

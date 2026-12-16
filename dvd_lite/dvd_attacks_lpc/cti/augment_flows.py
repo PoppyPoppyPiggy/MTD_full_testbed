@@ -37,6 +37,10 @@ def feature_cols(df: pd.DataFrame) -> List[str]:
     return [c for c in df.columns if c not in META and pd.api.types.is_numeric_dtype(df[c])]
 
 
+MIN_SEG = 3   # shortest single-attack segment used for stitching; waypoint_inject lasts 1-2 windows, so with 3 the
+#               9 flows that contain it get no augmented flows (cti/flow40_diag_alt.py sets 1)
+
+
 class Banks:
     def __init__(self, singles: pd.DataFrame):
         self.cols = feature_cols(singles)
@@ -48,7 +52,7 @@ class Banks:
                 self.ben.setdefault(ctx, []).append(g)
                 continue
             inside = g[g["label_time"] == atk]
-            if len(inside) < 3:
+            if len(inside) < MIN_SEG:
                 continue
             self.seg.setdefault((atk, ctx), []).append(inside)
             pre = g[(g["t_rel_attack"] < -2)]
@@ -67,7 +71,7 @@ class Banks:
         pool = self.seg.get((tech, ctx)) or [x for (t, _), v in self.seg.items() if t == tech for x in v]
         src = rng.choice(pool)
         L = len(src)
-        keep = max(3, int(L * rng.uniform(0.6, 1.0)))
+        keep = max(min(3, L), int(L * rng.uniform(0.6, 1.0)))
         s = rng.randrange(0, L - keep + 1)
         seg = src.iloc[s:s + keep]
         warp = rng.uniform(0.8, 1.25)
