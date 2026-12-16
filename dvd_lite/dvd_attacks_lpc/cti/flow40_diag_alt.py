@@ -68,9 +68,9 @@ def labels(s):
 
 
 class Model(nn.Module):
-    def __init__(self, d_in, kind):
+    def __init__(self, d_in, kind, enc="tcn"):
         super().__init__()
-        self.enc = fm.ENCODERS["tcn"](d_in)
+        self.enc = fm.ENCODERS[enc](d_in)
         h = self.enc.h
         self.kind = kind
         self.tech = nn.Linear(h, NT)
@@ -122,10 +122,10 @@ def flow_balance(tr):
     return {f: mean / v for f, v in tot.items()}
 
 
-def train(kind, tr, es, seed, epochs=40, bs=32, lr=2e-3, patience=8, balance=False):
+def train(kind, tr, es, seed, epochs=40, bs=32, lr=2e-3, patience=8, balance=False, enc="tcn"):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    m = Model(tr[0]["x"].shape[1], kind).to(fm.DEV)
+    m = Model(tr[0]["x"].shape[1], kind, enc).to(fm.DEV)
     opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=epochs * math.ceil(len(tr) / bs))
     bal = flow_balance(tr) if balance else {}

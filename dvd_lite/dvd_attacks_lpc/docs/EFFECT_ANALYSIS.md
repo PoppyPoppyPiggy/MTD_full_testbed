@@ -76,15 +76,36 @@ of the earlier single-repetition matrix, not as estimates.
 
 ### Confounds of the noisy-OR test
 
-(being checked offline: timing of application vs step start and success, rule-order conflicts between mechanisms,
-Wi-Fi vs wired path, attacker re-discovery, and differences in the definition of "achieved" between the closed loop and
-the effect matrix. Combinations that remain unexplained are queued for a controlled combination measurement after
-repetition 5.)
+Full step-by-step check: `docs/NOISY_OR_CONFOUNDS.md` (pcaps, `mtd_actions` timestamps, controller code).
+
+| Cause | Achieved steps (of 20) |
+|---|---|
+| Timing: the blocking mechanism came into force after the attacker's first contact | 20 (18 pure, 1 in an off-gap of the threshold policy, 1 with the weak battery_spoof criterion) |
+| Rule conflict between mechanisms | 0 (no ACCEPT in any chain; no packet past an active quarantine) |
+| Path (Wi-Fi vs wired) | 0 (all steps on the wired bridge) |
+| Re-discovery after a move | 0 |
+| Definition / setup mismatch as the main cause | 0 (same success definition; the reactive setup is what produces the timing) |
+| Unexplained (interaction) | 0 |
+
+- The steps were decided 0.1–2.4 s after they began; src_quarantine (the only mechanism with S = 1 for recon_scan)
+  came into force 2.7–6.7 s after. The analysis counted a mechanism as active for the whole step if it was applied at
+  any decision before the step ended.
+- Fix in `tools/effect_analysis.py`: a decision is in force once its application has finished (decision time +
+  `mtd_step_ms`), and a step's active set is what is in force at `t_start` + 1 s. With this rule: ≥ 2 mechanisms in
+  force at first contact, 39 steps, 0 achieved, 0.0 expected; no combination differs (Holm). The earlier rule is kept as
+  `sensitivity_any_during` (62 steps, 20 achieved, 0.0 expected, 5 flagged).
+- No controlled combination measurement is needed to explain the data.
+- Harness findings that affect the coming closed-loop repetitions (not changed yet, decision pending):
+  `mtd/closed_loop.py` takes no decision during the 20 s benign period, so even `static_all` is applied only after the
+  attack starts; `mtd_internal/multi_mtd.py` applies mechanisms one after another in a fixed order with src_quarantine
+  6th of 7, behind a decoy start that blocks for about 1.4 s.
 
 ## Implications for the PPO / static-policy conclusions
 
 Interim (1 of 5; revised with the final results):
 1. Single-mechanism effects reproduce: 1 of 120 cells changed against the earlier matrix.
 2. src_quarantine is the only spec on the cost Pareto front; rate_limit stops nothing at any level.
-3. Policies that switch on many mechanisms at once are not blocked as the independent-effect model predicts; whether
-   that is interaction or a measurement confound is being checked before it is used as an argument.
+3. Single-mechanism effects combine as independent blocking predicts once only the mechanisms in force at the
+   attacker's first contact are counted. The apparent interference came from timing, so it is not an argument for or
+   against PPO. What decides closed-loop outcomes is how fast a mechanism is in force relative to the attacker's first
+   contact.

@@ -56,6 +56,8 @@ from tifs.config import (CLOSED_LOOP_DIR, DATA, EFFECT_MATRIX, MOVING_MECHS, RES
 R5 = RESULTS / "mtd_effect_matrix_r5.json"
 OUT = RESULTS / "effect_analysis"
 GRACE_S = 0.4                  # mtd/closed_loop.py: a decision is taken GRACE_S after its window closed
+FIRST_CONTACT_S = 1.0          # closed-loop steps reach their first success signal 0.1-2.4 s after t_start; a
+#                                mechanism counts for a step if its application finished before t_start + this
 RES_LABEL = {"cc_cpu_s": "CC CPU (core-s/s)", "c2_bytes_s": "Extra C2 traffic (B/s)",
              "legit_unavail": "Legitimate requests unavailable (share)",
              "fc_param_writes_per_min": "FC parameter writes (1/min)"}
@@ -224,26 +226,34 @@ def closed_loop_obs(S, base, runs_dir=CLOSED_LOOP_DIR):
             skipped["invalid_run"] += 1
             continue
         t0, log = m["t_capture_start"], m.get("mtd_log") or []
-        times = [t0 + e["t_rel"] + GRACE_S for e in log]
+        # a decision is in force once its application has finished: decision time + the step's apply time
+        # (mtd_step_ms, 2.9-3.6 s when several mechanisms are switched on at once)
+        times = [t0 + e["t_rel"] + GRACE_S + float(e.get("mtd_step_ms") or 0.0) / 1000 for e in log]
         rep = int(m["run_id"].rsplit("_r", 1)[1]) if "_r" in m["run_id"] else 0
         for st in m.get("steps") or []:
             t, ts, te = st["technique"], st.get("t_start"), st.get("t_end")
             if t not in base or ts is None or te is None:
                 skipped["no_reference"] += 1
                 continue
-            before = [i for i, x in enumerate(times) if x <= ts]
-            sel = before[-1:] + [i for i, x in enumerate(times) if ts < x <= te]
-            lv = {}
-            for i in sel:
-                for mech, l in (log[i].get("applied") or {}).items():
-                    if l and l > 0:
-                        lv[mech] = max(lv.get(mech, 0.0), float(l))
-            prod = 1.0
-            for mech, l in lv.items():
-                prod *= 1 - stop_p(S, mech, l, t)
-            obs.append({"run": m["run_id"], "scenario": m.get("scenario"), "policy": m.get("policy"), "rep": rep,
-                        "step": st.get("i"), "tech": t, "active": dict(sorted(lv.items())), "n_active": len(lv),
-                        "pred": float(base[t] * prod), "achieved": int(bool(st.get("achieved")))})
+            # in force when the attacker makes first contact (closed-loop steps are decided 0.1-2.4 s after t_start)
+            before = [i for i, x in enumerate(times) if x <= ts + FIRST_CONTACT_S]
+            sets = {"at_start": before[-1:],                                   # main model
+                    "any_during": before[-1:] + [i for i, x in enumerate(times) if ts + FIRST_CONTACT_S < x <= te]}
+            row = {"run": m["run_id"], "scenario": m.get("scenario"), "policy": m.get("policy"), "rep": rep,
+                   "step": st.get("i"), "tech": t, "achieved": int(bool(st.get("achieved")))}
+            for name, sel in sets.items():
+                lv = {}
+                for i in sel:
+                    for mech, l in (log[i].get("applied") or {}).items():
+                        if l and l > 0:
+                            lv[mech] = max(lv.get(mech, 0.0), float(l))
+                prod = 1.0
+                for mech, l in lv.items():
+                    prod *= 1 - stop_p(S, mech, l, t)
+                sfx = "" if name == "at_start" else "_" + name
+                row |= {"active" + sfx: dict(sorted(lv.items())), "n_active" + sfx: len(lv),
+                        "pred" + sfx: float(base[t] * prod)}
+            obs.append(row)
     return obs, dict(skipped)
 
 
@@ -294,6 +304,15 @@ def noisy_or(obs):
             "combo_groups": len(combo), "flagged": [g for g in G if g["verdict"]],
             "policies": dict(Counter(x["policy"] for x in obs)),
             "runs": len({x["run"] for x in obs}), "reps": sorted({x["rep"] for x in obs})}
+
+
+def noisy_or_sensitivity(obs):
+    """the earlier active-set rule: a mechanism counts if it was applied at any decision up to the step's end, even
+    after the attacker's first contact (overstates the mechanisms in force; kept to show the effect of the rule)"""
+    alt = [x | {"active": x["active_any_during"], "n_active": x["n_active_any_during"], "pred": x["pred_any_during"]}
+           for x in obs if "active_any_during" in x]
+    r = noisy_or(alt)
+    return {"by_n_active": r["by_n_active"], "flagged": len(r["flagged"]), "combo_groups": r["combo_groups"]}
 
 
 # ------------------------------------------------------------------------------------------------ 4 strength
@@ -412,7 +431,8 @@ def analyze(effect=R5, old=EFFECT_MATRIX, runs_dir=CLOSED_LOOP_DIR, cost_path=RE
                       "cells_0_lt_S_lt_1": sum(1 for c in cs if c["S"] is not None and 0 < c["S"] < 1),
                       "ref_zero_techs": sorted(c["tech"] for c in cs if c["spec"] == "none" and not c["p_achieve"])},
           "consistency": consistency(cs, (old_res or {}).get("rows"), reps),
-          "noisy_or": {**noisy_or(obs), "skipped": skipped},
+          "noisy_or": {**noisy_or(obs), "skipped": skipped, "active_rule": "in force at t_start + FIRST_CONTACT_S",
+                       "sensitivity_any_during": noisy_or_sensitivity(obs)},
           "strength": strength(cs, measured_h()),
           "pareto": pareto(cs, use, costs(cost_path))}
     try:
@@ -565,7 +585,10 @@ def fig_noisy_or(an, S, plt, A):
     t = no["by_n_active"].get(">=2")
     ttl = f"{no['steps']} attack steps in {no['runs']} runs (numbers: steps)"
     if t and t.get("O") is not None:
-        ttl += f"\n≥ 2 mechanisms: observed {t['O']}, expected {t['E']:.1f}"
+        ttl += f"\n≥ 2 mechanisms in force at first contact: observed {t['O']}, expected {t['E']:.1f}"
+    sa = (no.get("sensitivity_any_during") or {}).get("by_n_active", {}).get(">=2")
+    if sa and sa.get("O") is not None:
+        ttl += f"\n(counting mechanisms applied later in the step: observed {sa['O']}, expected {sa['E']:.1f})"
     ax.set_title(ttl, fontsize=6.5)
     S.panel(ax, "a")
     # (b) the combinations that deviate most (flagged first), observed with Wilson CI against the prediction

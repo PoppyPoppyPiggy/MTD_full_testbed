@@ -56,8 +56,26 @@ def test_noisy_or_prediction_from_closed_loop(tmp_path):
             "steps": [{"i": 0, "technique": "t1", "t_start": 103.0, "t_end": 110.0, "achieved": True}]}
     (d / "meta.json").write_text(json.dumps(meta))
     obs, _ = EA.closed_loop_obs(S, base, tmp_path)
-    assert len(obs) == 1 and obs[0]["n_active"] == 2 and obs[0]["rep"] == 2
-    # m2 at 0.5 was not measured: level 1.0 is used, as in the PPO environment
-    assert obs[0]["pred"] == pytest.approx(0.8 * 0.5 * 0.5)
-    res = EA.noisy_or(obs)
+    # m2 is applied at 105.4 s, after the attacker's first contact (103 + 1 s): only m1 is in force
+    assert len(obs) == 1 and obs[0]["n_active"] == 1 and obs[0]["rep"] == 2
+    assert obs[0]["pred"] == pytest.approx(0.8 * 0.5)
+    # the earlier rule (any decision up to the step's end) counts m2; m2 at 0.5 was not measured, level 1.0 is used
+    assert obs[0]["n_active_any_during"] == 2
+    assert obs[0]["pred_any_during"] == pytest.approx(0.8 * 0.5 * 0.5)
+    res = EA.noisy_or_sensitivity(obs)
     assert res["combo_groups"] == 1 and res["by_n_active"][">=2"]["O"] == 1
+
+
+def test_mechanism_applied_after_success_does_not_count(tmp_path):
+    """quarantine whose application ends 3 s after the step starts: the step is predicted as with no mechanism"""
+    S = {("src_quarantine", 1.0, "recon_scan"): 1.0}
+    base = {"recon_scan": 1.0}
+    d = tmp_path / "20261216T000000_SC1_x_flight_static_all_r0"
+    d.mkdir()
+    meta = {"run_id": d.name, "kind": "closed_loop", "valid_run": True, "policy": "static_all", "t_capture_start": 100.0,
+            "mtd_log": [{"t_rel": 19, "mtd_step_ms": 3600, "applied": {"src_quarantine": 1.0}}],
+            "steps": [{"i": 0, "technique": "recon_scan", "t_start": 120.0, "t_end": 160.0, "achieved": True}]}
+    (d / "meta.json").write_text(json.dumps(meta))
+    obs, _ = EA.closed_loop_obs(S, base, tmp_path)
+    assert obs[0]["n_active"] == 0 and obs[0]["pred"] == pytest.approx(1.0)
+    assert obs[0]["n_active_any_during"] == 1 and obs[0]["pred_any_during"] == pytest.approx(0.0)
