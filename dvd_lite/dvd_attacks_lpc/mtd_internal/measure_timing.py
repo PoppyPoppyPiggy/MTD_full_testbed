@@ -114,6 +114,7 @@ def main():
     out = Path(x.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     rng = random.Random(x.seed)
+    sh(f"docker cp {Path(__file__).resolve().parent.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
     plan = [s for s in x.specs.split(",") for _ in range(x.n)] + ["none"] * max(2, x.n // 2)
     rng.shuffle(plan)
     res = {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "prepare": prepare("flight"),

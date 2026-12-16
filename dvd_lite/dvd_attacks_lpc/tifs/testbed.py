@@ -178,6 +178,21 @@ def env_flags(known: Dict) -> str:
     return " ".join(f"-e {k}={v}" for k, v in known.items())
 
 
+_KILL_ATTACKS = ("import os,signal\n"
+                 "for p in os.listdir('/proc'):\n"
+                 " try:\n"
+                 "  if p.isdigit() and b'attack_lib.py' in open('/proc/%s/cmdline'%p,'rb').read():\n"
+                 "   os.kill(int(p),signal.SIGKILL)\n"
+                 " except Exception:\n"
+                 "  pass\n")
+
+
+def kill_attacks() -> None:
+    """Stop leftover attack_lib.py processes in the attacker container (its image has no pkill, so the earlier
+    `pkill -f attack_lib.py` after a timeout did nothing)."""
+    subprocess.run(["docker", "exec", ATTACKER, "python3", "-c", _KILL_ATTACKS], capture_output=True, timeout=30)
+
+
 def run_attack(tech: str, dur: float, rate: Optional[float] = None, known: Optional[Dict] = None,
                extra_env: str = "") -> subprocess.CompletedProcess:
     rate_arg = "" if rate is None else f" --rate {rate:.3f}"

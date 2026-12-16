@@ -24,7 +24,7 @@ from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noq
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE  # noqa: E402
-from tifs.testbed import fc_state, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
+from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
 
 DUR = {"cc_bruteforce": 20}
 RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
@@ -67,7 +67,7 @@ def one(spec, tech, spoof=False, ip=None):
     except subprocess.TimeoutExpired as e:
         timed_out, rc = True, None
         out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        sh("docker exec attacker pkill -f attack_lib.py", check=False)
+        kill_attacks()
     log = parse_events(out)
     row["elapsed_s"] = round(time.time() - t_att, 2)
     row["status"] = attack_status(rc, timed_out, log)

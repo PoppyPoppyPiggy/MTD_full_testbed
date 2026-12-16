@@ -18,7 +18,7 @@ from .config import HARNESS_V3
 from .probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
-from .testbed import fc_state, learned_endpoints, parse_events, run_attack, sh, state_changed
+from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, sh, state_changed  # noqa
 
 
 def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = False) -> bool:
@@ -60,7 +60,7 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
         except subprocess.TimeoutExpired as e:
             timed_out, rc = True, None
             out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-            sh("docker exec attacker pkill -f attack_lib.py", check=False)
+            kill_attacks()
         log = parse_events(out)
         if timed_out:
             log["timeout"] = True

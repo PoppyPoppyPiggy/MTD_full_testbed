@@ -68,7 +68,13 @@ def recon_scan(a, dur, rate):
     if os.environ.get("ATT_SCAN") == "full":
         cmds.append(["nmap", "-n", "-sS", "-T5", "--min-rate", "5000", "-p", "1-65535", "-oG", "-", "10.13.0.3"])
     open_ports = {}
-    for cmd in cmds:
+    for i, cmd in enumerate(cmds):
+        if i == 1:
+            # the service-port scan also covers every host the sweep found (a moved address such as an ip_shuffle
+            # alias): the top-251 sweep does not include 5760, so without this a moved MAVLink endpoint was never
+            # re-discovered, whatever the timing
+            extra = sorted(h for h in open_ports if h not in cmd)
+            cmd = cmd + extra
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(60, 2 * dur))
             out = r.stdout

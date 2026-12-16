@@ -29,7 +29,7 @@ from tifs.probes import decoy_lines, gcs_heartbeat_monitor, legit_probe, max_gap
 from tifs.taxonomy import CHANGES_VEHICLE, TECHNIQUES  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved as achieved  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
-from tifs.testbed import fc_state, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
+from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
 
 DUR = {"recon_scan": 20, "cc_bruteforce": 20, "link_flood": 15}
 RATE = {"cc_bruteforce": 4.0, "link_flood": 200.0, "battery_spoof": 5.0, "mode_inject": 0.5}
@@ -68,7 +68,7 @@ def one(mm: MultiMTD, spec, tech, ctx):
         # the tool hung (e.g. its packets are silently dropped): it did not complete, recorded as such
         timed_out, rc = True, None
         out_s = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        sh("docker exec attacker pkill -f attack_lib.py", check=False)
+        kill_attacks()
     log = parse_events(out_s)
     status = attack_status(rc, timed_out, log)
     elapsed = round(time.time() - t_att, 2)
