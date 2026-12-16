@@ -42,6 +42,11 @@ HARNESS_V3 = HARNESS_V3_FLAG.exists()
 HARNESS_VERSION = "v3" if HARNESS_V3 else "v2"
 if HARNESS_V3:
     ALLOW_LIST = [FC_IP, GCS_IP, SIM_IP, GCS_WIFI_IP, CC_WIFI_IP, "127.0.0.0/8"]
+# extra allow-listed addresses for one measurement (comma separated), e.g. a registered ground device that is not
+# online: the "allow-listed unidentified device" attacker condition. Set per process, never in the environment of a
+# whole queue.
+EXTRA_ALLOW = [a for a in os.environ.get("TIFS_EXTRA_ALLOW", "").split(",") if a]
+ALLOW_LIST = ALLOW_LIST + EXTRA_ALLOW
 SSH_PORT = 22
 
 # ----------------------------------------------------------------------------- safety constants (sourced)

@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
-from tifs.config import GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
+from tifs.config import EXTRA_ALLOW, GCS_WIFI_IP, HARNESS_V3, HARNESS_VERSION, MECHS, RESULTS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
@@ -32,11 +32,13 @@ MECH_DEFAULT = "none,wifi_psk_rot,wifi_chan_hop,src_quarantine,mav_decoy,ip_shuf
 TECH_DEFAULT = "mavlink_fingerprint,param_extract,mission_extract,mode_inject,battery_spoof,cc_bruteforce"
 
 
-def one(spec, tech, spoof=False):
+def one(spec, tech, spoof=False, ip=None):
     mm = MultiMTD(in_flight=False)
     mm.revert_all()
-    j = wa.join(ip=GCS_WIFI_IP if spoof else wa.IP)
-    row = {"mech": spec, "tech": tech, "join": j, "harness_version": HARNESS_VERSION, "spoof_member": spoof}
+    ip = ip or (GCS_WIFI_IP if spoof else wa.IP)
+    j = wa.join(ip=ip)
+    row = {"mech": spec, "tech": tech, "join": j, "harness_version": HARNESS_VERSION, "spoof_member": spoof,
+           "attacker_ip": ip, "extra_allow": EXTRA_ALLOW}
     if not j["associated"] or not j["ping_replies"]:
         row["status"] = "env_error"
         row["achieved"] = None
@@ -100,8 +102,15 @@ def main():
     ap.add_argument("--out", default=str(RESULTS / "mtd_wifi_path"))
     ap.add_argument("--spoof-member", action="store_true",
                     help="the Wi-Fi attacker takes the GCS Wi-Fi address (allow-listed member)")
+    ap.add_argument("--attacker-ip", default=None,
+                    help="Wi-Fi address the attacker takes; with TIFS_EXTRA_ALLOW set to it this is the allow-listed "
+                         "device that is not online (no address conflict with the real GCS)")
+    ap.add_argument("--tag", default="")
     x = ap.parse_args()
-    out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}{'_spoof' if x.spoof_member else ''}.json"
+    if x.attacker_ip and x.attacker_ip not in EXTRA_ALLOW:
+        ap.error("--attacker-ip needs the same address in TIFS_EXTRA_ALLOW")
+    suffix = "_spoof" if x.spoof_member else ("_allowdev" if x.attacker_ip else "")
+    out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}{suffix}{x.tag}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     res = {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "rows": []}
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
@@ -110,7 +119,7 @@ def main():
         if i % 6 == 0:
             res.setdefault("prepare", []).append(prepare("ground"))
         try:
-            row = one(m, t, x.spoof_member)
+            row = one(m, t, x.spoof_member, x.attacker_ip)
         except Exception as e:
             row = {"mech": m, "tech": t, "error": repr(e), "achieved": None}
             MultiMTD(in_flight=False).revert_all()
