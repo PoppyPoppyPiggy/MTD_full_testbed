@@ -73,6 +73,8 @@ def serve(conn, addr, log):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=5770)
+    ap.add_argument("--log-connects", action="store_true",
+                    help="also log every accepted connection (a passive reader sends nothing but still got fake data)")
     a = ap.parse_args()
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -81,6 +83,9 @@ def main():
     log = open("/tmp/mavlink_decoy.jsonl", "a")
     while True:
         c, addr = s.accept()
+        if a.log_connects:
+            log.write(json.dumps({"t": time.time(), "src": addr[0], "type": "CONNECT"}) + "\n")
+            log.flush()
         threading.Thread(target=serve, args=(c, addr, log), daemon=True).start()
 
 

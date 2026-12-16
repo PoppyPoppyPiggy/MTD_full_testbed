@@ -36,7 +36,9 @@ RATE = {"cc_bruteforce": 4.0, "link_flood": 200.0, "battery_spoof": 5.0, "mode_i
 
 
 def parse_spec(spec):
-    name, _, lvl = spec.partition("@")
+    """'name[@level][:ground]'; ':ground' forces the ground context (reference cells for the Wi-Fi mechanisms,
+    which are measured on the ground)"""
+    name, _, lvl = spec.split(":")[0].partition("@")
     return name, (float(lvl) if lvl else 1.0)
 
 
@@ -80,6 +82,9 @@ def one(mm: MultiMTD, spec, tech, ctx):
     mon.join()
     if HARNESS_V3 and gt is not None and tech == "battery_spoof":
         gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
+    if HARNESS_V3 and gt is not None and tech == "link_flood":
+        # impact of the flood = C2 heartbeat gap at the GCS during the attack (not "the tool sent messages")
+        gt["c2_gap_attack_s"] = max_gap_since(store.get("gcs"), t_att)
     mm.revert_all()
     return {"mech": spec, "level": level, "tech": tech, "context": ctx, "active": active, "applied": applied,
             "attack_rc": rc, "attack_timeout": timed_out, "status": status, "elapsed_s": elapsed, "attacker_log": log, "ground_truth": gt, "deceived": deceived,
@@ -126,7 +131,7 @@ def main():
     res["plan_order"] = [f"{m}|{t}|{k}" for m, t, k in plan]
 
     def measure(spec, tech, k, extra=None):
-        ctx = "ground" if parse_spec(spec)[0] in WIFI_MECHS else "flight"
+        ctx = "ground" if (parse_spec(spec)[0] in WIFI_MECHS or spec.endswith(":ground")) else "flight"
         prep = prepare(ctx)
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()

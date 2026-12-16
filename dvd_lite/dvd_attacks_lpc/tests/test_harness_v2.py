@@ -83,6 +83,19 @@ def test_battery_spoof_v3_rule():
     assert achieved("battery_spoof", log, {"forged_at_gcs": 12}, deceived=True) is False
 
 
+def test_link_flood_v3_rule_is_impact():
+    log = {"msgs": 5000}
+    assert achieved("link_flood", log) is True                                         # v2: tool sent messages
+    assert achieved("link_flood", log, {"vehicle_changed": False, "c2_gap_attack_s": 1.005}) is False
+    assert achieved("link_flood", log, {"vehicle_changed": False, "c2_gap_attack_s": 3.2}) is True
+
+
+def test_ground_reference_spec():
+    import measure_mtd_effect as mme
+    assert mme.parse_spec("none:ground") == ("none", 1.0)
+    assert mme.parse_spec("rate_limit@0.5") == ("rate_limit", 0.5)
+
+
 def test_harness_modules_import():
     """every module the testbed scripts import must load (round 1 / 2 failed on a '%' in a format string)"""
     import importlib

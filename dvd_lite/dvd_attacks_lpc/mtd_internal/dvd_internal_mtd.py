@@ -93,7 +93,9 @@ class InternalMTD:
         if self.state["decoy"]:
             return
         sh(f"docker cp {__file__.rsplit('/', 1)[0]}/mavlink_decoy.py {CC}:/tmp/mavlink_decoy.py", check=True)
-        sh(f"docker exec -d {CC} python3 /tmp/mavlink_decoy.py --port {DECOY_PORT}", check=True)
+        from tifs.config import HARNESS_V3       # v3: a passive reader of the decoy also counts as deceived
+        flag = " --log-connects" if HARNESS_V3 else ""
+        sh(f"docker exec -d {CC} python3 /tmp/mavlink_decoy.py --port {DECOY_PORT}{flag}", check=True)
         time.sleep(1.0)
 
     def mav_endpoint_restore(self) -> Dict:

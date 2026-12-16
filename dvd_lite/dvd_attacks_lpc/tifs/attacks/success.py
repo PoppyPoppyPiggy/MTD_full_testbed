@@ -18,6 +18,7 @@ from ..config import CC_IP
 
 # techniques whose effect is visible in the FC state that testbed.fc_state() reads (mode / armed / mission count)
 STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
+C2_IMPAIRED_GAP_S = 2.0       # 1 Hz heartbeat: two consecutive heartbeats missing at the GCS
 
 # technique -> (key the attack tool writes, test on the log)
 RESULT: Dict[str, tuple] = {
@@ -48,6 +49,9 @@ def achieved(tech: str, log: Dict, gt: Optional[Dict] = None, deceived: bool = F
     # not "the tool wrote messages" (v2 rule below, kept for older rows without the GCS observation)
     if tech == "battery_spoof" and gt is not None and gt.get("forged_at_gcs") is not None:
         return gt["forged_at_gcs"] > 0
+    # harness v3: link_flood achieved = the C2 link was impaired: >= 2 missed heartbeats at the GCS during the attack
+    if tech == "link_flood" and gt is not None and gt.get("c2_gap_attack_s") is not None:
+        return gt["c2_gap_attack_s"] >= C2_IMPAIRED_GAP_S
     if failed(log):
         return False
     key, test = RESULT[tech]                       # unknown technique -> KeyError as well
