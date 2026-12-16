@@ -108,7 +108,8 @@ def load_resources(path):
 
 
 def load_effect(path):
-    rows = [r for r in json.loads(Path(path).read_text())["rows"] if not r.get("superseded")]
+    rows = [r for r in json.loads(Path(path).read_text())["rows"]
+            if not r.get("superseded") and r.get("achieved") is not None]      # env errors never ran
     df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
     S = {}
@@ -419,6 +420,8 @@ def main():
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
                     help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
     ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
+    ap.add_argument("--scenarios", default="", help="comma-separated scenarios to keep (e.g. the ones measured "
+                                                   "over the Wi-Fi path)")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
@@ -428,7 +431,15 @@ def main():
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
     pred = pd.read_csv(x.pred)
+    if x.scenarios:                                # only scenarios whose every technique the effect file measured
+        keep = set(x.scenarios.split(","))
+        sc = pred.groupby("run_id").apply(run_scenario)
+        pred = pred[pred["run_id"].map(sc).isin(keep)].reset_index(drop=True)
     S, base = load_effect(x.effect)
+    if x.scenarios:
+        missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
+        if missing:
+            raise SystemExit(f"effect file has no no-MTD reference for {missing}; drop those scenarios")
     U, gap, measured_in = load_resources(x.resources)
     h_src = {"rediscover_s": x.rediscover_s, "source": "argument" if x.rediscover_s is not None else "none"}
     if x.rediscover_from:
