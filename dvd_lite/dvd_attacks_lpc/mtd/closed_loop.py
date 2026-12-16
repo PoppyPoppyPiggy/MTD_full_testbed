@@ -83,6 +83,10 @@ class NumpyPolicy:
 
     def obs(self, pt, ps, pn, flight, active):
         L = self.layout
+        miss = [k for k in L["pt"] if k not in pt] + [k for k in L["ps"] if k not in ps] + \
+               [k for k in L["pn"] if k not in pn]
+        if miss:                                    # a policy trained on another CTI output must not run on zeros
+            raise ValueError(f"PPO obs layout does not match the CTI output, missing {miss[:5]} ({len(miss)})")
         return np.array([pt.get(k, 0.0) for k in L["pt"]] + [ps.get(k, 0.0) for k in L["ps"]] +
                         [pn.get(k, 0.0) for k in L["pn"]] + [flight] + list(active), dtype=float)
 
