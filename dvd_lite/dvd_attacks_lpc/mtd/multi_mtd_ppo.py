@@ -363,7 +363,9 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
     use = {k: float(df[k].mean()) for k in RESOURCES}
     res = {"breach": float(df.breach.mean()), "resource_use": use, "n_episodes": int(len(df)),
            "breach_by_scenario": df.groupby("scenario").breach.mean().round(3).to_dict(),
-           "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist()))}
+           "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist())),
+           # per episode, in a fixed (run, rep) order with common random numbers: for paired comparisons
+           "breach_ep": df.breach.astype(int).tolist()}
     if budgets is not None:
         res["feasible"] = {k: bool(use[k] <= b + tol) for k, b in zip(RESOURCES, budgets)}
         res["feasible_all"] = all(res["feasible"].values())
@@ -434,7 +436,25 @@ def net_policy(net, greedy):
 def mean_ci(v):
     v = np.asarray(v, dtype=float)
     h = 1.96 * v.std(ddof=1) / np.sqrt(len(v)) if len(v) > 1 else float("nan")
-    return {"mean": float(v.mean()), "ci95": float(h), "values": v.round(4).tolist()}
+    out = {"mean": float(v.mean()), "ci95": float(h), "values": v.round(4).tolist()}
+    if len(v) > 1:                                  # small seed counts: Student t interval as well
+        from scipy.stats import t as _t
+        out["ci95_t"] = float(_t.ppf(0.975, len(v) - 1) * v.std(ddof=1) / np.sqrt(len(v)))
+    return out
+
+
+def paired(a, b, n_boot=5000, seed=0):
+    """paired comparison of two per-episode breach vectors evaluated with common random numbers (same episode
+    order): mean difference a - b, bootstrap 95 % CI over episodes, discordant pairs and exact McNemar p"""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    d = a - b
+    rng = np.random.default_rng(seed)
+    bs = d[rng.integers(0, len(d), (n_boot, len(d)))].mean(1)
+    n01, n10 = int(((a == 0) & (b == 1)).sum()), int(((a == 1) & (b == 0)).sum())
+    from scipy.stats import binomtest
+    p = float(binomtest(min(n01, n10), n01 + n10, 0.5).pvalue) if n01 + n10 else 1.0
+    return {"n": int(len(d)), "mean_diff": float(d.mean()), "ci95": [float(np.percentile(bs, 2.5)),
+            float(np.percentile(bs, 97.5))], "a_only_stopped": n01, "b_only_stopped": n10, "mcnemar_p": p}
 
 
 def main():
@@ -447,6 +467,8 @@ def main():
     ap.add_argument("--rediscover-s", type=float, default=None)
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--val-frac", type=float, default=0.0,
+                    help="share of the training runs (per scenario) held out to select the deployed seed")
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
                     help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
     ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
@@ -498,7 +520,13 @@ def main():
     env.exclude = set(m for m in x.exclude.split(",") if m)
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     h_src["excluded_mechanisms"] = sorted(env.exclude)
-    keep = np.array([m not in env.exclude for m in MECHS])
+    env.val_runs = []
+    if x.val_frac > 0:
+        # validation runs split off the training runs (per scenario): used only to pick the seed to deploy, so the
+        # held-out test runs stay untouched by any selection
+        env.train_runs, env.val_runs = split_runs(env.train_runs, test_frac=x.val_frac, seed=1)
+        env.runs = env.train_runs
+    keep =np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
     rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
                                                            for j, l in enumerate(LEVELS)} for i, m in enumerate(MECHS)}
@@ -516,6 +544,7 @@ def main():
            "rediscover_s": x.rediscover_s, "attacker_model": h_src, "levels": LEVELS, "resources": RESOURCES,
            "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
                     "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
+                    "val": [str(g["run_id"].iloc[0]) for g in env.val_runs],
                     "dropped_incomplete": env.dropped},
            "notes": ["decision after window t acts on window t+1",
                      "breach = every kill-chain step succeeded; one stop draw per mechanism per step",
@@ -552,6 +581,9 @@ def main():
             ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
                   "greedy": evaluate(env, net_policy(net, True), budgets=B),
                   "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),
+                  "train_runs_greedy": evaluate(env, net_policy(net, True), runs=env.train_runs, reps=5, budgets=B),
+                  "val_greedy": (evaluate(env, net_policy(net, True), runs=env.val_runs, reps=10, budgets=B)
+                                 if env.val_runs else None),
                   "shadow_price": dict(zip(RESOURCES, lam.round(4).tolist()))}
             ev.update({k: ev["greedy"][k] for k in ("breach", "resource_use")})   # deployed policy, as before
             res.append(ev)
@@ -568,6 +600,28 @@ def main():
             "shadow_price": {k: mean_ci([r["shadow_price"][k] for r in res]) for k in RESOURCES},
             "shadow_price_mean": {k: float(np.mean([r["shadow_price"][k] for r in res])) for k in RESOURCES},
             "vs_best_feasible_static": float(np.mean([r["greedy"]["breach"] for r in res]) - best["static"]["breach"])}
+        # deployable seed selection, fixed before looking at test results (training seeds are unstable): among the
+        # seeds whose greedy policy is budget-feasible on the selection runs (validation runs if --val-frac, else the
+        # training runs), the one with the MEDIAN selection breach (lower median for an even count); its held-out
+        # result is the one to report.  The best-on-selection seed is reported alongside.
+        key = "val_greedy" if env.val_runs else "train_runs_greedy"
+        cand = sorted((r[key]["breach"], i) for i, r in enumerate(res) if r[key]["feasible_all"])
+        P = rep["ppo"][str(frac)]
+        P["selection"] = {"rule": f"median {key} breach among {key}-feasible seeds", "n_candidates": len(cand)}
+        if cand:
+            for tag, (_, i_sel) in (("selected_median", cand[(len(cand) - 1) // 2]), ("selected_best", cand[0])):
+                P[tag] = {"seed": i_sel, "selection_breach": res[i_sel][key]["breach"],
+                          "heldout_greedy": res[i_sel]["greedy"]["breach"],
+                          "heldout_greedy_feasible": res[i_sel]["greedy"]["feasible_all"],
+                          "mean_intensity": res[i_sel]["greedy"]["mean_intensity"],
+                          "policy": f"policy_f{frac}_s{i_sel}.json",
+                          "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"])
+                                        for nm, ref in (("best_static", best["static"]),
+                                                        ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]))}}
+        # all seeds against the static optimum (seed-level, one-sample on the differences)
+        d = np.array([r["greedy"]["breach"] for r in res]) - best["static"]["breach"]
+        P["seeds_minus_best_static"] = {"values": d.round(4).tolist(), **mean_ci(d.tolist()),
+                                        "n_below": int((d < 0).sum()), "n": int(len(d))}
         print(frac, json.dumps({k: rep["ppo"][str(frac)][k] for k in ("breach_greedy", "feasible_share_greedy",
                                                                        "vs_best_feasible_static")}), flush=True)
     rep["obs_layout"] = {"pt": env.pt, "ps": env.ps, "pn": env.pn,
