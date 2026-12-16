@@ -44,6 +44,10 @@ def achieved(tech: str, log: Dict, gt: Optional[Dict] = None, deceived: bool = F
         return bool(gt["vehicle_changed"])
     if deceived:
         return False
+    # harness v3: battery_spoof achieved = forged battery frames actually reached the operator (seen at the GCS),
+    # not "the tool wrote messages" (v2 rule below, kept for older rows without the GCS observation)
+    if tech == "battery_spoof" and gt is not None and gt.get("forged_at_gcs") is not None:
+        return gt["forged_at_gcs"] > 0
     if failed(log):
         return False
     key, test = RESULT[tech]                       # unknown technique -> KeyError as well

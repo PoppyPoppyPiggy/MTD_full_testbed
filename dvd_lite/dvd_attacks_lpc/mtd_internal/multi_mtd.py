@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import random
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -39,18 +40,27 @@ from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV
 from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
 from tifs.testbed import ns, sh  # noqa: E402
 
+from tifs.config import HARNESS_V3, SSH_PORT  # noqa: E402
+
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
-SERVICES = f"{MAV},{WEB},554,8554"
+SERVICES = f"{MAV},{WEB},554,8554" + (f",{SSH_PORT}" if HARNESS_V3 else "")
+# application order within one control step: the broad, cheap mechanisms first (in force within ~0.3 s), the decoy
+# (process start) last; the order only matters when several mechanisms are switched on in the same step
+APPLY_ORDER = ["src_quarantine", "rate_limit", "ip_shuffle", "mav_port_hop", "web_port_hop", "mav_decoy",
+               "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
+QUAR_OUT = "TM_SRC_QUAR_OUT"                        # v3: quarantine also drops CC -> non-member traffic
 STATIC = {"rate_limit", "src_quarantine", "mav_decoy"}     # intensity = strictness, not a move period
 CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_decoy": ("nat",),
           "web_port_hop": ("nat", "filter"), "rate_limit": ("filter",), "src_quarantine": ("filter",)}
 
 
 class MultiMTD:
-    def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None):
+    def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False):
         self.im = InternalMTD()
         self.in_flight = in_flight
+        self.async_decoy = async_decoy                 # closed loop: do not hold the other mechanisms for ~1.4 s
+        self._decoy_thread = None
         self.active: Dict[str, float] = {}            # mechanism -> intensity
         self.next_move: Dict[str, float] = {}
         self.param: Dict[str, object] = {}
@@ -71,6 +81,9 @@ class MultiMTD:
                 if ns(CC, f"iptables -t {t} -L {ch} -n", check=False).returncode != 0:
                     ns(CC, f"iptables -t {t} -N {ch}")
                     ns(CC, f"iptables -t {t} -A {hooks[t]} -j {ch}")
+        if HARNESS_V3 and ns(CC, f"iptables -L {QUAR_OUT} -n", check=False).returncode != 0:
+            ns(CC, f"iptables -N {QUAR_OUT}")
+            ns(CC, f"iptables -A OUTPUT -j {QUAR_OUT}")
         # order matters for nat: decoy (old port -> decoy) must see packets before port-hop REDIRECTs;
         # both only match their own ports, so the order of the jump rules is irrelevant otherwise.
         dev = ns(CC, f"ip -o -4 addr show", check=False).stdout
@@ -81,6 +94,8 @@ class MultiMTD:
     def _flush(self, mech):
         for t in CHAINS.get(mech, ()):
             ns(CC, f"iptables -t {t} -F {self._chain(mech)}", check=False)
+        if mech == "src_quarantine":
+            ns(CC, f"iptables -F {QUAR_OUT}", check=False)
 
     def _rec(self, mech, what, **kw):
         e = {"t": time.time(), "mech": mech, "what": what, **kw}
@@ -122,16 +137,23 @@ class MultiMTD:
             self.param[mech] = port
             return self._rec(mech, "move", port=port, apply_s=round(time.time() - t0, 3))
         if mech == "mav_decoy":
-            if not self.param.get(mech):
-                self.im._start_decoy()
-                self.im.state["decoy"] = True
-            self._flush(mech)
-            # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
-            for src in ALLOW:
-                ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
-            ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
-            self.param[mech] = DECOY
-            return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
+            def start():
+                if not self.param.get(mech):
+                    self.im._start_decoy()
+                    self.im.state["decoy"] = True
+                self._flush(mech)
+                # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
+                for src in ALLOW:
+                    ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
+                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
+                self.param[mech] = DECOY
+                return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
+            if self.async_decoy and not self.param.get(mech):
+                # redirect installed once the decoy listens (logged then, with its own time stamp)
+                self._decoy_thread = threading.Thread(target=start, daemon=True)
+                self._decoy_thread.start()
+                return {"t": t0, "mech": mech, "what": "starting"}
+            return start()
         if mech == "rate_limit":
             # stronger a -> lower allowed rate (new TCP connections / s and packets / s per source)
             conn = max(1, int(round(10 * (1.5 - a))))
@@ -148,6 +170,11 @@ class MultiMTD:
             self._flush(mech)
             self._allow_rules(ch, "")
             ns(CC, f"iptables -A {ch} -j DROP")
+            if HARNESS_V3:                             # both directions: no reply / retransmission to a non-member
+                for d in ALLOW:
+                    ns(CC, f"iptables -A {QUAR_OUT} -d {d} -j RETURN")
+                ns(CC, f"iptables -A {QUAR_OUT} -o lo -j RETURN")
+                ns(CC, f"iptables -A {QUAR_OUT} -j DROP")
             self.param[mech] = "allow-list only"
             return self._rec(mech, "set", apply_s=round(time.time() - t0, 3))
         if mech == "fc_stream_div":
@@ -164,6 +191,9 @@ class MultiMTD:
 
     def _revert(self, mech):
         t0 = time.time()
+        if mech == "mav_decoy" and self._decoy_thread is not None:
+            self._decoy_thread.join(timeout=30)        # a decoy still starting would re-install its redirect
+            self._decoy_thread = None
         self._flush(mech)
         if mech == "ip_shuffle" and self.param.get(mech):
             ns(CC, f"ip addr del {self.param[mech]}/24 dev {self.cc_dev}", check=False)
@@ -185,8 +215,8 @@ class MultiMTD:
     def step(self, a) -> Dict[str, float]:
         """Apply action vector a (len M, values in [0,1]).  Returns the active set {mech: intensity}."""
         now = time.time()
-        for i, mech in enumerate(MECHS):
-            ai = float(a[i])
+        for mech in APPLY_ORDER:
+            ai = float(a[MECHS.index(mech)])
             on = mech in self.active
             if (not on and ai > ON) or (on and ai > OFF):
                 if mech in STATIC:
@@ -204,14 +234,18 @@ class MultiMTD:
                 self._revert(mech)
                 self.active.pop(mech)
                 self.next_move.pop(mech, None)
-        return dict(self.active)
+        return {m: self.active[m] for m in MECHS if m in self.active}
 
     def revert_all(self):
+        if self._decoy_thread is not None:
+            self._decoy_thread.join(timeout=30)
+            self._decoy_thread = None
         for mech in list(self.active):
             self._revert(mech)
         self.active.clear()
         for mech in CHAINS:
             self._flush(mech)
+        ns(CC, f"iptables -F {QUAR_OUT}", check=False)       # harmless when the chain does not exist (v1/v2)
         sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
         dev = ns(CC, "ip -o -4 addr show", check=False).stdout
         for line in dev.splitlines():                          # stale alias IPs from an aborted run

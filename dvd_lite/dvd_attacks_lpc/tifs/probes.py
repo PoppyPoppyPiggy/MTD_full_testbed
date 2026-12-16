@@ -18,17 +18,21 @@ import json,sys
 from scapy.all import sniff, Raw, get_if_list
 from pymavlink.dialects.v20 import ardupilotmega as mavd
 p=mavd.MAVLink(None); p.robust_parsing=True
-st={"last":None,"gaps":[],"n":0}
+st={"last":None,"gaps":[],"n":0,"forged_batt":0,"forged_t":[]}
 def cb(pkt):
     if Raw not in pkt: return
     for m in p.parse_buffer(bytes(pkt[Raw].load)) or []:
+        # battery_spoof signature (attack_lib.battery_spoof): SYS_STATUS load 500, 9.5 V, 3 % remaining
+        if m.get_type()=="SYS_STATUS" and m.load==500 and m.voltage_battery==9500 and m.battery_remaining==3:
+            st["forged_batt"]+=1
+            if len(st["forged_t"])<50: st["forged_t"].append(float(pkt.time))
         if m.get_type()=="HEARTBEAT" and m.get_srcSystem()==1 and m.get_srcComponent()==1:
             now=float(pkt.time); st["n"]+=1
             if st["last"] is not None: st["gaps"].append((st["last"],now-st["last"]))
             st["last"]=now
 sniff(iface=[i for i in get_if_list() if i != "lo"], filter="udp dst port %d", prn=cb, store=False,
       timeout=float(sys.argv[1]))
-print(json.dumps({"n":st["n"],"gaps":st["gaps"]}))
+print(json.dumps({"n":st["n"],"gaps":st["gaps"],"forged_batt":st["forged_batt"],"forged_t":st["forged_t"]}))
 ''' % GCS_UDP_PORT
 
 

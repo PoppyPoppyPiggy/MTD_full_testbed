@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import CC_IP, EFFECT_MATRIX, MAV_PORT, MECHS, WEB_PORT, WIFI_MECHS  # noqa: E402
+from tifs.config import CC_IP, EFFECT_MATRIX, HARNESS_V3, HARNESS_VERSION, MAV_PORT, MECHS, WEB_PORT, WIFI_MECHS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor, legit_probe, max_gap_since  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE, TECHNIQUES  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved as achieved  # noqa: E402
@@ -78,6 +78,8 @@ def one(mm: MultiMTD, spec, tech, ctx):
         after = fc_state()
         gt = {"fc_before": gt_before, "fc_after": after, "vehicle_changed": state_changed(gt_before, after)}
     mon.join()
+    if HARNESS_V3 and gt is not None and tech == "battery_spoof":
+        gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
     mm.revert_all()
     return {"mech": spec, "level": level, "tech": tech, "context": ctx, "active": active, "applied": applied,
             "attack_rc": rc, "attack_timeout": timed_out, "status": status, "elapsed_s": elapsed, "attacker_log": log, "ground_truth": gt, "deceived": deceived,
@@ -129,7 +131,7 @@ def main():
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()
         row = one(mm, spec, tech, ctx)
-        row.update(rep=k, prepare=prep, t=time.time(), **(extra or {}))
+        row.update(rep=k, prepare=prep, t=time.time(), harness_version=HARNESS_VERSION, **(extra or {}))
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
         return row

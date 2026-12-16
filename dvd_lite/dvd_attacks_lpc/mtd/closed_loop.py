@@ -34,7 +34,7 @@ from scapy.all import PcapReader
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal")]
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, LEVELS, MECHS  # noqa: E402
+from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, HARNESS_VERSION, LEVELS, MECHS  # noqa: E402
 from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
@@ -44,6 +44,8 @@ from train_eval_scenario import flow_features  # noqa: E402
 
 
 GRACE_S = 0.4                       # wait this long after a window closes before deciding on it
+BENIGN_S = 20.0                     # pre-attack benign period; the policy already decides during it (harness >= v2)
+HOLD = Path("/home/user/tifs/closed_loop.hold")   # while this file exists a new closed-loop run waits to start
 
 
 class LiveCTI:
@@ -138,9 +140,10 @@ def run(a):
     rdir.mkdir(parents=True, exist_ok=True)
     meta = {"run_id": rid, "kind": "closed_loop", "scenario": a.scenario, "objective": SCENARIOS[a.scenario]["objective"],
             "context": a.context, "policy": a.policy, "ppo_file": a.ppo, "path": SCENARIOS[a.scenario]["steps"],
-            "path_str": ">".join(SCENARIOS[a.scenario]["steps"]), "attack": "campaign", "steps": [], "mtd_log": []}
+            "path_str": ">".join(SCENARIOS[a.scenario]["steps"]), "attack": "campaign", "steps": [], "mtd_log": [],
+            "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S}
     meta["prepare"] = prepare(a.context)
-    mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl")
+    mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True)
     mm.revert_all()
     cti = LiveCTI(a.model)
     pol = None
@@ -160,10 +163,11 @@ def run(a):
                 "wifi", stop_evt, meta["capture_events"]))]
     for c in caps:
         c.start()
-    time.sleep(20)                                         # pre-attack benign period
+    # the attacker starts BENIGN_S after the capture; the decision loop runs from the start (v1 slept through the
+    # benign period, so even static_all came into force only after the attack had begun)
     done = threading.Event()
     att = threading.Thread(target=attacker_thread, args=(a.scenario, random.Random(a.seed + 7), meta, done))
-    att.start()
+    t_attack = t0 + BENIGN_S
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
     report = (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json"
@@ -173,6 +177,9 @@ def run(a):
     try:
         while True:
             now = time.time()
+            if not att.is_alive() and not done.is_set() and now >= t_attack:
+                meta["t_attacker_thread_start"] = now
+                att.start()
             w_last = int(now - t0 - GRACE_S) - 1           # last 1 s window closed >= GRACE_S ago (packets in flight)
             if w_last >= w_done:
                 with lock:
@@ -208,7 +215,10 @@ def run(a):
                     "level_chosen": dict(zip(MECHS, np.round(pr, 3).tolist())),
                     "level_probs": None if lv_probs is None else
                     {m: dict(zip(map(str, LEVELS), np.round(p, 3).tolist())) for m, p in zip(MECHS, lv_probs)},
-                    "applied": applied})
+                    "applied": applied,
+                    # absolute times: decision taken / every synchronous change of this step in force (the decoy,
+                    # started asynchronously, logs its own time in mtd_actions)
+                    "t_decision": t_step, "t_in_force": t_step + step_ms / 1000})
                 w_done = w_last + 1
             if done.is_set() and post_until is None:
                 post_until = time.time() + 15
@@ -220,7 +230,8 @@ def run(a):
         raise
     finally:
         mm.revert_all()                                    # first: never leave mechanisms on while waiting
-        att.join(timeout=600)
+        if att.is_alive() or done.is_set():
+            att.join(timeout=600)
         meta["attacker_alive_at_end"] = att.is_alive()
         stop_evt.set()
         stop(procs)
@@ -247,6 +258,9 @@ def main():
     ap.add_argument("--rep", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    while HOLD.exists():                                   # e.g. harness fixes / re-measurements in progress
+        print(f"{time.strftime('%H:%M:%S')} waiting: {HOLD} exists", flush=True)
+        time.sleep(60)
     sh(f"docker cp {ROOT / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
     m = run(a)
     on = sum(len(e["applied"]) for e in m["mtd_log"]) / max(1, len(m["mtd_log"]))

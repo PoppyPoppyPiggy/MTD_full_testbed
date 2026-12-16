@@ -30,6 +30,20 @@ MAV_PORT, WEB_PORT, DECOY_PORT = 5760, 3000, 5770
 GCS_UDP_PORT = 14550                           # router -> GCS (MAVProxy) telemetry
 ALLOW_LIST = [FC_IP, GCS_IP, SIM_IP, WIFI_SUBNET, "127.0.0.0/8"]   # legitimate system members
 
+# ----------------------------------------------------------------------------- harness version
+# v1: closed loop as run for repetition 0 (no decision in the benign period; mechanisms applied in MECHS order)
+# v2: closed loop decides from the start of the benign period; mechanisms applied quarantine / rate limit first, decoy
+#     started without blocking the others; time each decision is in force is logged
+# v3: v2 + quarantine in both directions, ip_shuffle also covers SSH (22), the Wi-Fi subnet is no longer allow-listed
+#     as a whole (only the GCS and CC Wi-Fi addresses), battery_spoof scored by forged frames seen at the GCS.
+#     Enabled for the whole testbed by the flag file below, so measurements in progress are never switched mid-run.
+HARNESS_V3_FLAG = HOME / "harness_v3.enabled"
+HARNESS_V3 = HARNESS_V3_FLAG.exists()
+HARNESS_VERSION = "v3" if HARNESS_V3 else "v2"
+if HARNESS_V3:
+    ALLOW_LIST = [FC_IP, GCS_IP, SIM_IP, GCS_WIFI_IP, CC_WIFI_IP, "127.0.0.0/8"]
+SSH_PORT = 22
+
 # ----------------------------------------------------------------------------- safety constants (sourced)
 FS_GCS_TIMEOUT_S = 5.0     # ArduPilot FS_GCS_TIMEOUT default (ardupilot.org Copter parameter docs)
 HEARTBEAT_HZ = 1.0         # MAVLink HEARTBEAT nominal rate (MAVLink common message set)

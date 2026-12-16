@@ -14,7 +14,8 @@ import time
 from typing import Dict, List, Optional
 
 from .attacks.success import STATE_VISIBLE, achieved  # noqa: F401  (STATE_VISIBLE re-exported)
-from .probes import decoy_lines
+from .config import HARNESS_V3
+from .probes import decoy_lines, gcs_heartbeat_monitor
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
 from .testbed import fc_state, learned_endpoints, parse_events, run_attack, sh, state_changed
@@ -47,6 +48,9 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
         before = fc_state() if tech in CHANGES_VEHICLE else None
+        mon, store = None, {}
+        if HARNESS_V3 and tech == "battery_spoof":        # did the forged battery frames reach the operator?
+            mon = gcs_heartbeat_monitor(dur + 10, store)
         d0 = decoy_lines()
         t_s = time.time()
         timed_out = False
@@ -72,6 +76,9 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
         if before is not None:
             after = fc_state()
             gt = {"fc_before": before, "fc_after": after, "vehicle_changed": state_changed(before, after)}
+            if mon is not None:
+                mon.join()
+                gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
             st["ground_truth"] = gt
         st["deceived"] = decoy_lines() > d0
         st["achieved"] = step_achieved(tech, st["attacker_log"], gt, st["deceived"])
