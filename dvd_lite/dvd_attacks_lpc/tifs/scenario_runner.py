@@ -39,11 +39,29 @@ def attack_status(rc, timed_out: bool, log: Dict) -> str:
     return "ok"
 
 
-def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: List[str] = None) -> None:
+def learned_wifi_endpoints(log: Dict, known: Dict) -> Dict:
+    """Wi-Fi attacker: the CC is 192.168.13.1; under harness-v3 ip_shuffle its services move to an alias in
+    192.168.13.150-199 (allow-listed members keep the published address).  Same rule as learned_endpoints."""
+    from .config import CC_WIFI_IP, MAV_PORT, WEB_PORT
+    known = dict(known)
+    for host, ports in (log.get("open_ports") or {}).items():
+        if host != CC_WIFI_IP and not (host.startswith("192.168.13.") and 150 <= int(host.rsplit(".", 1)[1]) <= 199):
+            continue
+        if MAV_PORT in ports:
+            known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"
+        if WEB_PORT in ports:
+            known["ATT_WEB"] = f"http://{host}:{WEB_PORT}/login"
+    return known
+
+
+def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: List[str] = None,
+              wifi: Optional[Dict] = None) -> None:
     """Appends one record per step to steps_out as it finishes (so a concurrent reader sees progress).
-    scenario: a fixed scenario name (tifs/scenarios.py) or a technique sequence (tifs/flow_graph.py)."""
+    scenario: a fixed scenario name (tifs/scenarios.py) or a technique sequence (tifs/flow_graph.py).
+    wifi: attacker on the drone Wi-Fi ({"endpoints": wifi_attacker.endpoints(), "recon_env": "-e ATT_RECON_..."}):
+    starts from the CC's Wi-Fi endpoints and scans the Wi-Fi segment."""
     steps = SCENARIOS[scenario]["steps"] if isinstance(scenario, str) else list(scenario)
-    known: Dict = {}
+    known: Dict = dict(wifi["endpoints"]) if wifi else {}
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
@@ -55,7 +73,10 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
         t_s = time.time()
         timed_out = False
         try:
-            r = run_attack(tech, dur, rate, known, extra_env="-e ATT_WORDLIST=dvd")
+            env = "-e ATT_WORDLIST=dvd"
+            if wifi and tech == "recon_scan":
+                env += " " + wifi["recon_env"]
+            r = run_attack(tech, dur, rate, known, extra_env=env)
             rc, out = r.returncode, r.stdout
         except subprocess.TimeoutExpired as e:
             timed_out, rc = True, None
@@ -84,9 +105,17 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
                     gt["c2_gap_attack_s"] = max_gap_since(store.get("gcs"), t_s)
             st["ground_truth"] = gt
         st["deceived"] = decoy_lines() > d0
-        st["achieved"] = step_achieved(tech, st["attacker_log"], gt, st["deceived"])
+        alog = st["attacker_log"]
+        if wifi and tech == "recon_scan" and isinstance(alog.get("open_ports"), dict):
+            # scored like the wired recon: open ports on the CC (its Wi-Fi address or a v3 alias)
+            from .config import CC_IP, CC_WIFI_IP
+            op = alog["open_ports"]
+            found = op.get(CC_WIFI_IP) or next((v for k, v in op.items() if k.startswith("192.168.13.")
+                                                and 150 <= int(k.rsplit(".", 1)[1]) <= 199 and v), None)
+            alog = dict(alog, open_ports={CC_IP: found or []})
+        st["achieved"] = step_achieved(tech, alog, gt, st["deceived"])
         if tech == "recon_scan":
-            known = learned_endpoints(st["attacker_log"], known)
+            known = (learned_wifi_endpoints if wifi else learned_endpoints)(st["attacker_log"], known)
         if i < len(steps) - 1:
             st["dwell_after"] = round(rng.uniform(5, 20), 1)
         steps_out.append(st)

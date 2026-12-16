@@ -118,9 +118,9 @@ def live_capture(fz, lock, cmd, cap, stop_evt, events=None):
         p.terminate()
 
 
-def attacker_thread(scen, rng, meta, done_evt):
+def attacker_thread(scen, rng, meta, done_evt, wifi=None):
     try:
-        run_steps(scen, rng, meta["steps"])
+        run_steps(scen, rng, meta["steps"], wifi=wifi)
     except Exception as e:                       # a failed attacker must not look like a defended run
         meta["attacker_error"] = repr(e)
     finally:
@@ -142,7 +142,7 @@ def level_mask(flight: bool, report: Path) -> np.ndarray:
 
 def run(a):
     rng = random.Random(a.seed)
-    tag = f"{a.scenario}_{a.context}_{a.policy}_r{a.rep}"
+    tag = f"{a.scenario}_{a.context}_{a.policy}{'_wifi' if a.wifi_attacker_ip else ''}_r{a.rep}"
     rid = f"{time.strftime('%Y%m%dT%H%M%S')}_{tag}"
     rdir = OUT / rid
     rdir.mkdir(parents=True, exist_ok=True)
@@ -151,6 +151,24 @@ def run(a):
             "path_str": ">".join(SCENARIOS[a.scenario]["steps"]), "attack": "campaign", "steps": [], "mtd_log": [],
             "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S}
     meta["prepare"] = prepare(a.context)
+    wifi = None
+    if a.wifi_attacker_ip:
+        # attacker on the drone Wi-Fi with the cracked PSK, on an address the CC allow-lists (TIFS_EXTRA_ALLOW):
+        # the "allow-listed unidentified device" condition of mtd_internal/measure_wifi_path.py
+        from tifs import wifi_attacker as wa
+        from tifs.config import CC_WIFI_IP, EXTRA_ALLOW
+        if a.wifi_attacker_ip not in EXTRA_ALLOW:
+            raise SystemExit(f"--wifi-attacker-ip {a.wifi_attacker_ip} must be in TIFS_EXTRA_ALLOW ({EXTRA_ALLOW})")
+        j = wa.join(ip=a.wifi_attacker_ip)
+        meta["wifi_attacker"] = {"ip": a.wifi_attacker_ip, "join": j, "extra_allow": EXTRA_ALLOW}
+        if not j["associated"] or not j["ping_replies"]:
+            meta["error"] = "wifi attacker could not join"
+            meta["valid_run"] = False
+            (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
+            wa.leave()
+            raise SystemExit("wifi attacker could not join")
+        wifi = {"endpoints": wa.endpoints(),
+                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}"}
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True)
     mm.revert_all()
     if a.cti == "hier":                  # 40-flow hierarchical TCN (cti/live_cti_hier.py); needs torch (.venv_gpu)
@@ -179,7 +197,7 @@ def run(a):
     # the attacker starts BENIGN_S after the capture; the decision loop runs from the start (v1 slept through the
     # benign period, so even static_all came into force only after the attack had begun)
     done = threading.Event()
-    att = threading.Thread(target=attacker_thread, args=(a.scenario, random.Random(a.seed + 7), meta, done))
+    att = threading.Thread(target=attacker_thread, args=(a.scenario, random.Random(a.seed + 7), meta, done, wifi))
     t_attack = t0 + BENIGN_S
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
@@ -261,6 +279,10 @@ def run(a):
         if att.is_alive() or done.is_set():
             att.join(timeout=600)
         meta["attacker_alive_at_end"] = att.is_alive()
+        if wifi:
+            from tifs import wifi_attacker as wa
+            meta["wifi_attacker"]["assoc_at_end"] = wa.status()
+            wa.leave()
         stop_evt.set()
         stop(procs)
         meta["t_capture_end"] = time.time()
@@ -286,6 +308,8 @@ def main():
                     help="rf = cti_model.pkl (v1 runs); hier = hierarchical TCN, run with the .venv_gpu python")
     ap.add_argument("--cti-dir", default="/home/user/tifs/results/cti_live")
     ap.add_argument("--ppo", default="")
+    ap.add_argument("--wifi-attacker-ip", default="",
+                    help="run the attacker over the drone Wi-Fi from this address (must be in TIFS_EXTRA_ALLOW)")
     ap.add_argument("--rep", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
