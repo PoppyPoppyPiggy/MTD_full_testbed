@@ -160,6 +160,7 @@ class TraceEnv:
     def __init__(self, pred, S, base, U, gap, rediscover_s=None, seed=0):
         self.rng = random.Random(seed)
         self.S, self.base, self.U, self.gap, self.h = S, base, U, gap, rediscover_s
+        self.stop_rule = "first_contact"
         self.pt = sorted(c for c in pred if c.startswith("pt_"))
         self.ps = sorted(c for c in pred if c.startswith("ps_"))
         self.pn = sorted(c for c in pred if c.startswith("pn_"))
@@ -223,10 +224,15 @@ class TraceEnv:
         self.t += 1                                        # the action acts on the NEXT window
         tech, k = self._lab[self.t], int(self._ks[self.t])
         if tech != "benign" and k >= 0:
-            if k not in self.alive:
+            first = k not in self.alive
+            if first:
                 self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)
                 self.drawn[k] = np.zeros(M)
-            for i in np.flatnonzero(lv > 0):
+            # stop_rule "first_contact" (default since 2026-12-17): only mechanisms in force at the step's first attack
+            # window count, as measured (the effect matrix applies a mechanism before the technique starts).
+            # "any_window" (earlier runs) credits a mechanism switched on for one window anywhere in the step with
+            # its full stop probability, which a policy that flickers mechanisms can exploit.
+            for i in (np.flatnonzero(lv > 0) if first or self.stop_rule == "any_window" else []):
                 p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
                 p0 = self.drawn[k][i]
                 if p > p0:
@@ -420,6 +426,8 @@ def main():
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
                     help="A1: TraceEnv scripted attacker; A2: branch-switching attacker of mtd/attacker_env.py")
     ap.add_argument("--attack-budget-s", type=float, default=600.0, help="A2 only")
+    ap.add_argument("--stop-rule", default="first_contact", choices=["first_contact", "any_window"],
+                    help="which windows of a step can stop it (A1 trace env): the first attack window only, or any")
     ap.add_argument("--scenarios", default="", help="comma-separated scenarios to keep (e.g. the ones measured "
                                                    "over the Wi-Fi path)")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
@@ -461,6 +469,8 @@ def main():
     else:
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
+    env.stop_rule = x.stop_rule
+    h_src["stop_rule"] = x.stop_rule
     env.exclude = set(m for m in x.exclude.split(",") if m)
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     h_src["excluded_mechanisms"] = sorted(env.exclude)
