@@ -921,7 +921,9 @@ def gallery(out: Path, copy_dir: Path = None):
         ov = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ov)
         frag = ov.fragment(embed=True)
-        status = f"<style>{ov.CSS}</style><div class='ov'>{ov.status_line()}</div>"
+        status = (f"<style>{ov.CSS}</style><div class='ov'>{ov.status_line()}<p><b><a href='dashboard.html'>"
+                  f"Interactive dashboard</a></b> (validity board, attack graph, run timelines, reviewer responses, "
+                  f"before / after) · <a href='live.html'>live</a></p></div>")
         latest = f"<h1 id='latest'>Latest results (overnight 16 -> 17 Dec, screen figures)</h1>{frag}"
     except Exception as e:  # noqa: BLE001
         status, latest = "", f"<p class='pending'>overnight view failed: {html.escape(repr(e))}</p>"

@@ -1,0 +1,1066 @@
+{
+ "reviewers": [
+  {
+   "id": "R1#1",
+   "title": "Open loop: CTI not in the decision loop",
+   "concern": "Policy was evaluated open-loop; CTI output did not drive the MTD.",
+   "response": "Closed-loop PPO with the live hierarchical CTI output in its state, on the testbed (wired and Wi-Fi attacker).",
+   "status": "run",
+   "result": "",
+   "evidence": [
+    {
+     "what": "closed loop r97-101 defended arms",
+     "validity": "invalid",
+     "note": "attacker alias artefact, fixed in 820bc38"
+    },
+    {
+     "what": "closed loop r121-123 (q406)",
+     "validity": "running",
+     "note": "queued after v3b primary report"
+    },
+    {
+     "what": "results/cti_live/consistency_check.txt",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/cti_live_pooled/eval_wifi_r92.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/budget_sweep_fc/report/sim_table.csv",
+     "validity": "invalid",
+     "note": ""
+    },
+    {
+     "what": "results/net_metrics_closed_loop.json",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "e11d7e3",
+    "c5b1572",
+    "01d770d",
+    "8fd0d3e",
+    "ee87c4f",
+    "0f26ddb",
+    "e01ba8d"
+   ],
+   "figures": [
+    "figures_ieee/fig_mtd_raster.png",
+    "budget_sweep_fc/report/fig_budget_breach_R.png",
+    "budget_sweep_fc/report/fig_budget_resource_outcome.png"
+   ],
+   "mismatch": "Closed-loop summary figure is 'pending' in captions.json; closed loop n=1-3 per cell; CTI was blind to Wi-Fi path until pooled features"
+  },
+  {
+   "id": "R1#2",
+   "title": "Constants and probabilities unjustified",
+   "concern": "Attack/defence probabilities and weights were assumed.",
+   "response": "Measured effect matrix (mechanism × technique, ×5 reps, 0/120 cells differ), timing-race model (161/171 steps agree), recon time h from runs.",
+   "status": "done",
+   "result": "Timing model 161/171 steps; effect matrix reproducible across 5 reps.",
+   "evidence": [
+    {
+     "what": "results/weight_validity.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_effect_matrix_r5.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_resource_costs.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_timing/timing_model.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/recon_versions/h_recon_v2.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/dvd_flight_timeline_20261215.jsonl",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "d933f4a",
+    "8654c1d",
+    "d4e7c5d",
+    "74a4dca",
+    "ac32179",
+    "f0cb803",
+    "c0b89fe"
+   ],
+   "figures": [
+    "figures_ieee/fig_eff_cells.png",
+    "figures_ieee/fig_eff_consistency.png",
+    "figures_ieee/fig_eff_strength.png",
+    "mtd_timing/report/fig_timing_model.png"
+   ],
+   "mismatch": "'94%, 171 steps' matches (161/171 in timing_model.json validation_closed_loop); phase-averaged bin 0.75-0.99 pred 0.87 vs obs 0.69 (n 26)"
+  },
+  {
+   "id": "R1#3",
+   "title": "RL vs baselines; value of RL + CTI unclear",
+   "concern": "Gap to simple baselines and the benefit of RL with CTI not shown.",
+   "response": "PPO-Lagrangian vs best budget-feasible static / threshold / all-max at budgets 0.25-1.0; paired McNemar + bootstrap CI; sweep v3b pre-registered.",
+   "status": "run",
+   "result": "Corrected simulator so far: PPO not better than best static (old sweeps invalid). v3b running; closed loop r121-123 queued.",
+   "evidence": [
+    {
+     "what": "budget 0.5 PPO stopped 4/4 (closed loop r97-100, defended arms)",
+     "validity": "invalid",
+     "note": "attacker alias artefact, fixed in 820bc38"
+    },
+    {
+     "what": "ip_shuffle 0.75 alone: breach 0 at cost 0 (sweep v3)",
+     "validity": "invalid",
+     "note": "attacker alias artefact, fixed in 820bc38"
+    },
+    {
+     "what": "results/budget_sweep_v3",
+     "validity": "invalid",
+     "note": "withdrawn; replaced by v3b"
+    },
+    {
+     "what": "key closed loop r101",
+     "validity": "invalid",
+     "note": "attacker alias artefact, fixed in 820bc38"
+    },
+    {
+     "what": "results/budget_sweep_v3b",
+     "validity": "running",
+     "note": "pre-registered; primary = flight"
+    },
+    {
+     "what": "results/budget_sweep_fc_fix",
+     "validity": "exploratory",
+     "note": ""
+    },
+    {
+     "what": "results/multi_mtd_pooled_h86_wifi_member_s10_firstcontact",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/attacker_compare/attacker_compare.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/budget_sweep_fc/report/sim_table.csv",
+     "validity": "invalid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "020a18f",
+    "3cc1867",
+    "df3c2f8",
+    "754dc55",
+    "8f0504d",
+    "51d7e84",
+    "8440f53"
+   ],
+   "figures": [
+    "figures_ieee/fig_ppo_breach.png",
+    "figures_ieee/fig_attacker_profiles.png",
+    "budget_sweep_fc/report/fig_budget_breach_R.png"
+   ],
+   "mismatch": "Corrected sim: PPO not better than best static (sweep v3 criterion not met, then withdrawn); v3b has no report yet; fig_attacker_profiles: all significant diffs favour static"
+  },
+  {
+   "id": "R1#4",
+   "title": "CTI accuracy and label definition",
+   "concern": "Reported 0.71 macro-F1 / 0.74 accuracy mislabelled; label definition unclear.",
+   "response": "Measured runs on 40 flows (148 runs), hierarchical causal TCN, calibration on measured runs (ECE 0.057), n-gram baseline, leakage fixed.",
+   "status": "done",
+   "result": "40-flow identification after the full chain 0.89 (iso); ECE 0.175 → 0.057; Wi-Fi-path detection 0.118 → 0.638 (n 152 windows).",
+   "evidence": [
+    {
+     "what": "results/flow40_eval_v2/report.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/flow40_diag/diagnosis.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/cti_scenario_eval/scenario_eval_report.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/flow40_eval_real/flow40_report.json",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "224c232",
+    "277faf8",
+    "ad0ca08",
+    "64b0220",
+    "e11d7e3",
+    "ee87c4f"
+   ],
+   "figures": [
+    "figures_ieee/fig_ident_models.png",
+    "figures_ieee/fig_model_comparison.png",
+    "figures_ieee/fig_diag_reliability.png",
+    "figures_ieee/fig_diag_factors.png",
+    "figures_ieee/fig_diag_alt.png",
+    "figures_ieee/fig_diag_shift.png",
+    "figures_ieee/fig_flow_tree.png"
+   ],
+   "mismatch": "ECE 0.057 matches (tcn_hier isotonic, n=15); flow window accuracy only 0.340; paper macro-F1 0.71 not reproducible from code"
+  },
+  {
+   "id": "R1#5",
+   "title": "Reward design (B_mtd bonus, -800/+500)",
+   "concern": "Hand-tuned reward with bonus terms; weights arbitrary.",
+   "response": "CMDP with per-resource budgets solved by PPO-Lagrangian; use price p = 0.05 with sensitivity 0 / 0.1.",
+   "status": "run",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/reward_decomposition.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/reward_sweep.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/reward_sweep_baselines.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/weight_validity.json",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "993b185",
+    "8654c1d",
+    "d933f4a",
+    "754dc55",
+    "8f0504d"
+   ],
+   "figures": [
+    "budget_sweep_fc/report/fig_budget_breach_R.png",
+    "figures_ieee/fig_ppo_breach.png"
+   ],
+   "mismatch": "No dedicated reward-sweep figure in figures_ieee (notebook section 6 only)"
+  },
+  {
+   "id": "R1#6",
+   "title": "Attacker realism (scripted)",
+   "concern": "Scripted attacker with fixed probabilities.",
+   "response": "Attacker standing (allow-listed member / outsider / GCS spoof), full-scan recon, observation delay of a PSK holder (measurement running), A1/A2/A3 reactive profiles.",
+   "status": "run",
+   "result": "Best static breach (flight, simulator smoke): member 0.28, observe 10 s 0.76, observe 1 s 1.0 — observation delay decides the result.",
+   "evidence": [
+    {
+     "what": "results/mtd_observe/observe_delay.json",
+     "validity": "running",
+     "note": "full measurement 1.0/0.75/0.5 levels in progress"
+    },
+    {
+     "what": "results/attacker_compare/attacker_compare.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_countermoves.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_wifi_path/wifi_path_v3_allowdev.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_wifi_path/wifi_path_v2.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/recon_versions/h_recon_v2.json",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "767ec37",
+    "277faf8",
+    "8440f53",
+    "5370f96",
+    "5885a64",
+    "9886ec1",
+    "8fd0d3e",
+    "f0cb803",
+    "820bc38",
+    "32df559"
+   ],
+   "figures": [
+    "figures_ieee/fig_attacker_profiles.png",
+    "figures_ieee/fig_countermoves.png",
+    "figures_ieee/fig_flow_tree.png"
+   ],
+   "mismatch": "Data is 40 flows (39 graph paths + SC7), 148 runs (SC1-7 x7, 33 flows x3), not strictly '39 x3'; observe_delay.json: 0 of 6 hops observed (parse_error), D not measured"
+  },
+  {
+   "id": "R1#7",
+   "title": "Resource cost and operational impact",
+   "concern": "Cost of MTD on the drone and the legitimate GCS not shown.",
+   "response": "C2 heartbeat gap vs FS_GCS_TIMEOUT 5 s as a hard mask, member-synchronised port hopping, flight mask for Wi-Fi mechanisms, latency/jitter/p95 probes; battery energy pending.",
+   "status": "run",
+   "result": "Member GCS fails 1/300 hop probes vs 300/300 for an uninformed client; C2 gap 1.01 s.",
+   "evidence": [
+    {
+     "what": "results/mtd_resource_costs.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_resource_costs_hop_member.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_resource_costs_hop_member_raw.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/net_metrics_closed_loop.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/analysis/resilience_metrics.csv",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "8654c1d",
+    "5376676",
+    "83b5aeb",
+    "ea8210d",
+    "bd95871",
+    "cfcbbfc"
+   ],
+   "figures": [
+    "figures_ieee/fig_resource_cost.png",
+    "figures_ieee/fig_link_ecdf.png",
+    "figures_ieee/fig_phase_p95.png",
+    "figures_ieee/fig_rtt_ecdf.png",
+    "figures_ieee/fig_resilience_curve.png",
+    "effect_analysis/eff_pareto.png"
+   ],
+   "mismatch": "Member 0/50 vs outsider 50/50 matches at 0.5/0.75 (1/50 member at 1.0); C2 gap < FS_GCS_TIMEOUT 5 s is a design mask, but DVD default FS_GCS_ENABLE=0 (audit 2.2)"
+  },
+  {
+   "id": "R2#1",
+   "title": "Novelty vs prior MTD / CTI work",
+   "concern": "Contribution relative to prior MTD and CTI work unclear.",
+   "response": "Related-work comparison table (writing).",
+   "status": "todo",
+   "result": "",
+   "evidence": [
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/LIT_MTD_WHAT_WHEN_HOW_AND_UAV_CTI.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/REWARD_REDESIGN.md",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "993b185",
+    "8654c1d",
+    "64b0220",
+    "74a4dca",
+    "ea8210d"
+   ],
+   "figures": [
+    "figures_ieee/fig_eff_pareto.png",
+    "figures_ieee/fig_resilience_curve.png"
+   ],
+   "mismatch": "Novelty claims (no MTD+CMDP, no UAV MTD resilience-curve paper) rest on literature search notes, some refs marked unverified"
+  },
+  {
+   "id": "R2#2",
+   "title": "Notation and formulation clarity",
+   "concern": "Formulation and notation hard to follow.",
+   "response": "POMDP / CMDP reformulation, competing-event kernel; material ready, not yet in the manuscript.",
+   "status": "prep",
+   "result": "",
+   "evidence": [
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/EVALUATION_METRICS.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/CONSTANTS_VALIDITY.md",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "8654c1d",
+    "993b185",
+    "8f0504d",
+    "74a4dca"
+   ],
+   "figures": [
+    "mtd_timing/report/fig_timing_model.png"
+   ],
+   "mismatch": ""
+  },
+  {
+   "id": "R2#3",
+   "title": "Presentation and figures",
+   "concern": "Figures hard to read.",
+   "response": "Figure revision (IEEE style, result-centred panels); manuscript figures not started (branch claude/project-thread-3fsivq).",
+   "status": "todo",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/figures_ieee/captions.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/figures_ieee/figures_gallery.html",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/tifs_report.html",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "01a7305",
+    "07bd756",
+    "0de623f",
+    "ac32179",
+    "fa34034"
+   ],
+   "figures": [
+    "figures_ieee/fig_flow_tree.png",
+    "figures_ieee/fig_model_comparison.png",
+    "figures_ieee/fig_eff_cells.png"
+   ],
+   "mismatch": "Two figures pending in captions.json (closed-loop outcome/R per policy; PPO vs reactive attacker)"
+  },
+  {
+   "id": "R2#4",
+   "title": "Statistics (seeds, CIs)",
+   "concern": "No seeds, confidence intervals or tests.",
+   "response": "10 seeds, pre-registered median seed, common random numbers, McNemar, bootstrap CI.",
+   "status": "prep",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/mtd_effect_matrix_r5.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/attacker_compare/attacker_compare.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/budget_sweep_fc_fix",
+     "validity": "exploratory",
+     "note": ""
+    },
+    {
+     "what": "results/flow40_eval_v2/report.md",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "3cc1867",
+    "8440f53",
+    "5370f96",
+    "d4e7c5d",
+    "8f0504d",
+    "6d3be87"
+   ],
+   "figures": [
+    "figures_ieee/fig_eff_consistency.png",
+    "figures_ieee/fig_attacker_profiles.png",
+    "figures_ieee/fig_model_comparison.png",
+    "figures_ieee/fig_phase_p95.png"
+   ],
+   "mismatch": "results/closed_loop_stats.json (Cochran Q/McNemar on closed loop) not found; mtd_effect_matrix_r5_ci.* not found"
+  },
+  {
+   "id": "R2#5",
+   "title": "Reproducibility",
+   "concern": "Pipeline and provenance not reproducible.",
+   "response": "provenance.py on every result, pipeline/01-10 scripts, schema-checked success definitions.",
+   "status": "prep",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/cti_live/tcn_hier_provenance.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/v11_verify.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/v10fix_summary.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/tifs_analysis.html",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/RECON_V1_AFFECTED.md",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "277faf8",
+    "83b5aeb",
+    "224c232",
+    "da95411",
+    "ad0ca08"
+   ],
+   "figures": [
+    "figures_ieee/fig_training.png"
+   ],
+   "mismatch": ""
+  },
+  {
+   "id": "R2#6",
+   "title": "Scalability / generalisation",
+   "concern": "Single small scenario set.",
+   "response": "40 flows (39 graph paths + SC7), Wi-Fi entry point, attacker-standing variants.",
+   "status": "prep",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/cti_path_shift/summary.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/cti_live_pooled/eval_wifi_r92.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/mtd_wifi_path/wifi_path_v3_allowdev.json",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "277faf8",
+    "ee87c4f",
+    "8fd0d3e",
+    "4fcb10b",
+    "9886ec1"
+   ],
+   "figures": [
+    "figures_ieee/fig_ident_models.png",
+    "figures_ieee/fig_flow_tree.png"
+   ],
+   "mismatch": "Single DVD testbed; Wi-Fi CTI test set small (2-8 runs); pooled CTI detects 63.8% of Wi-Fi attack windows vs 11.8% before"
+  },
+  {
+   "id": "R2#7",
+   "title": "Limitations / threats to validity",
+   "concern": "Limitations not discussed.",
+   "response": "List from the overnight log: simulator-testbed gap, A3 limited, withdrawn results, observation delay.",
+   "status": "run",
+   "result": "",
+   "evidence": [
+    {
+     "what": "results/RECON_V1_AFFECTED.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "results/recon_v1_closed_loop_runs.json",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/OVERNIGHT_LOG.md",
+     "validity": "valid",
+     "note": ""
+    },
+    {
+     "what": "dvd_lite/dvd_attacks_lpc/docs/ALGORITHM_REVIEW.md",
+     "validity": "valid",
+     "note": ""
+    }
+   ],
+   "commits": [
+    "6d3be87",
+    "820bc38",
+    "1ea461d",
+    "32df559",
+    "bbced8f",
+    "e04a3c9"
+   ],
+   "figures": [
+    "figures_ieee/fig_eff_noisy_or.png"
+   ],
+   "mismatch": "Open items: rep 97-101 defended arms invalid; v3b unfinished; observe delay unmeasured; ALGORITHM_REVIEW C7-C9, L10-L13 open"
+  }
+ ],
+ "changes": [
+  {
+   "id": "reward",
+   "topic": "Reward / objective",
+   "before": "Weighted sum r=r_surv+r_def-0.05C+B_mtd, terminal -800/+500 (paper 3.4.5); code v10 used 25*DES-50*breach-4*cost+... (different from paper)",
+   "before_src": "docs/REWARD_REDESIGN.md#1; ASSUMPTION_AUDIT 3.3; rl_environment_v10.py:132,1196-1222",
+   "after": "CMDP: sparse breach objective s.t. per-resource budgets B_k; PPO-Lagrangian dual ascent; c2_gap<5 s as hard mask; later fixed use price p and R-reward variant",
+   "after_commit": "993b185,8654c1d,754dc55,8f0504d",
+   "diff_metric": "mean action cost per episode at ~0 breach (reward_sweep, paper calibration)",
+   "before_value": 2.3,
+   "after_value": 0.053,
+   "unit": "action cost (episode mean)",
+   "diff_note": "S1 weighted sum: breach 0, cost 2.3-3.7 (9-14x Static 0.254) over 24 weight sets x3 seeds; CMDP d=1xStatic: breach 0.012, cost 0.053 (5 seeds)",
+   "reason": "Cost term = 0.03% of |return| (reward_decomposition.json); B_mtd 75x cost -> reward hacking; weights not identifiable; DES optimised directly",
+   "method": "CMDP / PPO-Lagrangian (Altman 1999; Ray et al. 2019; Stooke et al. 2020); PBRS tested (Ng et al. 1999)",
+   "reviewer": [
+    "R1#5",
+    "R1#7",
+    "R2#2"
+   ],
+   "better": "lower"
+  },
+  {
+   "id": "ppo_bugs",
+   "topic": "PPO implementation bugs",
+   "before": "Double tanh / log-prob mismatch, KL=mean(old-new) can be negative, scan counter blow-up, same seed every reset",
+   "before_src": "docs/V11_CHANGES.md#2-3; rl_train_v10.py:197,213,380",
+   "after": "Squashed-Gaussian log-prob with Jacobian, k3 KL with early stop, bounded scan model, per-episode seeds, stratified fixed eval set",
+   "after_commit": "da95411",
+   "diff_metric": "PPO ratio mean at first update (epoch 0)",
+   "before_value": 2.28,
+   "after_value": 1.0002,
+   "unit": "ratio",
+   "diff_note": "approx KL -0.589 -> 0.013; max |step reward| 1.46e8 -> 504 (results/v11_verify.json, seed 0)",
+   "reason": "Policy-gradient ratio broken (76% outside clip); reward scale exploded; eval levels [3,3,4,0,...] confounded",
+   "method": "PPO (Schulman 2017) with correct tanh-Gaussian likelihood; Henderson et al. 2018 seeding",
+   "reviewer": [
+    "R1#3",
+    "R2#5"
+   ],
+   "better": null
+  },
+  {
+   "id": "state",
+   "topic": "Policy state: simulated CTI -> trained CTI output",
+   "before": "state[5] CTI threat = rule thresholds + random draws x balanced_acc (seeker_agent_v09); RL vs RL+CTI indistinguishable",
+   "before_src": "ASSUMPTION_AUDIT 3.4; V11_CHANGES#4-5",
+   "after": "PPO observes out-of-fold hierarchical-TCN probabilities (ppo_pred_hier.csv, 148 runs); same model live in closed loop (--cti hier); obs layout check",
+   "after_commit": "e11d7e3,01d770d,ee87c4f,cff6a30",
+   "diff_metric": "breach RL+CTI vs RL w/o CTI (v11 sim)",
+   "before_value": 0.0,
+   "after_value": null,
+   "unit": "breach rate",
+   "diff_note": "v11: both BR 0.000, CI overlap (10 seeds); after: no single comparable number, CTI-driven PPO evaluated on held-out runs and closed loop",
+   "reason": "CTI in the loop was synthetic (GPS anomaly injected by phase); not the deployed classifier",
+   "method": "Out-of-fold CTI outputs as observation; live causal TCN (4.4 ms/call)",
+   "reviewer": [
+    "R1#1",
+    "R1#4"
+   ],
+   "better": null
+  },
+  {
+   "id": "attacker",
+   "topic": "Attacker model",
+   "before": "Probabilistic seeker L0-L4 (p_disc .15-.65, transition probs 0.4/0.5/0.6) and 7 scripted scenarios (28 runs)",
+   "before_src": "ASSUMPTION_AUDIT 3.1; seeker_agent_v09.py:73,669-735; CHANGES_flow40",
+   "after": "40 measured flows (39 graph paths + SC7); A1/A2/A3 reactive profiles; Wi-Fi member/outsider standing; full-scan recon (+24.6-28.9 s); observe-delay D sensitivity",
+   "after_commit": "277faf8,8440f53,8fd0d3e,f0cb803,820bc38,32df559",
+   "diff_metric": "number of attack flows measured",
+   "before_value": 7,
+   "after_value": 40,
+   "unit": "flows",
+   "diff_note": "real runs 28 -> 148 (SC1-7 x7, 33 flows x3); full-scan recon median 86.2 s vs 59.6 s (n 27/21)",
+   "reason": "Attacker success set by unreferenced constants (grade C); results circular",
+   "method": "Testbed-measured kill chains; reactive attacker profiles; Wilson CIs on counter-moves",
+   "reviewer": [
+    "R1#6",
+    "R1#2",
+    "R2#6"
+   ],
+   "better": null
+  },
+  {
+   "id": "cti_data",
+   "topic": "CTI data: augmented -> measured runs",
+   "before": "7 scenarios, 28 real runs; training dominated by stitched augmented flows (700 flows)",
+   "before_src": "CONSTANTS_VALIDITY 2 CTI table; flow40_eval_aug/flow40_report.json data",
+   "after": "148 measured runs on 40 flows; early stopping and calibration on held-out measured runs; augmentation only from training-side runs",
+   "after_commit": "277faf8,64b0220",
+   "diff_metric": "measured attack runs in CTI dataset",
+   "before_value": 28,
+   "after_value": 148,
+   "unit": "runs",
+   "diff_note": "Augmented vs measured windows separable AUC 0.99; measured train vs test AUC 0.45 (CTI_STRUCTURAL_DIAGNOSIS D5)",
+   "reason": "Distribution shift augmented->real; smoke 'real' campaigns were stitched from same singles",
+   "method": "Adversarial validation (Ovadia et al. 2019); GroupKFold by run",
+   "reviewer": [
+    "R1#4",
+    "R2#6"
+   ],
+   "better": null
+  },
+  {
+   "id": "cti_model",
+   "topic": "CTI model: flat -> hierarchical causal TCN",
+   "before": "Two-stage RF / flat flow softmax",
+   "before_src": "CHANGES_flow40; CTI_EVAL_V2 tcn_flat/rf rows",
+   "after": "Causal TCN, head 1 = position in attack graph (58 positions), head 2 = next technique; P(flow) composed over path",
+   "after_commit": "64b0220,e11d7e3",
+   "diff_metric": "40-flow window accuracy",
+   "before_value": 0.32,
+   "after_value": 0.34,
+   "unit": "accuracy",
+   "diff_note": "tcn_flat 0.320 -> tcn_hier 0.340 (n=15 fold x seed); final-window 0.837 -> 0.890; RF 0.252; n-gram prefix 0.332 ties",
+   "reason": "Flat head put 19% mass on flows the observed prefix excludes; flow head, not technique head (acc 0.978), was bottleneck",
+   "method": "Hierarchical output over attack graph; TCN (Bai et al. 2018); ETSC early-classification metrics",
+   "reviewer": [
+    "R1#4",
+    "R2#1"
+   ],
+   "better": "higher"
+  },
+  {
+   "id": "cti_calibration",
+   "topic": "CTI calibration",
+   "before": "Temperature fitted on validation split that was 93% augmented (T 1.07); ECE 15-bin only",
+   "before_src": "CTI_STRUCTURAL_DIAGNOSIS 3 'Current' row, D5",
+   "after": "Temperature + top-label isotonic on held-out measured runs; debiased L2 CE, classwise/equal-mass ECE, estimator floor",
+   "after_commit": "64b0220",
+   "diff_metric": "ECE (15 bins) of 40-flow TCN",
+   "before_value": 0.175,
+   "after_value": 0.057,
+   "unit": "ECE",
+   "diff_note": "0.175+-0.028 -> 0.057+-0.013 (n=15); floor 0.055; contributions: cal-set shift -0.069, aug fix -0.007, hier -0.020, isotonic -0.021",
+   "reason": "Calibration leak: augmented-dominated calibration set (measured-run T 1.81)",
+   "method": "Temperature scaling (Guo 2017), isotonic; debiased CE (Kumar et al. 2019)",
+   "reviewer": [
+    "R1#4",
+    "R2#4"
+   ],
+   "better": "lower"
+  },
+  {
+   "id": "cti_path",
+   "topic": "CTI on the Wi-Fi entry path",
+   "before": "CTI trained on wired-path features only; blind to the Wi-Fi-path attacker",
+   "before_src": "OVERNIGHT_LOG (live CTI does not see the Wi-Fi-path attacker, 4fcb10b)",
+   "after": "Path-pooled features, retrained on pooled wired + Wi-Fi windows; alarm rule c 0.5, K 2 fixed on validation runs",
+   "after_commit": "ee87c4f,0f26ddb",
+   "diff_metric": "Wi-Fi attack windows detected (held-out r92)",
+   "before_value": 0.118,
+   "after_value": 0.638,
+   "unit": "share of 152 windows",
+   "diff_note": "false alarms 0.016 → 0.089 on Wi-Fi benign windows (n 124); wired detection 0.642 → 0.688",
+   "reason": "Entry point not covered by the CTI features (distribution shift by path)",
+   "method": "Feature pooling over capture points; held-out live evaluation",
+   "reviewer": [
+    "R1#4",
+    "R2#6"
+   ],
+   "better": "higher"
+  },
+  {
+   "id": "cti_leakage",
+   "topic": "CTI label / leakage fixes",
+   "before": "Paper: 5-class acc 0.74 / macro-F1 0.71, code: binary F1 0.79, balanced acc 0.847; OOF folds leaked augmented copies; pre-attack windows labelled with scenario",
+   "before_src": "ASSUMPTION_AUDIT 3.4; ALGORITHM_REVIEW C1-C3,C6; CHANGES_flow40 P0",
+   "after": "OOF grouped by source_run; scenario='none' before first step; stage 2 on scenario flows only; causal per-step LayerNorm",
+   "after_commit": "224c232,277faf8,ad0ca08",
+   "diff_metric": "stage-1 OOF accuracy (smoke data)",
+   "before_value": 0.99,
+   "after_value": 0.74,
+   "unit": "accuracy",
+   "diff_note": "0.99 grouped by run vs 0.74 source-disjoint (smoke, not evidence); non-causal TCN 100% at step 1 removed; paper 0.71 not reproducible from code",
+   "reason": "Leakage via augmented copies and future-normalisation; label mismatch paper vs code",
+   "method": "Group-disjoint CV; causality unit tests (tests/test_causal.py)",
+   "reviewer": [
+    "R1#4",
+    "R2#5"
+   ],
+   "better": "honest"
+  },
+  {
+   "id": "mtd_action",
+   "topic": "MTD action space",
+   "before": "One intensity action (constant-action sweep a in [-1,1]); p_def saturates to 1 past threshold",
+   "before_src": "V11_CHANGES#5; ASSUMPTION_AUDIT 3.2",
+   "after": "Vector of 9 mechanisms x levels {0,.5,.75,1} applied concurrently, per-resource budgets (CC CPU, C2 bytes, legit unavail., FC writes)",
+   "after_commit": "993b185,8654c1d",
+   "diff_metric": "concurrent mechanisms per action",
+   "before_value": null,
+   "after_value": 9,
+   "unit": "mechanisms",
+   "diff_note": "before value not stated as a count in files; budgets 0.1/0.25/0.5(/0.75/1.0) of all-at-max use",
+   "reason": "Single-knob MTD saturates (a>=0: breach 0, p_def 0.993-1.0); no resource trade-off",
+   "method": "Product-of-categoricals policy; multi-resource Lagrangian (Tessler et al. 2019 RCPO)",
+   "reviewer": [
+    "R1#7",
+    "R2#2"
+   ],
+   "better": null
+  },
+  {
+   "id": "constants",
+   "topic": "Constants: assumed -> measured",
+   "before": "p_base 0.25 (code 0.15), kappa 1-0.08l (code 0.05l), alpha_i/c_i 'this work', gamma 0.7, W 3",
+   "before_src": "V11_CHANGES#1; ASSUMPTION_AUDIT 3.1-3.2",
+   "after": "Measured effect matrix (120 cells x5 reps), member costs, timing-race model (a_addr 0.11, a_port 1.0), recon h from runs",
+   "after_commit": "d4e7c5d,74a4dca,ac32179,c0b89fe,5370f96",
+   "diff_metric": "timing-race model agreement on closed-loop steps",
+   "before_value": null,
+   "after_value": 0.94,
+   "unit": "share of steps",
+   "diff_note": "161/171 v3 closed-loop steps agree (timing_model.json); effect matrix 0/120 cells differ across reps; h v1 43 s, v2 87 s",
+   "reason": "Paper p_def 0.95 impossible under code clip 0.8; outcomes were function of author constants",
+   "method": "Testbed measurement; Wilson intervals; Fleiss kappa / Cochran Q",
+   "reviewer": [
+    "R1#2",
+    "R2#5"
+   ],
+   "better": null
+  },
+  {
+   "id": "eval_stats",
+   "topic": "Evaluation statistics",
+   "before": "Means only, no CI/tests; eval levels non-uniform [3,3,4,0,0,...]; best seed picked",
+   "before_src": "ASSUMPTION_AUDIT 3.7",
+   "after": "10 seeds, median-validation seed pre-registered, CRN paired episodes, bootstrap CI, exact McNemar, Wilcoxon/Holm, t-CI over seeds",
+   "after_commit": "3cc1867,8440f53,5370f96,6d3be87",
+   "diff_metric": "McNemar p, selected PPO vs best static (first_contact, budget 0.25)",
+   "before_value": null,
+   "after_value": 2.1e-05,
+   "unit": "p-value",
+   "diff_note": "paired diff -0.119 [-0.175,-0.069], 20 vs 1 discordant; no test existed before",
+   "reason": "Selection bias (best held-out seed); no significance reporting",
+   "method": "Pre-registration; CRN; McNemar; bootstrap (Henderson et al. 2018)",
+   "reviewer": [
+    "R2#4",
+    "R1#3"
+   ],
+   "better": null
+  },
+  {
+   "id": "net_resilience",
+   "topic": "Network and resilience metrics",
+   "before": "DES/CDI/CER composite indices; CER defined two ways; no C2 link measurement",
+   "before_src": "ASSUMPTION_AUDIT 3.7; EVALUATION_METRICS#1",
+   "after": "C2 jitter (RFC 3550), PDV p95 (RFC 5481), per-channel MAVLink loss, heartbeat gap vs FS_GCS_TIMEOUT 5 s; resilience loss area and R (Bruneau 2003)",
+   "after_commit": "83b5aeb,5376676",
+   "diff_metric": "measured C2 loss (naive vs per-counter)",
+   "before_value": 0.2,
+   "after_value": 0.0,
+   "unit": "loss fraction",
+   "diff_note": "naive sequence gaps gave false 20-40% loss; per-counter ~0%; median jitter 1.3 ms, PDV p95 6 ms (43 runs)",
+   "reason": "Weighted indices not measurable; loss counter bug",
+   "method": "RFC 3550/3393/5481; resilience triangle (Bruneau et al. 2003; Ouyang et al. 2012)",
+   "reviewer": [
+    "R1#7",
+    "R2#3"
+   ],
+   "better": "honest"
+  },
+  {
+   "id": "harness",
+   "topic": "Closed-loop harness v1 -> v2 -> v3",
+   "before": "v1: decisions start at attack; whole Wi-Fi subnet allow-listed; ip_shuffle not on CC Wi-Fi",
+   "before_src": "OVERNIGHT_LOG 22:50, 02:45",
+   "after": "v2: decide in benign period, quarantine first, async decoy; v3: narrow allow-list, ip_shuffle on Wi-Fi, link_flood by C2 impact, ground reference",
+   "after_commit": "c5b1572,004c830,5850b10",
+   "diff_metric": "techniques through src_quarantine, Wi-Fi non-member attacker",
+   "before_value": 1.0,
+   "after_value": 0.0,
+   "unit": "share of 6 techniques through src_quarantine",
+   "diff_note": "v2 6/6 through for quarantine, decoy, ip_shuffle; v3 0/6, 1/6, 0/6 (one rep per cell)",
+   "reason": "Earlier effect matrix overstated defence vs Wi-Fi attacker; threshold flapping hidden",
+   "method": "Mechanism probe verification (verify_v2/v3.json)",
+   "reviewer": [
+    "R1#1",
+    "R1#6"
+   ],
+   "better": "lower"
+  },
+  {
+   "id": "stop_rule",
+   "topic": "Simulator stop rule any_window -> first_contact",
+   "before": "any_window: mechanism on for one window anywhere in a step gets full stop credit (then until_end)",
+   "before_src": "OVERNIGHT_LOG 04:35, 07:22",
+   "after": "first_contact: only mechanisms in force at the step's first attack window count",
+   "after_commit": "e01ba8d,af42b50,0f26ddb",
+   "diff_metric": "PPO stochastic breach, Wi-Fi member",
+   "before_value": 0.056,
+   "after_value": 0.5,
+   "unit": "breach rate",
+   "diff_note": "0.056-0.058 -> 0.50-0.78; selected PPO held-out 0.200 (until_end) -> 0.631 (first_contact) vs static 0.75",
+   "reason": "Flickering policy got full coverage; until_end overstated reactive defence for one-shot steps",
+   "method": "Scoring matched to measured cells (mechanism applied before technique)",
+   "reviewer": [
+    "R1#1",
+    "R1#3"
+   ],
+   "better": "honest"
+  },
+  {
+   "id": "decoding",
+   "topic": "PPO deploy-time decoding argmax -> on_mass",
+   "before": "Per-mechanism argmax; on-mass split over 3 levels decoded port_hop off",
+   "before_src": "OVERNIGHT_LOG 09:52",
+   "after": "on_mass decoding (on if P(level>0)>0.5) + static warm start; fixed use price p",
+   "after_commit": "df3c2f8,754dc55",
+   "diff_metric": "held-out breach, selected seed, budget 0.25",
+   "before_value": 0.631,
+   "after_value": 0.131,
+   "unit": "breach rate",
+   "diff_note": "budget 0.5: 0.638 -> 0.000 (R 0.696); budget 0.75: no feasible seed; 1.0 failed (10 seeds)",
+   "reason": "Train/deploy mismatch: stochastic-policy budget vs deterministic decode",
+   "method": "PPO-Lagrangian with decoded-policy evaluation",
+   "reviewer": [
+    "R1#3"
+   ],
+   "better": "lower"
+  },
+  {
+   "id": "timing",
+   "topic": "Timing of mechanism application",
+   "before": "Static mechanism level changes applied at next move (up to 120 s) but logged at once; action acted on same window; next move kept old period",
+   "before_src": "ALGORITHM_REVIEW L3,P5,L6; OVERNIGHT_LOG 11:19(b)",
+   "after": "Immediate re-apply on level change; one decision-period delay in sim; 0.4 s grace; next move = last move + period(new level)",
+   "after_commit": "224c232,74a4dca",
+   "diff_metric": "max lag of applied vs logged level",
+   "before_value": 120,
+   "after_value": 0,
+   "unit": "s",
+   "diff_note": "r100: ip_shuffle 0.5->1.0 had no move for 80 s before fix",
+   "reason": "Logged actions did not match enforced state",
+   "method": "qualitative fix; mtd_step_ms logged",
+   "reviewer": [
+    "R1#1",
+    "R2#5"
+   ],
+   "better": null
+  },
+  {
+   "id": "port_hop",
+   "topic": "Port hopping for legitimate users",
+   "before": "Random hop, NEW connections to real port REJECTed for all incl. GCS, no shared schedule",
+   "before_src": "OVERNIGHT_LOG 09:52 check 1; mtd_resource_costs.json",
+   "after": "Member-synchronised keyed slots: port=20000+HMAC(key,slot) mod 40000, 3 s overlap",
+   "after_commit": "ea8210d,bd95871",
+   "diff_metric": "legit probe failures (mav_port_hop 0.5)",
+   "before_value": 1.0,
+   "after_value": 0.0,
+   "unit": "share of 50 probes failing (mav_port_hop 0.5)",
+   "diff_note": "uninformed 50/50 fail; member 0/50 at 0.5 and 0.75, 1/50 at 1.0; C2 gap 1.01 s (hop_member_raw.json)",
+   "reason": "Port hop priced as full legit outage (legit_unavail 1.0 per service, 0.5 over 2 services)",
+   "method": "Lee & Thing 2004 (VTC); Badishi, Herzberg, Keidar, TDSC 2007",
+   "reviewer": [
+    "R1#7",
+    "R2#1"
+   ],
+   "better": "lower"
+  },
+  {
+   "id": "alias",
+   "topic": "Attacker alias artefact",
+   "before": "Attacker took last host in scan order = ip_shuffle alias (.150-.199); sweep v3: ip_shuffle 0.75 alone breach 0",
+   "before_src": "OVERNIGHT_LOG 12:45, 12:55",
+   "after": "Attacker prefers published address; simulator --attacker-standing member/outsider, --observe-delay; sweep v3 withdrawn, v3b pre-registered",
+   "after_commit": "820bc38,6d3be87",
+   "diff_metric": "v3 Wi-Fi runs with ip_shuffle on that used the alias",
+   "before_value": 12,
+   "after_value": null,
+   "unit": "of 12 runs",
+   "diff_note": "member vs ip_shuffle: 7/7 techniques achieved (wifi_path_v3_allowdev); v3b results not in files (3 seeds, no report yet)",
+   "reason": "Artefact made ip_shuffle look effective against allow-listed member; rep 97-101 defended arms invalid",
+   "method": "qualitative; pre-registered re-run",
+   "reviewer": [
+    "R1#6",
+    "R2#7"
+   ],
+   "better": null
+  }
+ ],
+ "figures": [
+  "budget_sweep_fc/report/fig_budget_breach_R.png",
+  "budget_sweep_fc/report/fig_budget_resource_outcome.png",
+  "effect_analysis/eff_pareto.png",
+  "figures_ieee/fig_attacker_profiles.png",
+  "figures_ieee/fig_countermoves.png",
+  "figures_ieee/fig_diag_alt.png",
+  "figures_ieee/fig_diag_factors.png",
+  "figures_ieee/fig_diag_reliability.png",
+  "figures_ieee/fig_diag_shift.png",
+  "figures_ieee/fig_eff_cells.png",
+  "figures_ieee/fig_eff_consistency.png",
+  "figures_ieee/fig_eff_noisy_or.png",
+  "figures_ieee/fig_eff_pareto.png",
+  "figures_ieee/fig_eff_strength.png",
+  "figures_ieee/fig_flow_tree.png",
+  "figures_ieee/fig_ident_models.png",
+  "figures_ieee/fig_link_ecdf.png",
+  "figures_ieee/fig_model_comparison.png",
+  "figures_ieee/fig_mtd_raster.png",
+  "figures_ieee/fig_phase_p95.png",
+  "figures_ieee/fig_ppo_breach.png",
+  "figures_ieee/fig_resilience_curve.png",
+  "figures_ieee/fig_resource_cost.png",
+  "figures_ieee/fig_rtt_ecdf.png",
+  "figures_ieee/fig_training.png",
+  "mtd_timing/report/fig_timing_model.png"
+ ]
+}

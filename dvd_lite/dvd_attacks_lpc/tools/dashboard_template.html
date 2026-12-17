@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>TIFS testbed - results dashboard</title>
+<style>
+:root{--surface:#fff;--panel:#fafafa;--ink:#191919;--ink2:#666;--grid:#e3e3e3;--axis:#9a9a9a;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;
+--good:#008a17;--warn:#f2a600;--bad:#ec4647;--run:#257de0}
+*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--ink);font:14px/1.5 system-ui,-apple-system,Segoe UI,Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;background:#111;color:#eee;padding:8px 20px;display:flex;gap:18px;align-items:center;font-size:13px}
+header b{letter-spacing:.06em}header a{color:#9cc8ff;text-decoration:none}header nav{display:flex;gap:12px;flex-wrap:wrap}
+main{max-width:1240px;margin:0 auto;padding:16px 20px 80px}
+h1{font:700 26px/1.2 Georgia,serif;margin:14px 0 4px}h2{font:700 20px/1.25 Georgia,serif;margin:34px 0 4px;padding-top:10px;border-top:1px solid var(--grid)}
+p.d{color:var(--ink2);margin:2px 0 10px;max-width:980px}.row{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:6px 0 10px;font-size:13px}
+.ctl label{color:var(--ink2)}select,button{font:13px system-ui,Arial;padding:3px 8px;border:1px solid #ccc;border-radius:4px;background:#fff}
+button.on{background:#191919;color:#fff;border-color:#191919}
+table.v{border-collapse:collapse;width:100%;font-size:13px}table.v td,table.v th{border-bottom:1px solid var(--grid);padding:5px 6px;text-align:left;vertical-align:top}
+table.v th{font-weight:600;color:var(--ink2)}.chip{display:inline-block;font:600 11px Arial;padding:2px 8px;border-radius:10px;white-space:nowrap}
+.chip.valid{background:#e3f4e6;color:#0a5c17}.chip.invalid{background:#fde5e5;color:#9b1c1d}.chip.exploratory{background:#fff3d6;color:#7a5200}
+.chip.running,.chip.pre-registered{background:#e3efff;color:#0d4f9c}
+.fig{background:var(--panel);border:1px solid var(--grid);border-radius:6px;padding:8px}.cap{font-size:12px;color:#333;margin:6px 2px 0;max-width:1180px}
+.cap b{font-variant:small-caps}svg text{font-family:system-ui,Arial,sans-serif;fill:var(--ink)}svg .ax text{fill:#444;font-size:11px}
+svg .ax line,svg .ax path{stroke:var(--axis)}svg .gr line{stroke:var(--grid)}
+#tip{position:fixed;pointer-events:none;background:#111;color:#f3f3f3;font-size:12px;padding:6px 9px;border-radius:5px;max-width:380px;z-index:20;display:none;line-height:1.45}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#333;margin:4px 0}.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.note{font-size:12px;color:#8a3b00}
+.tabs{display:flex;gap:6px;margin:14px 0 0;border-bottom:2px solid #191919}.tabs button{border:none;border-radius:6px 6px 0 0;padding:8px 16px;font-size:14px;background:#eee;cursor:pointer}
+.tabs button.on{background:#191919;color:#fff}.tab{display:none}.tab.on{display:block}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin:10px 0}
+.tile{border:1px solid var(--grid);border-left:4px solid var(--good);border-radius:6px;padding:10px 12px;background:#fff}
+.tile .v{font:700 30px/1.1 Georgia,serif}.tile .l{font-size:13px;font-weight:600;margin-bottom:4px}.tile .s{font-size:12px;color:var(--ink2)}
+.tile .m{font-size:11px;color:#888;margin-top:4px;font-family:monospace}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));gap:12px;margin-top:10px}
+.card{border:1px solid var(--grid);border-radius:8px;padding:12px 14px;background:#fff}.card h3{margin:0 0 6px;font:700 16px Georgia,serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.card dl{display:grid;grid-template-columns:92px 1fr;gap:3px 10px;margin:6px 0;font-size:13px}.card dt{color:var(--ink2);font-weight:600}.card dd{margin:0}
+.card .ev{font-size:12px;font-family:monospace;color:#333;word-break:break-all}.card img{height:84px;border:1px solid var(--grid);border-radius:4px;margin:4px 4px 0 0;background:#fff}
+.card .mm{font-size:12px;color:#8a3b00;margin-top:4px}.card a{color:#0d4f9c}
+.chip.st-done{background:#e3f4e6;color:#0a5c17}.chip.st-run{background:#e3efff;color:#0d4f9c}.chip.st-todo{background:#eee;color:#444}.chip.st-prep{background:#fff3d6;color:#7a5200}
+</style></head><body>
+<header><b>TIFS · RESULTS DASHBOARD</b><span id="built"></span>
+<nav><a href="#" onclick="tab('res');return false">Results</a><a href="#" onclick="tab('rev');return false">Reviewer responses</a><a href="#" onclick="tab('ba');return false">Before / after</a><a href="live.html">live</a><a href="figures_gallery.html">gallery</a></nav></header>
+<main>
+<h1>CTI-driven moving-target defence on the DVD testbed</h1>
+<p class="d">Every panel is drawn from result files at build time (tools/build_dashboard.py); nothing is simulated for display. Hover for values; filters above each panel. Marks: ★ first contact of the attack / turning point; dashed line: bound or threshold; error bar: 95 % CI (Wilson for proportions).</p>
+<h2 style="border:none;margin-top:14px">Key results <span style="font:400 13px system-ui;color:#666">valid results only · value, 95 % CI, n</span></h2>
+<div class="tiles" id="tiles"></div>
+<div class="tabs"><button id="tb-res" onclick="tab('res')">Results</button><button id="tb-rev" onclick="tab('rev')">Reviewer responses (리뷰어별 대응)</button><button id="tb-ba" onclick="tab('ba')">Before / after (개선 전/후)</button></div>
+<section class="tab" id="tab-rev"><p class="d">One card per reviewer comment: the concern, how the revision answers it, status, and the evidence (figures, result files, commits) with its validity. Statuses: <span class="chip st-done">evidence in hand</span> <span class="chip st-run">experiment running</span> <span class="chip st-prep">material ready, not in manuscript</span> <span class="chip st-todo">not started</span>.</p>
+<div class="ctl" id="revctl"></div><div class="cards" id="revcards"></div></section>
+<section class="tab" id="tab-ba"><p class="d">What changed between the original submission and the revision: before, after, the measured difference, why it changed (the defect found) and the method used. Each card links to the reviewer comment it answers.</p>
+<div class="fig" id="bafig"></div><p class="cap" id="bacap"></p><div class="cards" id="bacards"></div></section>
+<section class="tab" id="tab-res">
+
+<h2 id="s1">1 · Result validity board</h2>
+<p class="d">Several results were withdrawn overnight. Every result used in the paper must carry one of these labels; "replaced by" names the result that supersedes it.</p>
+<div class="ctl" id="vctl"></div><div id="vtab"></div>
+
+<h2 id="s2">2 · Attack graph: 40 flows, branch points, detection and blocking</h2>
+<p class="d">Prefix tree of the 40 fixed attack flows (tifs/flow_graph.py): one node per technique prefix, ◆ = branch point (the next technique is ambiguous). Node fill: share of attack windows of that technique detected by the CTI on held-out live runs. Ring: at least one mechanism blocks the technique for the selected attacker standing (achieved share &lt; 0.5).</p>
+<div class="ctl"><label>CTI model</label><select id="gmodel"></select><label>path</label><select id="gpath"><option>wired</option><option>Wi-Fi</option></select><label>attacker standing</label><select id="gstand"></select></div>
+<div class="fig" id="graph"></div><div class="legend" id="glegend"></div>
+<p class="cap"><b>Fig. 2.</b> Attack-flow prefix tree. x: position in the kill chain (attack step 1-5); y: flows ordered by tree. Hover a node for technique, flows through it, CTI detection (wired / Wi-Fi) and the mechanisms that block it for each attacker standing.</p>
+
+<h2 id="s3">3 · Closed-loop run timeline</h2>
+<p class="d">One run on a shared time axis (s since capture start): (a) attack steps, (b) CTI output, (c) MTD level chosen per mechanism per 1 s decision with the time each decision was in force. GCS heartbeat gap and latency are not recorded per run in the closed loop (only aggregated); Q(t) is computed offline and not stored per run.</p>
+<div class="ctl"><label>scenario</label><select id="rsc"></select><label>policy</label><select id="rpol"></select><label>standing</label><select id="rst"></select><label>validity</label><select id="rval"></select><label>run</label><select id="rrun" style="max-width:420px"></select></div>
+<div class="fig" id="timeline"></div>
+<p class="cap" id="tlcap"></p>
+
+<h2 id="s4">4 · Effect heatmap: mechanism × technique × attacker standing</h2>
+<p class="d">Measured blocking: each cell = techniques NOT achieved / trials with the mechanism on (all levels pooled). Empty: not measured.</p>
+<div class="ctl" id="hctl"></div><div class="fig" id="heat"></div>
+<p class="cap"><b>Fig. 4.</b> Share of attack attempts blocked, per mechanism (rows) and technique (columns); text: blocked / n. Wired outsider: effect matrix ×5; Wi-Fi: wifi_path v3 (outsider = not allow-listed PSK holder; member = allow-listed; spoof = GCS address).</p>
+
+<h2 id="s5">5 · Budget sweep and timing race</h2>
+<p class="d">Held-out simulator episodes (120 flight, 40 ground; Wi-Fi mechanisms masked in flight). Primary metric: flight breach. Groups keep one colour, marker and line style in every figure: <span id="grplegend"></span>. Flight = filled marker, ground = hollow. Error bars: 95 % Wilson CI.</p>
+<div class="ctl"><label>sweep</label><select id="ssw"></select><label>attacker standing</label><select id="sst"></select><label>variant</label><select id="svar"></select></div>
+<div class="row"><div class="fig" id="sw1"></div><div class="fig" id="sw2"></div><div class="fig" id="sw3"></div></div>
+<p class="cap" id="swcap"></p>
+<div class="row" style="margin-top:12px"><div class="fig" id="tm1"></div><div class="fig" id="tm2"></div><div class="fig" id="tm3"></div></div>
+<p class="cap"><b>Fig. 5 (d-f).</b> (d) Timing race (wired outsider, 27 trials): attack outcome vs number of moves between recon and attack. (e) Closed-loop calibration: phase-averaged predicted P(step fails) vs observed share, size ∝ n (Wi-Fi steps include the alias artefact). (f) Observation delay of a PSK holder that decrypts the GCS traffic: time from a hop to the first GCS connection to the new port; dashed: 3 s overlap of the old port - a delay below it never locks the attacker out.</p>
+
+<h2 id="s6">6 · CTI: identification, calibration, detection by path</h2>
+<div class="ctl"><label>calibration</label><select id="ccal"><option>temp</option><option>iso</option></select><label>detection model</label><select id="cmod"></select></div>
+<div class="row"><div class="fig" id="c1"></div><div class="fig" id="c2"></div><div class="fig" id="c3"></div></div>
+<p class="cap"><b>Fig. 6.</b> (a) Flow-identification accuracy by attack steps seen (mean ± s.d., 5 folds × 3 seeds), dashed: prefix bound (mean over flows of 1 / flows consistent with the steps seen). (b) ECE by steps seen, temperature vs isotonic calibration (tcn_hier). (c) Share of attack windows detected per technique, wired (r90) vs Wi-Fi (r92) held-out live runs, sorted by wired detection.</p>
+</section>
+</main><div id="tip"></div>
+<script>
+const D=/*__DATA__*/null;
+const C=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
+const NS='http://www.w3.org/2000/svg';
+const $=s=>document.querySelector(s);
+const tip=$('#tip');
+function showTip(e,h){tip.innerHTML=h;tip.style.display='block';const x=Math.min(e.clientX+14,innerWidth-400);tip.style.left=x+'px';tip.style.top=(e.clientY+14)+'px'}
+function hideTip(){tip.style.display='none'}
+function S(tag,a,p){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+function T(p,x,y,s,a){const t=S('text',Object.assign({x,y},a||{}),p);t.textContent=s;return t}
+function hov(el,h){el.addEventListener('mousemove',e=>showTip(e,typeof h=='function'?h():h));el.addEventListener('mouseleave',hideTip)}
+function lin(d0,d1,r0,r1){return v=>r0+(v-d0)/(d1-d0||1)*(r1-r0)}
+function f3(v){return v==null?'–':(+v).toFixed(3)}
+function opts(sel,vals,keep){const cur=sel.value;sel.innerHTML='';vals.forEach(v=>{const o=document.createElement('option');o.value=o.textContent=v;sel.appendChild(o)});if(keep&&vals.includes(cur))sel.value=cur}
+function uniq(a){return [...new Set(a)]}
+function seq(v){const t=Math.max(0,Math.min(1,v));const a=[239,246,255],b=[13,79,156];return `rgb(${a.map((x,i)=>Math.round(x+(b[i]-x)*t)).join(',')})`}
+function axes(g,x,y,W,H,m,xt,yt,xl,yl,panel){
+  const ax=S('g',{class:'ax'},g),gr=S('g',{class:'gr'},g);
+  yt.forEach(v=>{S('line',{x1:m.l,x2:W-m.r,y1:y(v),y2:y(v)},gr);T(ax,m.l-6,y(v)+4,v,{'text-anchor':'end'})});
+  xt.forEach(v=>{S('line',{x1:x(v),x2:x(v),y1:H-m.b,y2:H-m.b+4},ax);T(ax,x(v),H-m.b+16,v,{'text-anchor':'middle'})});
+  S('line',{x1:m.l,x2:W-m.r,y1:H-m.b,y2:H-m.b},ax);
+  T(ax,(m.l+W-m.r)/2,H-4,xl,{'text-anchor':'middle'});
+  const yy=T(ax,0,0,yl,{'text-anchor':'middle',transform:`translate(12,${(m.t+H-m.b)/2}) rotate(-90)`});
+  if(panel)T(g,4,14,panel,{'font-weight':'700','font-size':'13'});
+}
+$('#built').textContent='built '+D.built;
+/* fixed group encoding: colour + marker + line style, identical in every figure (reads in grayscale) */
+const GROUPS=[{name:'PPO-Lagrangian',short:'PPO',c:'#257de0',mk:'circle',dash:''},{name:'best static',short:'best static',c:'#f47230',mk:'square',dash:'7 3'},
+ {name:'best threshold',short:'threshold',c:'#00b894',mk:'triangle',dash:'2 3'},{name:'all-max',short:'all-max',c:'#6a4ce2',mk:'diamond',dash:'9 3 2 3'},{name:'no MTD',short:'no MTD',c:'#555555',mk:'cross',dash:'1 4'}];
+function marker(p,kind,cx,cy,col,hollow){const f=hollow?'#fff':col,a={fill:f,stroke:col,'stroke-width':hollow?2:1.5};let e;
+ if(kind=='circle')e=S('circle',Object.assign({cx,cy,r:4.5},a),p);else if(kind=='square')e=S('rect',Object.assign({x:cx-4,y:cy-4,width:8,height:8},a),p);
+ else if(kind=='triangle')e=S('path',Object.assign({d:`M${cx},${cy-5}L${cx+5},${cy+4}L${cx-5},${cy+4}Z`},a),p);else if(kind=='diamond')e=S('path',Object.assign({d:`M${cx},${cy-5.5}L${cx+5.5},${cy}L${cx},${cy+5.5}L${cx-5.5},${cy}Z`},a),p);
+ else e=S('path',{d:`M${cx-4},${cy-4}L${cx+4},${cy+4}M${cx-4},${cy+4}L${cx+4},${cy-4}`,stroke:col,'stroke-width':2.2},p);
+ const hit=S('circle',{cx,cy,r:9,fill:'transparent'},p);return hit}
+function wil(k,n){const z=1.96,p=k/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return [Math.max(0,c-h),Math.min(1,c+h)]}
+function tab(t){['res','rev','ba'].forEach(k=>{$('#tab-'+k).className='tab'+(k==t?' on':'');$('#tb-'+k).className=k==t?'on':''});history.replaceState(null,'','#'+t)}
+tab((location.hash||'#res').slice(1).replace(/[^a-z]/g,'')||'res');if(!$('#tab-'+(location.hash||'#res').slice(1)))tab('res');
+$('#grplegend').innerHTML=GROUPS.map(g=>`<svg width="34" height="12" style="vertical-align:-1px"><line x1="1" x2="33" y1="6" y2="6" stroke="${g.c}" stroke-width="2" stroke-dasharray="${g.dash}"/></svg> ${g.name}`).join(' · ');
+/* key-result tiles */
+$('#tiles').innerHTML=(D.tiles||[]).map(t=>`<div class="tile"><div class="l">${t.label}</div><div class="v">${t.value}</div><div class="s">${t.ci?'95 % CI ['+t.ci.join(', ')+'] · ':''}n ${t.n}</div><div class="s">${t.sub}</div>${t.caveat?`<div class="s" style="color:#8a3b00">caveat: ${t.caveat}</div>`:''}<div class="m">${t.src}</div></div>`).join('');
+/* reviewer cards */
+(function(){const RV=D.reviewers||[];const c=$('#revctl');let cur='all';const ST={'done':'evidence in hand (근거 확보)','run':'experiment running (실험 진행 중)','prep':'material ready, not in manuscript (자료 준비)','todo':'not started (미착수)'};
+ ['all','R1','R2','done','run','prep','todo'].forEach(s=>{const b=document.createElement('button');b.textContent=s=='all'||s[0]=='R'?s:ST[s].split(' (')[0];b.dataset.k=s;b.onclick=()=>{cur=s;draw()};c.appendChild(b)});
+ const V={'valid':'valid (유효)','invalid':'invalid / withdrawn (무효·철회)','running':'running (진행 중)','exploratory':'exploratory'};
+ function draw(){[...c.children].forEach(b=>b.className=b.dataset.k==cur?'on':'');
+  $('#revcards').innerHTML=RV.filter(r=>cur=='all'||r.id.startsWith(cur)||r.status==cur).map(r=>`<div class="card" id="rv-${r.id.replace('#','')}"><h3>${r.id} · ${r.title} <span class="chip st-${r.status}">${ST[r.status]||r.status}</span></h3>
+  <dl><dt>Concern</dt><dd>${r.concern}</dd><dt>Response</dt><dd>${r.response}</dd>${r.result?`<dt>Result</dt><dd>${r.result}</dd>`:''}
+  <dt>Evidence</dt><dd>${(r.evidence||[]).map(e=>`<div><span class="chip ${e.validity}">${V[e.validity]||e.validity}</span> <span class="ev">${e.what}</span>${e.note?` <span style="font-size:12px;color:#666">— ${e.note}</span>`:''}</div>`).join('')}</dd>
+  ${r.commits&&r.commits.length?`<dt>Commits</dt><dd class="ev">${r.commits.join(' · ')}</dd>`:''}
+  ${(D.changes||[]).some(x=>(x.reviewer||[]).includes(r.id))?`<dt>Changes</dt><dd>${D.changes.filter(x=>(x.reviewer||[]).includes(r.id)).map(x=>`<a href="#ba" onclick="tab('ba');setTimeout(()=>document.getElementById('ch-${x.id}').scrollIntoView(),50);return false">${x.topic}</a>`).join(' · ')}</dd>`:''}</dl>
+  ${(r.figures||[]).filter(f=>D.figs[f]).map(f=>`<a href="${D.figs[f]}" target="_blank"><img src="${D.figs[f]}" title="${f}"></a>`).join('')}
+  ${r.mismatch?`<div class="mm">⚠ ${r.mismatch}</div>`:''}</div>`).join('')}
+ draw()})();
+/* before / after */
+(function(){const CH=D.changes||[];
+ $('#bacards').innerHTML=CH.map(x=>`<div class="card" id="ch-${x.id}"><h3>${x.topic} ${(x.reviewer||[]).map(r=>`<a class="chip st-todo" href="#rev" onclick="tab('rev');setTimeout(()=>{const e=document.getElementById('rv-${r.replace('#','')}');e&&e.scrollIntoView()},50);return false">${r}</a>`).join('')}</h3>
+ <dl><dt>Before</dt><dd>${x.before}${x.before_src?` <span class="ev">(${x.before_src})</span>`:''}</dd><dt>After</dt><dd>${x.after}${x.after_commit?` <span class="ev">(${x.after_commit})</span>`:''}</dd>
+ <dt>Difference</dt><dd>${x.before_value!=null&&x.after_value!=null?`<b>${x.before_value} → ${x.after_value}</b> ${x.unit||''} · `:''}${x.diff_note||'qualitative'}</dd><dt>Why</dt><dd>${x.reason}</dd><dt>Method</dt><dd>${x.method}</dd></dl></div>`).join('');
+ const P=CH.filter(x=>x.better&&x.before_value!=null&&x.after_value!=null&&x.before_value>=0&&x.before_value<=1&&x.after_value>=0&&x.after_value<=1);
+ const host=$('#bafig');if(!P.length){host.textContent='no paired numbers';return}
+ const W=1180,rh=34,m={l:330,r:200,t:34,b:40},H=m.t+P.length*rh+m.b;const svg=S('svg',{width:W,height:H},host);const x=lin(0,1,m.l,W-m.r);
+ axes(svg,x,v=>0,W,H,m,[0,.25,.5,.75,1],[],'value (share, 0–1)','','');
+ const imp=P.filter(p=>p.better!='honest'),ok=imp.filter(p=>p.better=='lower'?p.after_value<p.before_value:p.better=='higher'?p.after_value>p.before_value:false).length,hon=P.length-imp.length;
+ T(svg,4,16,`${ok} of ${imp.length} method changes improved the metric; ${hon} numbers moved because a bias in the old scoring was removed (orange)`,{'font-weight':'700','font-size':'13'});
+ P.forEach((p,i)=>{const yy=m.t+i*rh+rh/2;const lb=p.diff_metric||p.topic;const tl=T(svg,m.l-8,yy+4,lb.length>50?lb.slice(0,49)+'…':lb,{'text-anchor':'end','font-size':'11.5'});hov(tl,lb);
+  S('line',{x1:m.l,x2:W-m.r,y1:yy,y2:yy,stroke:'#eee'},svg);
+  S('line',{x1:x(p.before_value),x2:x(p.after_value),y1:yy,y2:yy,stroke:'#9cc8ff','stroke-width':3},svg);
+  const b=S('circle',{cx:x(p.before_value),cy:yy,r:6,fill:'#9a9a9a',stroke:'#fff','stroke-width':2},svg);const a=p.better=='honest'?S('rect',{x:x(p.after_value)-5.5,y:yy-5.5,width:11,height:11,fill:'#f47230',stroke:'#fff','stroke-width':2},svg):S('circle',{cx:x(p.after_value),cy:yy,r:6,fill:'#257de0',stroke:'#fff','stroke-width':2},svg);
+  [b,a].forEach(e=>hov(e,`<b>${p.topic}</b><br>${p.diff_metric}: ${p.before_value} → ${p.after_value} ${p.unit||''}<br>${p.diff_note||''}`));
+  T(svg,W-m.r+8,yy+4,`${p.before_value} → ${p.after_value}${p.better=='honest'?' (bias removed)':' ('+p.better+' is better)'}`,{'font-size':'11'})});
+ $('#bacap').innerHTML='<b>Fig. B.</b> Before (grey circle) vs after (blue circle = method improvement; orange square = value re-scored after removing a bias such as leakage, optimistic stop rule or a loss-counter bug) for changes with a measured number in the result files; labels give the quantity and whether lower or higher is better. Changes without a number are qualitative and appear only in the cards.';
+})();
+
+/* 1 validity */
+(function(){const st=['all','valid','exploratory','invalid','running'];let cur='all';const c=$('#vctl');
+ st.forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{cur=s;draw()};c.appendChild(b)});
+ function draw(){[...c.children].forEach(b=>b.className=b.textContent==cur?'on':'');
+  const rows=D.validity.filter(v=>cur=='all'||v.status==cur);
+  $('#vtab').innerHTML='<table class="v"><tr><th>status</th><th>result</th><th>reason</th><th>replaced by</th><th>where</th></tr>'+
+  rows.map(v=>`<tr><td><span class="chip ${v.status}">${v.status}</span></td><td>${v.result}</td><td>${v.reason}</td><td>${v.replaced_by||''}</td><td style="font-family:monospace;font-size:11px">${v.where}</td></tr>`).join('')+'</table>'}
+ draw()})();
+
+/* 2 graph */
+(function(){const G=D.graph,det=D.cti.detection,eff=D.effect;
+ opts($('#gmodel'),Object.keys(det));if(Object.keys(det).includes('cti_live_pooled'))$('#gmodel').value='cti_live_pooled';
+ opts($('#gstand'),Object.keys(eff));if(Object.keys(eff).includes('Wi-Fi allow-listed member'))$('#gstand').value='Wi-Fi allow-listed member';
+ const kids={};G.edges.forEach(([a,b])=>(kids[a]=kids[a]||[]).push(b));const hasParent=new Set(G.edges.map(e=>e[1]));
+ const roots=G.nodes.filter(n=>!hasParent.has(n.id)).map(n=>n.id);let leaf=0;const y={};
+ function lay(i){const k=kids[i]||[];if(!k.length){y[i]=leaf++;return y[i]}const ys=k.map(lay);y[i]=(Math.min(...ys)+Math.max(...ys))/2;return y[i]}
+ roots.forEach(lay);
+ function blockers(tech,stand){const e=eff[stand]||{};return Object.keys(e).filter(m=>m!='none'&&e[m][tech]&&e[m][tech][1]>0&&e[m][tech][0]/e[m][tech][1]<0.5)}
+ function draw(){const W=1180,H=Math.max(420,leaf*15+60),m={l:30,r:200,t:30,b:30};const host=$('#graph');host.innerHTML='';
+  const svg=S('svg',{width:W,height:H,viewBox:`0 0 ${W} ${H}`},host);
+  const x=d=>m.l+(d-1)*((W-m.l-m.r)/4),yy=v=>m.t+v*((H-m.t-m.b)/Math.max(1,leaf-1));
+  for(let d=1;d<=5;d++)T(svg,x(d),16,'step '+d,{'text-anchor':'middle','font-size':'11',fill:'#666'});
+  const model=$('#gmodel').value,path=$('#gpath').value,stand=$('#gstand').value;const dd=(det[model]||{})[path]||{};
+  G.edges.forEach(([a,b])=>{const A=G.nodes[a],B=G.nodes[b];S('path',{d:`M${x(A.depth)},${yy(y[a])} C${x(A.depth)+60},${yy(y[a])} ${x(B.depth)-60},${yy(y[b])} ${x(B.depth)},${yy(y[b])}`,fill:'none',stroke:'#c8c8c8','stroke-width':1.2},svg)});
+  G.nodes.forEach(n=>{const v=dd[n.tech];const p=v?v[0]:null;const bl=blockers(n.tech,stand);const cx=x(n.depth),cy=yy(y[n.id]);
+   const g=S('g',{},svg);
+   if(bl.length)S('circle',{cx,cy,r:9.5,fill:'none',stroke:'#ec4647','stroke-width':2},g);
+   const sh=n.branch?S('rect',{x:cx-6,y:cy-6,width:12,height:12,transform:`rotate(45 ${cx} ${cy})`,fill:p==null?'#ddd':seq(p),stroke:'#333','stroke-width':1},g):
+     S('circle',{cx,cy,r:6,fill:p==null?'#ddd':seq(p),stroke:'#555','stroke-width':1},g);
+   if(!(kids[n.id]||[]).length)T(g,cx+12,cy+4,n.flows[0].replace(/_/g,' ').slice(0,30),{'font-size':'10.5',fill:'#333'});
+   hov(g,()=>{const all=Object.keys(eff).map(s=>`<b>${s}</b>: ${blockers(n.tech,s).join(', ')||'none'}`).join('<br>');
+    const w=(det[model]||{}).wired||{},f=(det[model]||{})['Wi-Fi']||{};
+    return `<b>${n.tech}</b> · step ${n.depth}<br>flows through: ${n.flows.length}${n.branch?'<br>◆ branch → '+n.branch.join(', '):''}<br>CTI detected (${model}): wired ${w[n.tech]?f3(w[n.tech][0])+' (n '+w[n.tech][1]+')':'–'}, Wi-Fi ${f[n.tech]?f3(f[n.tech][0])+' (n '+f[n.tech][1]+')':'–'}<br>blocked by:<br>${all}`})});
+ }
+ ['#gmodel','#gpath','#gstand'].forEach(s=>$(s).onchange=draw);draw();
+ $('#glegend').innerHTML=`<span><i style="background:${seq(0)}"></i>0 % detected</span><span><i style="background:${seq(.5)}"></i>50 %</span><span><i style="background:${seq(1)}"></i>100 %</span><span><i style="background:#ddd"></i>no windows</span><span>◆ branch point (${D.graph.n_branch})</span><span><i style="background:none;border:2px solid #ec4647;border-radius:50%"></i>blocked by ≥1 mechanism</span><span>${D.graph.n_flows} flows</span>`;
+})();
+
+/* 3 timeline */
+(function(){const R=D.runs;if(!R.length){$('#timeline').textContent='no runs';return}
+ const sels=[['#rsc','scenario'],['#rpol','policy'],['#rst','standing'],['#rval','validity']];
+ sels.forEach(([s,k])=>{opts($(s),['all',...uniq(R.map(r=>r[k])).sort()]);$(s).onchange=fill});
+ function fill(){const f=R.filter(r=>sels.every(([s,k])=>$(s).value=='all'||r[k]==$(s).value));
+  opts($('#rrun'),f.map(r=>r.id).reverse(),true);draw()}
+ $('#rrun').onchange=draw;
+ function draw(){const r=R.find(x=>x.id==$('#rrun').value);const host=$('#timeline');host.innerHTML='';if(!r)return;
+  const tmax=Math.max(...r.log.map(e=>e[0]),...r.steps.map(s=>s[1]))+5;const W=1180,m={l:130,r:20},x=lin(0,tmax,m.l,W-m.r);
+  const nS=r.steps.length,hA=26*Math.max(1,nS)+30,hB=110,hC=16*D.mechs.length+30,H=hA+hB+hC+40;
+  const svg=S('svg',{width:W,height:H,viewBox:`0 0 ${W} ${H}`},host);
+  const ticks=[];for(let t=0;t<=tmax;t+=20)ticks.push(t);
+  const ax=S('g',{class:'ax'},svg);ticks.forEach(t=>{S('line',{x1:x(t),x2:x(t),y1:20,y2:H-30,stroke:'#eee'},svg);T(ax,x(t),H-14,t,{'text-anchor':'middle'})});
+  T(ax,(m.l+W)/2,H-1,'time since capture start (s)',{'text-anchor':'middle'});
+  if(r.t_attack!=null){S('line',{x1:x(r.t_attack),x2:x(r.t_attack),y1:20,y2:H-30,stroke:'#191919','stroke-dasharray':'4 3'},svg);
+   const st=T(svg,x(r.t_attack),16,'★ first contact',{'text-anchor':'middle','font-size':'12','font-weight':'700'})}
+  // (a)
+  T(svg,4,34,'(a) attack steps',{'font-weight':'700','font-size':'12'});
+  r.steps.forEach((s,i)=>{const yy=30+i*26;const b=S('rect',{x:x(s[0]),y:yy,width:Math.max(2,x(s[1])-x(s[0])),height:18,rx:4,fill:s[3]?'#008a17':'#f47230'},svg);
+   T(svg,m.l-6,yy+13,s[2],{'text-anchor':'end','font-size':'11'});hov(b,`<b>${s[2]}</b><br>${s[0]}–${s[1]} s<br>${s[3]?'achieved':'not achieved'}`)});
+  // (b)
+  const y0=hA+10,yb=lin(0,1,y0+hB-20,y0+10);T(svg,4,y0+12,'(b) CTI',{'font-weight':'700','font-size':'12'});
+  T(svg,m.l-6,yb(1)+4,'1.0',{'text-anchor':'end','font-size':'10',fill:'#666'});T(svg,m.l-6,yb(0)+4,'0',{'text-anchor':'end','font-size':'10',fill:'#666'});
+  T(svg,m.l-6,yb(.5)+4,'P(scenario)',{'text-anchor':'end','font-size':'10',fill:'#666'});
+  S('path',{d:'M'+r.log.map(e=>`${x(e[0])},${yb(e[2]||0)}`).join('L'),fill:'none',stroke:'#257de0','stroke-width':2},svg);
+  const techs=uniq(r.log.map(e=>e[1]));const tc=t=>t=='benign'?'#c8c8c8':C[(techs.indexOf(t)+1)%8];
+  r.log.forEach(e=>{const b=S('rect',{x:x(e[0])-2,y:y0+hB-14,width:Math.max(2,x(1)-x(0)),height:8,fill:tc(e[1])},svg);hov(b,`t ${e[0]} s<br>technique: <b>${e[1]}</b><br>P(scenario) ${f3(e[2])}<br>next: ${e[3]}`)});
+  T(svg,m.l-6,y0+hB-6,'technique',{'text-anchor':'end','font-size':'10',fill:'#666'});
+  // (c)
+  const y1=hA+hB+20;T(svg,4,y1+12,'(c) MTD level',{'font-weight':'700','font-size':'12'});
+  D.mechs.forEach((mm,i)=>{const yy=y1+20+i*16;T(svg,m.l-6,yy+11,mm,{'text-anchor':'end','font-size':'10.5'});
+   r.log.forEach(e=>{const v=e[4][i];if(v>0){const b=S('rect',{x:x(e[0]),y:yy,width:Math.max(1.5,x(1)-x(0)),height:13,fill:seq(v)},svg);hov(b,`${mm} level ${v}<br>decision t ${e[0]} s, in force ${e[5]??'–'} s`)}})});
+  r.acts.forEach(a=>{const i=D.mechs.indexOf(a[1]);if(i<0)return;const yy=y1+20+i*16;const t=S('path',{d:`M${x(a[0])},${yy-2}l-3,-4h6z`,fill:'#191919'},svg);hov(t,`${a[1]} ${a[2]} applied at ${a[0]} s`)});
+  $('#tlcap').innerHTML=`<b>Fig. 3.</b> ${r.id} · ${r.scenario} · ${r.context} · policy ${r.policy} · ${r.standing} · objective ${r.reached?'reached':'not reached'} · <span class="chip ${r.validity}">${r.validity}</span>. (a) green achieved, orange not; (b) blue line P(scenario), band = technique identified per window (grey = benign); (c) colour = level (light 0.5 → dark 1.0), ▼ = mechanism applied (move / set).`;
+ }
+ fill()})();
+
+/* 4 heatmap */
+(function(){const E=D.effect,st=Object.keys(E);let cur=st.includes('Wi-Fi allow-listed member')?'Wi-Fi allow-listed member':st[0];const c=$('#hctl');
+ st.forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{cur=s;draw()};c.appendChild(b)});
+ function draw(){[...c.children].forEach(b=>b.className=b.textContent==cur?'on':'');const e=E[cur];
+  const eff=mm=>{const v=Object.values(e[mm]);const n=v.reduce((s,c)=>s+c[1],0);return n?v.reduce((s,c)=>s+c[1]-c[0],0)/n:0};
+  const mechs=Object.keys(e).sort((a,b)=>a=='none'?1:b=='none'?-1:eff(b)-eff(a));
+  const tb=t=>{let k=0,n=0;mechs.forEach(mm=>{const c=e[mm][t];if(c&&mm!='none'){k+=c[1]-c[0];n+=c[1]}});return n?k/n:0};
+  const techs=uniq(Object.values(e).flatMap(t=>Object.keys(t))).sort((a,b)=>tb(b)-tb(a));
+  const cw=92,ch=26,m={l:120,t:90};const W=m.l+techs.length*cw+20,H=m.t+mechs.length*ch+20;const host=$('#heat');host.innerHTML='';
+  const svg=S('svg',{width:W,height:H},host);
+  techs.forEach((t,j)=>T(svg,m.l+j*cw+cw/2,m.t-8,t,{'text-anchor':'start','font-size':'11',transform:`rotate(-30 ${m.l+j*cw+cw/2} ${m.t-8})`}));
+  mechs.forEach((mm,i)=>{T(svg,m.l-8,m.t+i*ch+17,mm,{'text-anchor':'end','font-size':'11.5'});
+   techs.forEach((t,j)=>{const v=e[mm][t];if(!v)return;const bl=v[1]-v[0],p=bl/v[1];
+    const r=S('rect',{x:m.l+j*cw+1,y:m.t+i*ch+1,width:cw-2,height:ch-2,rx:3,fill:seq(p)},svg);
+    T(svg,m.l+j*cw+cw/2,m.t+i*ch+17,`${bl}/${v[1]}`,{'text-anchor':'middle','font-size':'11',fill:p>.55?'#fff':'#191919'});
+    hov(r,`<b>${mm}</b> vs <b>${t}</b><br>${cur}<br>blocked ${bl} of ${v[1]} (${f3(p)})`)})})}
+ draw()})();
+
+/* 5 sweep */
+(function(){const SW=D.sweep;if(!SW.length){$('#sw1').textContent='no sweep reports yet';}
+ const s1=$('#ssw'),s2=$('#sst'),s3=$('#svar');
+ function o1(){opts(s1,uniq(SW.map(r=>r.sweep)),true);o2()}
+ function o2(){opts(s2,uniq(SW.filter(r=>r.sweep==s1.value).map(r=>r.standing)),true);o3()}
+ function o3(){opts(s3,uniq(SW.filter(r=>r.sweep==s1.value&&r.standing==s2.value).map(r=>r.variant)),true);draw()}
+ s1.onchange=o2;s2.onchange=o3;s3.onchange=draw;
+ const pols=GROUPS.map(g=>g.name);
+ function panel(host,key,nkey,yl,lab,hollow){const rows=SW.filter(r=>r.sweep==s1.value&&r.standing==s2.value&&r.variant==s3.value);host.innerHTML='';
+  const invalid=rows.length&&rows[0].validity=='invalid';
+  const W=372,H=290,m={l:52,r:78,t:44,b:40};const svg=S('svg',{width:W,height:H},host);const x=lin(0.2,1.05,m.l,W-m.r),y=lin(0,1,H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[0.25,0.5,0.75,1],[0,0.25,0.5,0.75,1],'budget (share of max resources)',yl,'');
+  // claim title
+  const at=b=>rows.find(r=>r.policy=='PPO-Lagrangian'&&r.budget==b),st=b=>rows.find(r=>r.policy=='best static'&&r.budget==b);
+  let claim='';const a5=at(0.5),s5=st(0.5);
+  if(invalid)claim='INVALID — withdrawn (attacker alias artefact)';
+  else if(a5&&s5&&a5[key]!=null&&s5[key]!=null){const d=a5[key]-s5[key];
+   claim=key.startsWith('R')?(d>0.005?'PPO keeps higher R than best static at budget 0.5':d<-0.005?'PPO has lower R than best static at budget 0.5':'PPO and best static: same R at budget 0.5'):
+    (d<-0.005?'PPO breaches less than best static at budget 0.5':d>0.005?'PPO breaches MORE than best static at budget 0.5':'PPO = best static at budget 0.5');}
+  else claim='no PPO / static pair at budget 0.5 yet';
+  T(svg,4,14,lab+' '+claim,{'font-weight':'700','font-size':'12'});
+  const used=[];
+  GROUPS.forEach((g,k)=>{const pts=rows.filter(r=>r.policy==g.name&&r[key]!=null).sort((a,b)=>a.budget-b.budget);if(!pts.length)return;
+   const col=invalid?'#9a9a9a':g.c,dx=(k-2)*4;
+   S('path',{d:'M'+pts.map(r=>`${x(r.budget)+dx},${y(r[key])}`).join('L'),fill:'none',stroke:col,'stroke-width':2,'stroke-dasharray':g.dash},svg);
+   pts.forEach(r=>{const n=r[nkey];if(n&&!key.startsWith('R')){const ci=wil(Math.round(r[key]*n),n);S('line',{x1:x(r.budget)+dx,x2:x(r.budget)+dx,y1:y(ci[0]),y2:y(ci[1]),stroke:col,'stroke-width':1.2},svg)}
+    const mk=marker(svg,g.mk,x(r.budget)+dx,y(r[key]),col,hollow);
+    hov(mk,`<b>${g.name}</b> · budget ${r.budget}<br>${yl}: ${f3(r[key])}${n?' (n '+n+')':''}<br>breach flight ${f3(r.breach_flight)} · ground ${f3(r.breach_ground)}<br>R ${f3(r.R)} · CC CPU flight ${f3(r.cpu_flight)} s/s<br>${Object.entries(r.levels).map(([k,v])=>k+' '+v).join(', ')}`)});
+   const last=pts[pts.length-1];let ly=y(last[key]);while(used.some(u=>Math.abs(u-ly)<11))ly+=11;used.push(ly);
+   T(svg,x(1.05)+4,ly+4,g.short,{'font-size':'10.5',fill:'#191919'});S('line',{x1:x(last.budget)+dx+5,x2:x(1.05)+2,y1:y(last[key]),y2:ly,stroke:col,'stroke-width':.8},svg)});
+  // annotate the key difference at budget 0.5 (PPO vs best static)
+  if(!invalid&&a5&&s5&&a5[key]!=null&&s5[key]!=null){const d=a5[key]-s5[key],pv=a5.paired_vs_static;
+   S('line',{x1:x(0.5)+14,x2:x(0.5)+14,y1:y(a5[key]),y2:y(s5[key]),stroke:'#191919','stroke-width':1,'marker-end':''},svg);
+   let s=`Δ ${d>=0?'+':''}${d.toFixed(3)}`;if(pv&&!key.startsWith('R'))s+=` · all ctx Δ ${pv.mean_diff>=0?'+':''}${pv.mean_diff.toFixed(3)} [${pv.ci95.map(v=>v.toFixed(3)).join(', ')}], McNemar p ${pv.mcnemar_p}, n ${pv.n}`;
+   T(svg,m.l+4,30,s,{'font-size':'10',fill:'#333'})}
+  if(invalid){const pat=S('pattern',{id:'hatch'+lab.replace(/\W/g,''),width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},S('defs',{},svg));S('line',{x1:0,y1:0,x2:0,y2:8,stroke:'#bbb','stroke-width':3},pat);
+   S('rect',{x:m.l,y:m.t,width:W-m.l-m.r,height:H-m.t-m.b,fill:`url(#hatch${lab.replace(/\W/g,'')})`,'fill-opacity':.5},svg);T(svg,(m.l+W-m.r)/2,(m.t+H-m.b)/2,'INVALID (무효)',{'text-anchor':'middle','font-size':'20','font-weight':'700',fill:'#9b1c1d'})}
+ }
+ function draw(){panel($('#sw1'),'breach_flight','n_flight','breach, flight (share)','(a)',false);panel($('#sw2'),'breach_ground','n_ground','breach, ground (share)','(b)',true);panel($('#sw3'),'R_flight','n_flight','resilience R, flight (0-1)','(c)',false);
+  const any=SW.find(r=>r.sweep==s1.value);$('#swcap').innerHTML=`<b>Fig. 5 (a-c).</b> Sweep ${s1.value} <span class="chip ${any?any.validity.split(' ')[0]:''}">${any?any.validity:''}</span> · standing ${s2.value} · ${s3.value}. Panel titles state the PPO vs best-static comparison at budget 0.5 computed from the data; Δ = PPO − best static in that context; the paired test (McNemar, bootstrap 95 % CI) is over all 160 held-out episodes (common random numbers). Hover a point for the vector and resource use.`}
+ o1();
+ /* timing */
+ const TM=D.timing;
+ (function(){const host=$('#tm1');const W=372,H=260,m={l:52,r:12,t:24,b:40};const svg=S('svg',{width:W,height:H},host);
+  const rs=TM.races;const mx=Math.max(1,...rs.map(r=>r.moves));const x=lin(-0.5,mx+0.5,m.l,W-m.r),y=lin(-0.2,1.2,H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[...Array(mx+1).keys()],[],'moves between recon and attack','',"(d)");
+  T(svg,m.l-6,y(1)+4,'achieved',{'text-anchor':'end','font-size':'10.5'});T(svg,m.l-6,y(0)+4,'blocked',{'text-anchor':'end','font-size':'10.5'});
+  rs.forEach((r,i)=>{const c=S('circle',{cx:x(r.moves)+((i%5)-2)*4,cy:y(r.achieved?1:0)+((i%3)-1)*5,r:4.5,fill:r.spec.startsWith('ip')?C[0]:C[1],stroke:'#fff','stroke-width':1.5},svg);hov(c,`${r.spec}<br>moves ${r.moves} · recon→attack ${r.gap} s<br>${r.achieved?'achieved':'blocked'}`)});
+  S('circle',{cx:m.l+10,cy:m.t,r:4,fill:C[0]},svg);T(svg,m.l+18,m.t+4,'ip_shuffle',{'font-size':'10.5'});S('circle',{cx:m.l+90,cy:m.t,r:4,fill:C[1]},svg);T(svg,m.l+98,m.t+4,'mav_port_hop',{'font-size':'10.5'})})();
+ (function(){const host=$('#tm2');const W=372,H=260,m={l:52,r:12,t:24,b:40};const svg=S('svg',{width:W,height:H},host);const x=lin(0,1,m.l,W-m.r),y=lin(0,1,H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[0,.25,.5,.75,1],[0,.25,.5,.75,1],'predicted P(step fails)','observed share failed','(e)');
+  S('line',{x1:x(0),y1:y(0),x2:x(1),y2:y(1),stroke:'#aaa','stroke-dasharray':'5 4'},svg);
+  (TM.calibration||[]).forEach(c=>{const e=S('circle',{cx:x(c.p_pred),cy:y(c.failed),r:4+Math.sqrt(c.n),fill:C[0],'fill-opacity':.8,stroke:'#fff','stroke-width':2},svg);hov(e,`predicted ${f3(c.p_pred)}<br>observed ${f3(c.failed)}<br>n ${c.n}`)})})();
+ (function(){const host=$('#tm3');const W=372,H=260,m={l:52,r:12,t:24,b:40};const svg=S('svg',{width:W,height:H},host);
+  const h=(TM.observe||[]).filter(o=>o.d_wire_s!=null);if(!h.length){T(svg,20,60,'observation-delay measurement running',{'font-size':'12',fill:'#8a3b00'});return}
+  const mx=Math.max(6,...h.map(o=>o.d_wire_s));const bins=Math.ceil(mx/0.5);const cnt=Array(bins).fill(0);h.forEach(o=>cnt[Math.min(bins-1,Math.floor(o.d_wire_s/0.5))]++);
+  const x=lin(0,bins*0.5,m.l,W-m.r),y=lin(0,Math.max(...cnt),H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[0,1,2,3,4,5,6].filter(v=>v<=bins*0.5),[0,Math.max(...cnt)],'delay from hop to first GCS connection (s)','hops','(f)');
+  cnt.forEach((c,i)=>{if(!c)return;const r=S('rect',{x:x(i*0.5)+1,y:y(c),width:x(0.5)-x(0)-2,height:y(0)-y(c),rx:3,fill:C[2]},svg);hov(r,`${i*0.5}–${i*0.5+0.5} s: ${c} hops`)});
+  S('line',{x1:x(TM.overlap),x2:x(TM.overlap),y1:m.t,y2:H-m.b,stroke:'#191919','stroke-dasharray':'5 4'},svg);T(svg,x(TM.overlap)+4,m.t+10,`overlap ${TM.overlap} s`,{'font-size':'10.5'});
+  const s=TM.observe_summary||{};T(svg,W-m.r,m.t+24,`n ${h.length} of ${s.hops} hops · probe every ${TM.observe_probe_every} s`,{'text-anchor':'end','font-size':'10.5',fill:'#666'})})();
+})();
+
+/* 6 CTI */
+(function(){const Cd=D.cti;const mods=Object.keys(Cd.by_step);opts($('#cmod'),Object.keys(Cd.detection));if(Object.keys(Cd.detection).includes('cti_live_pooled'))$('#cmod').value='cti_live_pooled';
+ function a(){const host=$('#c1');host.innerHTML='';const cal=$('#ccal').value;const used=[];const W=372,H=260,m={l:52,r:96,t:24,b:40};const svg=S('svg',{width:W,height:H},host);const x=lin(1,5,m.l,W-m.r),y=lin(0,1,H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[1,2,3,4,5],[0,.25,.5,.75,1],'attack steps seen','flow identification accuracy','(a)');
+  S('path',{d:'M'+[1,2,3,4,5].map(k=>`${x(k)},${y(Cd.bound[k])}`).join('L'),fill:'none',stroke:'#191919','stroke-dasharray':'6 4','stroke-width':1.5},svg);
+  mods.forEach((md,i)=>{const bs=(Cd.by_step[md]||{})[cal]||{};const ks=Object.keys(bs).map(Number).sort();if(!ks.length)return;
+   S('path',{d:'M'+ks.map(k=>`${x(k)},${y(bs[k].acc+bs[k].acc_sd)}`).join('L')+'L'+ks.slice().reverse().map(k=>`${x(k)},${y(bs[k].acc-bs[k].acc_sd)}`).join('L')+'Z',fill:C[i],'fill-opacity':.12},svg);
+   S('path',{d:'M'+ks.map(k=>`${x(k)},${y(bs[k].acc)}`).join('L'),fill:'none',stroke:C[i],'stroke-width':2},svg);
+   ks.forEach(k=>{const c=S('circle',{cx:x(k),cy:y(bs[k].acc),r:4,fill:C[i],stroke:'#fff','stroke-width':1.5},svg);hov(c,`<b>${md}</b> (${cal})<br>step ${k}: accuracy ${f3(bs[k].acc)} ± ${f3(bs[k].acc_sd)}<br>bound ${f3(Cd.bound[k])}`)});
+   const kl=ks[ks.length-1];let ly=y(bs[kl].acc);while(used.some(u=>Math.abs(u-ly)<11))ly+=11;used.push(ly);
+   T(svg,x(kl)+8,ly+4,md.replace('_',' '),{'font-size':'10.5',fill:'#191919'})});
+  T(svg,m.l+6,m.t+10,'- - prefix bound',{'font-size':'10.5'})}
+ function b(){const host=$('#c2');host.innerHTML='';const W=372,H=260,m={l:52,r:12,t:24,b:40};const svg=S('svg',{width:W,height:H},host);const x=lin(1,5,m.l,W-m.r),y=lin(0,.3,H-m.b,m.t);
+  axes(svg,x,y,W,H,m,[1,2,3,4,5],[0,.1,.2,.3],'attack steps seen','ECE','(b)');
+  S('line',{x1:m.l,x2:W-m.r,y1:y(.1),y2:y(.1),stroke:'#191919','stroke-dasharray':'2 3'},svg);T(svg,W-m.r,y(.1)-4,'target 0.10',{'text-anchor':'end','font-size':'10'});
+  ['temp','iso'].forEach((cal,i)=>{const bs=((Cd.by_step.tcn_hier||{})[cal])||{};const ks=Object.keys(bs).map(Number).sort();if(!ks.length)return;
+   S('path',{d:'M'+ks.map(k=>`${x(k)},${y(bs[k].ece)}`).join('L'),fill:'none',stroke:C[i],'stroke-width':2,'stroke-dasharray':i?'6 3':''},svg);
+   ks.forEach(k=>{const c=S('circle',{cx:x(k),cy:y(bs[k].ece),r:4,fill:C[i],stroke:'#fff','stroke-width':1.5},svg);hov(c,`tcn_hier ${cal}<br>step ${k}: ECE ${f3(bs[k].ece)} ± ${f3(bs[k].ece_sd)}`)});
+   T(svg,m.l+8+i*80,m.t+10,cal=='temp'?'temperature':'isotonic',{'font-size':'10.5',fill:C[i]})})}
+ function c(){const host=$('#c3');host.innerHTML='';const d=Cd.detection[$('#cmod').value]||{};const techs=uniq(Object.values(d).flatMap(o=>Object.keys(o))).sort((a,b)=>(((d.wired||{})[b]||[0])[0])-(((d.wired||{})[a]||[0])[0]));
+  const W=372,H=260,m={l:120,r:12,t:24,b:40};const svg=S('svg',{width:W,height:H},host);const x=lin(0,1,m.l,W-m.r);const bh=(H-m.t-m.b)/Math.max(1,techs.length);
+  axes(svg,x,v=>0,W,H,m,[0,.5,1],[],'share of attack windows detected','',"(c)");
+  techs.forEach((t,i)=>{T(svg,m.l-6,m.t+i*bh+bh/2+4,t,{'text-anchor':'end','font-size':'10.5'});
+   ['wired','Wi-Fi'].forEach((p,k)=>{const v=(d[p]||{})[t];if(!v)return;const r=S('rect',{x:m.l,y:m.t+i*bh+k*(bh/2-1)+1,width:Math.max(1,x(v[0])-m.l),height:bh/2-2,rx:2,fill:C[k]},svg);hov(r,`${t} · ${p}<br>detected ${f3(v[0])} of ${v[1]} windows`)})});
+  S('rect',{x:W-110,y:m.t-14,width:10,height:8,fill:C[0]},svg);T(svg,W-96,m.t-7,'wired',{'font-size':'10.5'});S('rect',{x:W-58,y:m.t-14,width:10,height:8,fill:C[1]},svg);T(svg,W-44,m.t-7,'Wi-Fi',{'font-size':'10.5'})}
+ $('#ccal').onchange=a;$('#cmod').onchange=c;a();b();c()})();
+</script></body></html>

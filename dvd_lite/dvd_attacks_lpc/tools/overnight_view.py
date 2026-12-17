@@ -73,8 +73,29 @@ def kst_now():
     return time.strftime("%Y-%m-%d %H:%M:%S KST", time.localtime())
 
 
+def _running(pat):
+    import subprocess
+    try:
+        return bool(subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True, timeout=5).stdout.strip())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def in_progress():
+    """What is running now, from live processes (the v3 / q387 queue entries below are kept for old logs)."""
     parts = []
+    if _running("scratchpad/q402.sh"):
+        n = len(list((RES / "budget_sweep_v3b").glob("*/*/b*/multi_mtd_ppo_report.json")))
+        parts.append(f"PPO sweep v3b (pre-registered; member / observe 1-10 s / outsider; primary = flight): "
+                     f"{n} budget reports written")
+    if _running("measure_observe_delay.py"):
+        parts.append("observation-delay measurement (monitor capture + WPA2 decryption, hop levels 1.0 / 0.75 / 0.5)")
+    if _running("scratchpad/q406.sh"):
+        n = len(list(Path("/home/user/tifs/data/mtd_closed_loop").glob("*_r12[1-3]"))) + \
+            len(list(Path("/home/user/tifs/data/mtd_closed_loop").glob("*_r13[1-3]")))
+        parts.append(f"corrected flight closed loop (member, full scan; 5 arms x 4 scenarios x 3 reps): {n}/60 runs")
+    if parts:
+        return "; ".join(parts)
     q386 = (LOGS / "q386.out")
     if q386.exists():
         t = q386.read_text()
@@ -255,9 +276,25 @@ def figures(embed=False, rel="overnight"):
     return out
 
 
+def sec_validity():
+    """Result validity board (same list as dashboard.html section 1)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_dashboard", Path(__file__).with_name("build_dashboard.py"))
+    bd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    col = {"valid": "#0a5c17", "invalid": "#9b1c1d", "exploratory": "#7a5200", "running": "#0d4f9c"}
+    rows = [[f"<b style='color:{col.get(v['status'], '#333')}'>{E(v['status'])}</b>", E(v["result"]), E(v["reason"]),
+             E(v["replaced_by"])] for v in bd.validity()]
+    head = "".join(f"<th>{h}</th>" for h in ("status", "result", "reason", "replaced by"))
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    return ("<h3>Result validity board</h3><p class='n'>Interactive version with attack graph, run timelines, "
+            "reviewer responses and before/after: <a href='dashboard.html'>dashboard.html</a></p>"
+            f"<table><tr>{head}</tr>{body}</table>")
+
+
 def fragment(embed=False, rel="overnight", log_rows=None):
     body = ""
-    for f in (sec_v3, sec_timing, sec_hop, sec_budget, sec_cti, sec_wifi):
+    for f in (sec_validity, sec_v3, sec_timing, sec_hop, sec_budget, sec_cti, sec_wifi):
         try:
             body += f()
         except Exception as e:  # noqa: BLE001  one broken section must not hide the others
