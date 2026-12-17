@@ -915,9 +915,20 @@ def gallery(out: Path, copy_dir: Path = None):
              "(attack start, MTD applied, recovery); ▼ minimum, ▲ maximum; dotted lines and light bands: phases; "
              "* p&lt;0.05, ** p&lt;0.01, *** p&lt;0.001 (paired test named in the caption); shaded band or error bar: "
              "95 % CI with n. Series differ in colour, marker and line style so they stay distinct in greyscale.</div>")
+    try:  # latest overnight results (status line on top, screen figures + tables at the end)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("overnight_view", Path(__file__).resolve().parent / "overnight_view.py")
+        ov = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ov)
+        frag = ov.fragment(embed=True)
+        status = f"<style>{ov.CSS}</style><div class='ov'>{ov.status_line()}</div>"
+        latest = f"<h1 id='latest'>Latest results (overnight 16 -> 17 Dec, screen figures)</h1>{frag}"
+    except Exception as e:  # noqa: BLE001
+        status, latest = "", f"<p class='pending'>overnight view failed: {html.escape(repr(e))}</p>"
     page = (f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>TIFS figures</title><style>{CSS}</style>"
-            f"</head><body><main><h1>Figures</h1><p class='sub'>IEEE Transactions style (Times, 3.5 in / 7.16 in, "
-            f"600 dpi PNG + vector PDF). Click a figure to enlarge.</p>{rules}{''.join(parts)}</main>"
+            f"</head><body><main>{status}<h1>Figures</h1><p class='sub'>IEEE Transactions style (Times, 3.5 in / 7.16 in, "
+            f"600 dpi PNG + vector PDF). Click a figure to enlarge. <a href='#latest'>Latest overnight results</a> at the "
+            f"end.</p>{rules}{''.join(parts)}{latest}</main>"
             "<div id='zoom' onclick=\"this.style.display='none'\"><img></div><script>function zoom(i){const z="
             "document.getElementById('zoom');z.querySelector('img').src=i.src;z.style.display='block';}</script>"
             "</body></html>")

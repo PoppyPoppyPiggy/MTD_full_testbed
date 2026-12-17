@@ -580,6 +580,19 @@ else:
                               for k in ("probe_on", "probe_off")}))
 ''')
 
+# section 0, placed right after the title: latest overnight results (tools/overnight_view.py), with update time
+C[1:1] = [nbf.v4.new_markdown_cell("## 0. Latest results (overnight 16 -> 17 Dec)\n\nStatus line (last update, work in "
+                                   "progress), corrected PPO sweep v3, timing-race model, member-synchronised port-hop "
+                                   "cost, budget sweep and flight closed loop (exploratory), CTI retrained on pooled "
+                                   "wired + Wi-Fi data, Wi-Fi attacker path, decision log. Full sections 1-11 follow."),
+          nbf.v4.new_code_cell(r'''
+import importlib.util, pathlib
+from IPython.display import HTML, display
+_p = pathlib.Path("../tools/overnight_view.py").resolve()
+_s = importlib.util.spec_from_file_location("overnight_view", _p); _ov = importlib.util.module_from_spec(_s); _s.loader.exec_module(_ov)
+display(HTML(_ov.fragment(embed=True)))
+'''.strip())]
+
 nb = nbf.v4.new_notebook()
 nb["cells"] = C
 nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}

@@ -764,8 +764,25 @@ def effect_body(st):
     return kv + figs
 
 
+def _overnight():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("overnight_view", Path(__file__).resolve().parent / "overnight_view.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)     # re-read each cycle, so edits show without restarting the dashboard
+    return m
+
+
 def render(st, refresh):
     pg = Page()
+    try:
+        ov = _overnight()
+        status, latest = ov.status_line(), ov.fragment(embed=False, rel="overnight")
+    except Exception as e:  # noqa: BLE001
+        status, latest = f"<p class='empty'>overnight view failed: {esc(repr(e))}</p>", ""
+    if latest:
+        pg.cell("Latest results (overnight 16 -> 17 Dec)", "Corrected PPO sweep v3, timing-race model, "
+                "member-synchronised port-hop cost, budget sweep and flight closed loop (exploratory), CTI retrained on "
+                "pooled wired + Wi-Fi data, Wi-Fi attacker path, and the decision log.", latest, fn=None)
     pg.cell("Pipeline progress", "Each stage of the running pipelines, read from their logs and output folders. "
             "Expected end times are linear extrapolations from the pace so far.", pipeline_table(st), fn=stage_mtd5)
     f = fig_attack(st)
@@ -824,7 +841,7 @@ def render(st, refresh):
             f"<title>TIFS testbed - live</title><noscript><meta http-equiv='refresh' content='{refresh}'></noscript>"
             f"<style>{CSS}</style></head><body><header><div class='bar'><b>TIFS TESTBED · LIVE</b>"
             f"<span>updated {esc(st['t_kst'])} · refreshes every {refresh} s</span></div></header><main>"
-            f"<h1>Attack flows, moving-target defence and scenario identification</h1>"
+            f"{status}<h1>Attack flows, moving-target defence and scenario identification</h1>"
             f"<p class='standfirst'>Live view of the experiments running on the DVD testbed: collection progress, the "
             f"attack under way, MTD actions, link cost and GPU model training.</p>"
             f"<div class='meta'>Read-only: this page is rebuilt from log and result files; it sends nothing to the testbed.</div>"
@@ -875,6 +892,10 @@ def main():
                 shutil.copyfile(LIVE / "live.html", dst / "live.html.tmp")
                 os.replace(dst / "live.html.tmp", dst / "live.html")
                 sync_effect_figures(dst / "effect")
+                try:
+                    _overnight().copy_figures(dst / "overnight")
+                except Exception:  # noqa: BLE001
+                    pass
             sync_effect_figures(LIVE / "effect")
             prev = st
         except Exception as e:  # noqa: BLE001  never die: log and try again next round
