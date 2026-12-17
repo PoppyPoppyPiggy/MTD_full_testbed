@@ -1,0 +1,16 @@
+#!/bin/bash
+# Paths and interpreters for one end-to-end run (sourced by every step script). RUN is set by 00_run_all.sh.
+: "${RUN:?RUN not set}"
+export L=/home/user/tifs/wt_flow39/dvd_lite/dvd_attacks_lpc
+export E=$L/pipeline/e2e
+export VPY=/home/user/tifs/.venv/bin/python        # scapy, sklearn, pymavlink (testbed steps)
+export GPY=/home/user/tifs/.venv_gpu/bin/python    # torch + CUDA (CTI)
+export TPY=/usr/bin/python3                        # torch CPU (PPO)
+# every output of this run stays under $RUN (tifs/config.py reads TIFS_DATA / TIFS_RESULTS)
+export TIFS_DATA=$RUN/data TIFS_RESULTS=$RUN/results
+export D=$TIFS_DATA R=$TIFS_RESULTS
+export TIFS_CMDLOG=$RUN/logs/commands.jsonl       # attacker + MTD commands, verbatim (tifs/testbed.sh)
+export WIFI_ATT=192.168.13.15                      # allow-listed Wi-Fi attacker address (not online otherwise)
+export SCEN=SC2_mode_hijack,SC4_telemetry_deception,SC6_web_pivot,SC7_exfiltration   # measured over Wi-Fi
+mkdir -p "$D" "$R" "$RUN/logs"
+cd "$L"

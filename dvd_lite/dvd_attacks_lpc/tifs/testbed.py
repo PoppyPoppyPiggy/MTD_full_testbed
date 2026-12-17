@@ -18,11 +18,34 @@ from .config import (ATTACKER, ATTACKER_IP, CC, CC_WIFI_IP, FC_IP, GCS, GCS_IP, 
 
 # ----------------------------------------------------------------------------- shell / containers
 def sh(cmd: str, check: bool = False, timeout: Optional[float] = 300) -> subprocess.CompletedProcess:
-    """Shell command; a default timeout keeps an unattended pipeline from hanging on a stuck docker exec."""
+    """Shell command; a default timeout keeps an unattended pipeline from hanging on a stuck docker exec.
+    With TIFS_CMDLOG=<file.jsonl> (end-to-end runs) every attacker command (docker exec ... attacker) and every MTD
+    command (nsenter / iptables / ip / tc) is appended verbatim with time, duration, rc and the output tail."""
+    t0 = time.time()
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+    _cmdlog(cmd, r, t0)
     if check and r.returncode != 0:
         raise RuntimeError(f"{cmd}: {r.stderr.strip()}")
     return r
+
+
+def _cmdlog(cmd: str, r: subprocess.CompletedProcess, t0: float) -> None:
+    path = os.environ.get("TIFS_CMDLOG")
+    if not path:
+        return
+    if f" {ATTACKER} " in cmd and cmd.lstrip().startswith("docker exec"):
+        who = "attacker"
+    elif cmd.lstrip().startswith("nsenter") or any(w in cmd for w in ("iptables", " tc ", "ip addr", "ip route")):
+        who = "mtd"
+    else:
+        return                                       # docker inspect, curl to the SIM API ...: not logged
+    try:
+        with open(path, "a") as f:
+            f.write(json.dumps({"t": round(t0, 3), "who": who, "cmd": cmd, "rc": r.returncode,
+                                "dur_s": round(time.time() - t0, 3), "out": (r.stdout or "")[-400:],
+                                "err": (r.stderr or "")[-200:]}) + "\n")
+    except OSError:
+        pass
 
 
 def pid(container: str) -> str:

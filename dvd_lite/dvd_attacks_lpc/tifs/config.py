@@ -10,6 +10,9 @@ from pathlib import Path
 CODE = Path(__file__).resolve().parents[1]                    # dvd_lite/dvd_attacks_lpc
 HOME = Path("/home/user/tifs") if os.geteuid() == 0 else Path.home() / "tifs"
 DATA, RESULTS, LOGS, INFRA = HOME / "data", HOME / "results", HOME / "logs", HOME / "infra"
+# end-to-end runs (pipeline/00_run_all.sh) write every output under their own run directory
+DATA = Path(os.environ["TIFS_DATA"]) if os.environ.get("TIFS_DATA") else DATA
+RESULTS = Path(os.environ["TIFS_RESULTS"]) if os.environ.get("TIFS_RESULTS") else RESULTS
 SINGLE_DIR = DATA / "cti_raw"                  # 01 single-attack runs
 SCENARIO_DIR = DATA / "cti_campaigns"          # 02 fixed-scenario runs
 CLOSED_LOOP_DIR = DATA / "mtd_closed_loop"     # 08 closed-loop runs

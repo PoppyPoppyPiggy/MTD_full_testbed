@@ -224,6 +224,14 @@ def run(a):
     w_done, post_until = 0, None
     thr = {"run": 0, "on": False, "last_alarm": -10 ** 6}
     meta["threshold_rule"] = {"on_after_windows": THR_ON, "hold_s": "latched" if THR_HOLD_S == float("inf") else THR_HOLD_S}
+    # provenance (2026-12-17, survey gap 1): exact command line, code version and the hop mode of this run
+    import os as _os
+    meta["provenance"] = {"argv": sys.argv, "git": subprocess.run(["git", "-c", "safe.directory=*", "-C", str(Path(__file__).parent), "rev-parse",
+                                                                   "--short", "HEAD"], capture_output=True,
+                                                                  text=True).stdout.strip(),
+                          "hop_schedule": _os.environ.get("TIFS_HOP_SCHEDULE", "0"),
+                          "extra_allow": _os.environ.get("TIFS_EXTRA_ALLOW", ""),
+                          "cmdlog": _os.environ.get("TIFS_CMDLOG", "")}
     try:
         while True:
             now = time.time()
