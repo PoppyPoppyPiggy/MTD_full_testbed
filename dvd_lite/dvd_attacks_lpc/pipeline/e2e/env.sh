@@ -12,5 +12,8 @@ export D=$TIFS_DATA R=$TIFS_RESULTS
 export TIFS_CMDLOG=$RUN/logs/commands.jsonl       # attacker + MTD commands, verbatim (tifs/testbed.sh)
 export WIFI_ATT=192.168.13.15                      # allow-listed Wi-Fi attacker address (not online otherwise)
 export SCEN=SC2_mode_hijack,SC4_telemetry_deception,SC6_web_pivot,SC7_exfiltration   # measured over Wi-Fi
+# SMOKE=1: every step with tiny sizes (one scenario, a few cells, 2 seeds), to check the chain end to end in ~1.5 h
+export SMOKE=${SMOKE:-0}
+[ "$SMOKE" = 1 ] && export SCEN=SC2_mode_hijack
 mkdir -p "$D" "$R" "$RUN/logs"
 cd "$L"

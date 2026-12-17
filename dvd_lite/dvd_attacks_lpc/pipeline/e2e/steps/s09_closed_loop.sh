@@ -17,14 +17,19 @@ cl() {
     --rep $REP --seed $REP "$@"
   echo "$(date +%T) <<< $SC $POL r$REP rc=$?"
 }
-for REP in 201 202 203; do
-  for SC in ${SCEN//,/ }; do
-    cl $SC none $REP
-    cl $SC ppo $REP --ppo $PP
-    [ "$SV" != none ] && cl $SC static_all $REP --on-levels $SV
-    [ "$TV" != none ] && cl $SC threshold $REP --on-levels $TV
+if [ "$SMOKE" = 1 ]; then
+  cl SC2_mode_hijack none 201
+  cl SC2_mode_hijack ppo 201 --ppo $PP
+else
+  for REP in 201 202 203; do
+    for SC in ${SCEN//,/ }; do
+      cl $SC none $REP
+      cl $SC ppo $REP --ppo $PP
+      [ "$SV" != none ] && cl $SC static_all $REP --on-levels $SV
+      [ "$TV" != none ] && cl $SC threshold $REP --on-levels $TV
+    done
   done
-done
+fi
 $VPY mtd_internal/multi_mtd.py revert_all
 rm -f /home/user/tifs/harness_v3.enabled
 ls -d $D/mtd_closed_loop/*_r20[123] | wc -l

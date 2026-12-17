@@ -2,8 +2,8 @@
 # Testbed health after boot: each check prints PASS/FAIL and is written to $RUN/results/health.json.
 # Exit 1 if any required check fails.
 OUT=${1:-/dev/stdout}
-declare -A R
-chk() { local name=$1; shift; if eval "$@" >/dev/null 2>&1; then R[$name]=PASS; else R[$name]=FAIL; fi; echo "${R[$name]}  $name   ($*)"; }
+unset R; declare -A CHK
+chk() { local name=$1; shift; if eval "$@" >/dev/null 2>&1; then CHK[$name]=PASS; else CHK[$name]=FAIL; fi; echo "${CHK[$name]}  $name   ($*)"; }
 for c in flight-controller-lite companion-computer-lite ground-control-station-lite simulator-lite attacker; do
   chk "container_$c" "[ \"\$(docker inspect -f '{{.State.Running}}' $c)\" = true ]"
 done
@@ -16,9 +16,9 @@ chk ctrlplane_isolated "iptables -S | grep -q tifs-ctrlplane && ! docker exec at
 chk gcs_heartbeat  "cd /home/user/tifs/wt_flow39/dvd_lite/dvd_attacks_lpc && /home/user/tifs/.venv/bin/python -c 'from tifs.testbed import prepare; import json; p = prepare(\"ground\"); print(json.dumps(p)); assert p.get(\"hb\")'"
 python3 - "$OUT" <<EOF
 import json, sys, time
-r = {$(for k in "${!R[@]}"; do printf '"%s": "%s", ' "$k" "${R[$k]}"; done)}
+r = {$(for k in "${!CHK[@]}"; do printf '"%s": "%s", ' "$k" "${CHK[$k]}"; done)}
 json.dump({"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "checks": r, "all_pass": all(v == "PASS" for v in r.values())},
           open(sys.argv[1], "w") if sys.argv[1] != "/dev/stdout" else sys.stdout, indent=1)
 EOF
-for v in "${R[@]}"; do [ "$v" = PASS ] || exit 1; done
+for v in "${CHK[@]}"; do [ "$v" = PASS ] || exit 1; done
 exit 0

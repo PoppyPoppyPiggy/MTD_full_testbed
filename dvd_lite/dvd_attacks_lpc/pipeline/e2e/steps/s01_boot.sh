@@ -15,7 +15,7 @@ ok=0
 for i in $(seq 1 90); do
   sleep 5
   n=$(docker ps --format '{{.Names}}' | grep -cE 'lite$|^attacker$')
-  if [ "$n" -ge 5 ] && grep -qiE 'associated|CTRL-EVENT-CONNECTED|wifi.*ready|logs -f' "$LOG"; then ok=1; break; fi
+  if [ "$n" -ge 5 ] && grep -qiE 'associated|CTRL-EVENT-CONNECTED|wifi.*ready|logs -f|Lab Environment is running' "$LOG"; then ok=1; break; fi
   [ $((i % 6)) -eq 0 ] && echo "[boot] $((i*5)) s: $n containers up"
 done
 tail -15 "$LOG"

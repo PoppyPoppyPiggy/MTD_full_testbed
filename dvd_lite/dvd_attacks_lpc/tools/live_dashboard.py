@@ -781,8 +781,48 @@ def _live_now():
     return m
 
 
+def e2e_section():
+    """end-to-end run (pipeline/00_run_all.sh): every chain's current step, finished steps and the console tail"""
+    import json as _j
+    runs = sorted(Path("/home/user/tifs/e2e").glob("e2e_*"), key=lambda p: p.stat().st_mtime) \
+        if Path("/home/user/tifs/e2e").exists() else []
+    if not runs:
+        return ""
+    run = runs[-1]
+    ansi = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r")
+    out = f"<p class='desc'><b>{esc(run.name)}</b> - {esc(str(run))}</p>"
+    for sf in sorted(run.glob("status_*.json")):
+        try:
+            s = _j.loads(sf.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        hist = s.get("history", [])
+        rows = "".join(f"<tr><td>{esc(h['step'])}</td><td>{esc(h.get('desc', ''))}</td><td>{esc(h['start'][11:19])}</td>"
+                       f"<td>{esc(h.get('end', '')[11:19])}</td><td><span class='st {'done' if h.get('result') == 'ok' else ('failed' if h.get('result') == 'failed' else 'running')}'>"
+                       f"{esc(h.get('result', 'running'))}</span></td></tr>" for h in hist[-12:])
+        out += (f"<h3 style='font-size:14px'>chain {esc(s.get('chain', sf.stem))}: <b>{esc(s.get('step', ''))}</b> "
+                f"({esc(s.get('state', ''))}, {esc(s.get('updated', '')[11:19])})</h3>"
+                f"<table><tr><th>step</th><th>what</th><th>start</th><th>end</th><th>state</th></tr>{rows}</table>")
+        log = run / (s.get("console") or "")
+        if log.is_file():
+            lines = [ln for ln in ansi.sub("", log.read_text(errors="replace")).splitlines() if ln.strip()][-25:]
+            out += f"<pre class='console'>{esc(chr(10).join(lines))}</pre>"
+    rep = run / "report.html"
+    if rep.exists():
+        out += f"<p class='desc'>Report so far: {esc(str(rep))}</p>"
+    return out
+
+
 def render(st, refresh):
     pg = Page()
+    try:
+        e2e = e2e_section()
+    except Exception as e:  # noqa: BLE001
+        e2e = f"<p class='empty'>e2e view failed: {esc(repr(e))}</p>"
+    if e2e:
+        pg.cell("End-to-end run from boot (pipeline/00_run_all.sh)", "Current step of each chain (main = testbed in "
+                "order; cti / ppo = offline chains beside it), the steps finished so far, and the last lines of the "
+                "current step's terminal.", e2e, fn=None)
     try:
         now = _live_now().section()
     except Exception as e:  # noqa: BLE001
