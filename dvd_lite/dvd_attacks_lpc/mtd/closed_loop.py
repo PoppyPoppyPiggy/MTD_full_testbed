@@ -209,7 +209,7 @@ def run(a):
     on_vec = np.where(mask[:, -1], 1.0, 0.0)
     if a.on_levels:
         on_vec = np.zeros(len(MECHS))
-        for kv in a.on_levels.split(","):
+        for kv in ([] if a.on_levels == "none" else a.on_levels.split(",")):
             k, v = kv.split("=")
             j = int(np.argmin(np.abs(np.array(LEVELS) - float(v))))
             if mask[MECHS.index(k), j]:

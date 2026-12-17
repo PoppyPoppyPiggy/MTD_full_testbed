@@ -353,16 +353,35 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
         for rep in range(reps):
             env.rng.seed(seed * 100003 + ri * 1009 + rep)
             o, done, u, n, lv_sum = env.reset(run), False, np.zeros(len(RESOURCES)), 0, np.zeros(M)
+            # resilience index (as mtd/attacker_env.py): R = mean over the attack horizon (first attack window ..
+            # end) of Q(t) = (1 - legitimate requests unavailable at t) x [objective not yet reached]; the
+            # objective counts as reached from the first window of the kill chain's last step when the episode breaches
+            q_legit, t_att, t_last = [], None, None
+            n_steps = len(env.path)
             while not done:
                 o2, r, uu, done, info = env.step(policy(o, env, rng))
                 u += uu; n += 1; lv_sum += np.array(LEVELS)[env.lv]
+                if env._lab[env.t] != "benign" and t_att is None:
+                    t_att = env.t
+                if t_last is None and int(env._ks[env.t]) == n_steps - 1:
+                    t_last = env.t
+                if t_att is not None:
+                    q_legit.append(1.0 - min(1.0, float(uu[RESOURCES.index("legit_unavail")])))
                 o = o2
-            out.append({"scenario": run_scenario(run), "breach": info["breach"], **dict(zip(RESOURCES, u / n))})
+            q = np.array(q_legit) if q_legit else np.ones(1)
+            if info["breach"] and t_last is not None and t_att is not None:
+                q[max(0, t_last - t_att):] = 0.0
+            out.append({"scenario": run_scenario(run), "context": env.ctx, "breach": info["breach"],
+                        "R": float(q.mean()), **dict(zip(RESOURCES, u / n))})
             lvl.append(lv_sum / n)
     df = pd.DataFrame(out)
     use = {k: float(df[k].mean()) for k in RESOURCES}
     res = {"breach": float(df.breach.mean()), "resource_use": use, "n_episodes": int(len(df)),
            "breach_by_scenario": df.groupby("scenario").breach.mean().round(3).to_dict(),
+           "R": float(df.R.mean()),
+           "by_context": {c: {"n": int(len(g)), "breach": float(g.breach.mean()), "R": float(g.R.mean()),
+                              "resource_use": {k: float(g[k].mean()) for k in RESOURCES}}
+                          for c, g in df.groupby("context")},
            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist())),
            # per episode, in a fixed (run, rep) order with common random numbers: for paired comparisons
            "breach_ep": df.breach.astype(int).tolist()}
@@ -661,6 +680,7 @@ def main():
                           "heldout_greedy": res[i_sel]["greedy"]["breach"],
                           "heldout_greedy_feasible": res[i_sel]["greedy"]["feasible_all"],
                           "mean_intensity": res[i_sel]["greedy"]["mean_intensity"],
+                          "heldout_eval": {k: v for k, v in res[i_sel]["greedy"].items() if k != "breach_ep"},
                           "policy": f"policy_f{frac}_s{i_sel}.json",
                           "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"])
                                         for nm, ref in (("best_static", best["static"]),
