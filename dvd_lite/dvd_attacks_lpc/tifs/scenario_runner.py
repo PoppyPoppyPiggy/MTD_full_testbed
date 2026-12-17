@@ -8,6 +8,7 @@ Per step three records are kept apart:
   (defender view is built later from the captures only - no label leaks into it)
 Randomised per step: duration U(15,30) s, rate x U(0.5,1.5) (recon fixed), dwell U(5,20) s before the next step.
 """
+import os
 import random
 import subprocess
 import time
@@ -45,7 +46,14 @@ def learned_wifi_endpoints(log: Dict, known: Dict) -> Dict:
     192.168.13.150-199 (allow-listed members keep the published address).  Same rule as learned_endpoints."""
     from .config import CC_WIFI_IP, MAV_PORT, WEB_PORT
     known = dict(known)
-    for host, ports in (log.get("open_ports") or {}).items():
+    # 2026-12-17: the published address last, so it wins when it serves the port. Before, scan order made the
+    # attacker take the ip_shuffle alias (.150-.199) whenever one existed, although as an allow-listed member it
+    # keeps reaching the published address; its later steps then failed when the alias moved ("No route to host"),
+    # which credited ip_shuffle with blocking a member it exempts. TIFS_ATTACKER_ALIAS_FIRST=1 restores that order.
+    hosts = list((log.get("open_ports") or {}).items())
+    if os.environ.get("TIFS_ATTACKER_ALIAS_FIRST") != "1":
+        hosts.sort(key=lambda hp: hp[0] == CC_WIFI_IP)
+    for host, ports in hosts:
         if host != CC_WIFI_IP and not (host.startswith("192.168.13.") and 150 <= int(host.rsplit(".", 1)[1]) <= 199):
             continue
         if MAV_PORT in ports:

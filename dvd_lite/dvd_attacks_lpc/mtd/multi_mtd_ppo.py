@@ -196,6 +196,18 @@ class TraceEnv:
         rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
         if rt is None or self.endpoint(tech) not in self.ENDPOINT_MOVING[m]:
             return False
+        if self.on_since[i] is None:
+            return False
+        D = self.timing.get("observe_delay_s")
+        if D is not None:
+            # member that observes the GCS <-> CC traffic (PSK holder on the same BSS): its port knowledge follows
+            # the GCS with delay D; the old port keeps working for the overlap O after a move, so a connection
+            # fails iff the latest move is at least O and less than D seconds old
+            O = self.timing.get("overlap_s", 0.0)
+            T = period(LEVELS[self.lv[i]])
+            age_on = self._w[self.t] - self.on_since[i]
+            tsm = age_on if age_on < self.phase[i] * T else (age_on - self.phase[i] * T) % T
+            return O <= tsm < D
         a = self.timing["a"]["address" if m == "ip_shuffle" else "port"]
         # full-scan attacker: its recon is longer by x (measured, drawn per episode); every later step is shifted by
         # x too, so in trace time the sight moves to rs + a (re + x - rs) - x
@@ -299,7 +311,7 @@ class TraceEnv:
                 self.run[k] = np.where(lv > 0, np.where(r > 0, np.minimum(r, lv), lv), 0)
             for i in (np.flatnonzero(lv > 0) if self.stop_rule == "any_window" or
                       (first and self.stop_rule == "first_contact") else []):
-                if self.timing and MECHS[i] in self.ENDPOINT_MOVING and tech != "recon_scan":
+                if self.timing and MECHS[i] in self.timing.get("moving", self.ENDPOINT_MOVING) and tech != "recon_scan":
                     # timing-race model replaces the effect-matrix draw for this mechanism (first contact only)
                     if first and self.alive[k] and self.timing_stale(i, k, tech):
                         self.alive[k] = False
@@ -650,6 +662,12 @@ def main():
     ap.add_argument("--static-samples", type=int, default=400)
     ap.add_argument("--timing-model", default="",
                     help="tools/fit_timing.py output: endpoint-moving mechanisms by the timing race, not the matrix")
+    ap.add_argument("--attacker-standing", default="member", choices=["member", "outsider"],
+                    help="timing model: member = allow-listed Wi-Fi station (ip_shuffle exempts it); outsider = not "
+                         "allow-listed (races ip_shuffle too)")
+    ap.add_argument("--observe-delay", type=float, default=None,
+                    help="timing model: the attacker observes the GCS traffic and follows moved ports with this delay (s)")
+    ap.add_argument("--hop-overlap", type=float, default=3.0, help="old port kept after a hop (s), tifs/hop.py")
     ap.add_argument("--recon-capability", default="topports", choices=["topports", "fullscan"],
                     help="recon capability used for P(recon learns a moved endpoint) (timing model only)")
     ap.add_argument("--reward", default="breach", choices=["breach", "R"],
@@ -720,9 +738,21 @@ def main():
         if x.recon_capability == "fullscan":
             pl.update({m: v["p"] for m, v in tm["p_learn"]["fullscan"].items()})
             extra = tm["recon_extra_fullscan_s"]["samples"]
-        env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra}
+        # attacker standing: an allow-listed Wi-Fi member (PSK holder; the effect matrix's attacker) keeps reaching
+        # the CC's published address, which ip_shuffle exempts members from, so ip_shuffle keeps its measured effect
+        # (none: wifi_path_v3_allowdev, 7/7 achieved) and only the port hops follow the timing race; an outsider
+        # (not allow-listed, the timing race's wired attacker) also races ip_shuffle
+        moving = dict(TraceEnv.ENDPOINT_MOVING)
+        if x.attacker_standing == "member":
+            moving.pop("ip_shuffle")
+        if x.observe_delay is not None:
+            pl.update({m: 1.0 for m in moving})        # an observer learns the moved endpoint from the traffic
+        env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra,
+                      "moving": moving, "observe_delay_s": x.observe_delay, "overlap_s": x.hop_overlap}
         h_src["timing_model"] = {"file": x.timing_model, "a": tm["a"], "recon_capability": x.recon_capability,
-                                 "p_learn": pl}
+                                 "p_learn": pl, "attacker_standing": x.attacker_standing,
+                                 "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
+                                 "overlap_s": x.hop_overlap}
     global DECODE
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
