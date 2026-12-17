@@ -34,45 +34,40 @@ def j(p):
 
 # ------------------------------------------------------------------------------------------- 1 validity board
 VALIDITY = [
-    # result, where, status, reason, replaced by
-    ("Effect matrix x5 (wired outsider, per mechanism x technique)", "results/mtd_effect_matrix_r5.json", "valid",
-     "Measured per cell; outsider attacker on the wired segment.", ""),
-    ("Wi-Fi attacker path, allow-listed member / outsider / spoof", "results/mtd_wifi_path/wifi_path_v3_*.json", "valid",
-     "Measured; ip_shuffle 7/7 achieved for the allow-listed member (it exempts members).", ""),
-    ("CTI retrained on pooled wired + Wi-Fi windows", "results/cti_live_pooled", "valid",
-     "Held-out live runs (wired r90, Wi-Fi r92); threshold rule c 0.5, K 2 fixed on validation runs.", ""),
-    ("Member-synchronised port-hop cost", "results/mtd_resource_costs_hop_member.json", "valid",
-     "Member failures 0-2 %, uninformed 100 %; CC CPU re-based (host loaded).", ""),
-    ("Timing-race model: sight time a, P(learn)", "results/mtd_timing/timing_model.json", "valid",
-     "Fitted on the 27-trial wired timing race (outsider). Its closed-loop validation pooled Wi-Fi steps whose "
-     "ip_shuffle failures came from the alias artefact.", ""),
-    ("PPO budget sweep, original (argmax decoding)", "results/budget_sweep_fc", "invalid",
-     "Argmax of a factorised stochastic policy dropped port hopping; over-use at slack budgets.",
-     "budget_sweep_v3b"),
-    ("PPO fix / price sweeps (old simulator)", "results/budget_sweep_fc_fix", "exploratory",
-     "Effect-matrix simulator without the timing race; superseded.", "budget_sweep_v3b"),
-    ("PPO sweep v3 (timing model, ip_shuffle 0.75 alone: breach 0, R 1.0)", "results/budget_sweep_v3", "invalid",
-     "Timing model applied to ip_shuffle for an allow-listed member: carries the attacker alias artefact into the "
-     "simulator (fixed in 820bc38).", "budget_sweep_v3b"),
-    ("Budget flight closed loop rep 97-100, defended arms (interim 'PPO at budget 0.5 stops 4/4')",
-     "data/mtd_closed_loop/*_r97..r100", "invalid",
-     "Attacker alias artefact (fixed in 820bc38): the attacker took the ip_shuffle alias by scan order (12/12 PPO "
-     "runs) and lost it; port hops won only through the top-ports blind spot.", "closed loop r121-123 (q406)"),
-    ("Budget flight closed loop rep 97-100, undefended arm", "data/mtd_closed_loop/*_none_wifi_r97..", "valid",
-     "Objective reached 4/4; no mechanism involved.", ""),
-    ("Key closed loop q387 (r101, 2 runs)", "data/mtd_closed_loop/*_r101", "invalid",
-     "Same attacker alias artefact (fixed in 820bc38); queue stopped.", "closed loop r121-123 (q406)"),
-    ("Simulator stop rule any_window (runs before 2026-12-17)", "results/multi_mtd_*_anywindow_*", "invalid",
-     "One window anywhere in a step earned the full stop probability; flickering policies exploited it.",
-     "first_contact stop rule"),
-    ("Simulator stop rule until_end", "results/multi_mtd_*_untilend*", "exploratory",
-     "Credits reactive switching; kept as a sensitivity.", "first_contact (primary)"),
-    ("PPO sweep v3b (member standing, primary = flight)", "results/budget_sweep_v3b", "running",
-     "Pre-registered 12:45/12:55; observation delay 1/5/10 s as sensitivity until measured.", ""),
-    ("Observation delay of a PSK holder (monitor + WPA2 decryption)", "results/mtd_observe/observe_delay.json",
-     "running", "Owner-approved tools in the attacker container only.", ""),
+    # result, where, status, reason, replaced by   (plain Korean for the dashboard; owner request 2026-12-17)
+    ("메커니즘 × 공격 기법 효과 행렬 (유선 외부 공격자, 5회 반복)", "results/mtd_effect_matrix_r5.json", "valid",
+     "칸마다 실측했고, 5회 반복 사이 차이가 없어요.", ""),
+    ("Wi-Fi 공격자 경로 (허용 목록 멤버 / 외부자 / 주소 위장)", "results/mtd_wifi_path/wifi_path_v3_*.json", "valid",
+     "실측. 허용 목록 멤버에게 ip_shuffle은 효과가 없어요(7/7 성공): 멤버는 예외 처리되기 때문이에요.", ""),
+    ("유선 + Wi-Fi 특징으로 다시 학습한 CTI", "results/cti_live_pooled", "valid",
+     "학습에 쓰지 않은 실측 실행(유선 r90, Wi-Fi r92)으로 평가했고, 경보 규칙은 검증 실행에서 미리 정했어요.", ""),
+    ("동기화 포트 호핑의 비용 (유선)", "results/mtd_resource_costs_hop_member.json", "valid",
+     "유선 멤버 GCS 실패 0–2 %, 미동기 클라이언트 100 %. Wi-Fi 멤버의 MAVLink는 별도 확인 중이에요.", ""),
+    ("타이밍 경쟁 모델 (주소·포트를 다시 찾는 시간)", "results/mtd_timing/timing_model.json", "valid",
+     "유선 외부 공격자 27회 실측으로 맞췄어요. 폐루프 검증에 섞인 Wi-Fi 단계 일부는 별칭 주소 문제를 포함해요.", ""),
+    ("관찰 지연 실측 (PSK를 가진 공격자가 복호화로 새 포트를 아는 시간)", "results/mtd_observe/observe_delay.json", "valid",
+     "78회 모두 관찰, 중앙값 1.2 s, 최대 4.4 s. GCS가 다시 접속하는 주기에 좌우돼요.", ""),
+    ("PPO 예산 스윕 v3b, wave 1 (사전 등록, 주 지표 = 비행)", "results/budget_sweep_v3b", "valid",
+     "어떤 조건에서도 PPO가 최선 고정 정책보다 낫지 않았어요. 예산 1.0의 역전은 학습 문제인지 탐색 분석 중이에요.", ""),
+    ("PPO 예산 스윕 v3b, wave 2 (관찰 5 s, 사용 가격 0 / 0.1)", "results/budget_sweep_v3b", "running", "진행 중이에요.", ""),
+    ("수정된 비행 폐루프 (멤버, 전체 스캔, r121–123)", "data/mtd_closed_loop/*_r12[1-3]", "running",
+     "5개 정책 × 4개 시나리오 × 3회, 진행 중이에요.", ""),
+    ("첫 PPO 예산 스윕 (최빈값 선택 방식)", "results/budget_sweep_fc", "invalid",
+     "메커니즘마다 확률이 가장 큰 강도를 고르는 방식이 포트 호핑을 꺼 버렸어요.", "budget_sweep_v3b"),
+    ("PPO 수정·가격 스윕 (옛 시뮬레이터)", "results/budget_sweep_fc_fix", "exploratory",
+     "타이밍 경쟁이 없는 옛 시뮬레이터 결과라 참고용이에요.", "budget_sweep_v3b"),
+    ("PPO 스윕 v3 (ip_shuffle 0.75 단독 침해 0)", "results/budget_sweep_v3", "invalid",
+     "공격자 별칭 주소 문제가 시뮬레이터로 옮겨졌어요(820bc38에서 수정).", "budget_sweep_v3b"),
+    ("비행 폐루프 r97–100 방어 조건 (중간 보고 '예산 0.5 PPO 4/4 방어')", "data/mtd_closed_loop/*_r97..r100", "invalid",
+     "공격자가 스캔 순서로 ip_shuffle 별칭 주소를 골랐다가 잃은 것이에요(820bc38에서 수정).", "폐루프 r121–123"),
+    ("비행 폐루프 r97–100 무방어 조건", "data/mtd_closed_loop/*_none_wifi_r97..", "valid",
+     "4회 모두 공격 목표 도달. 메커니즘이 관여하지 않아 유효해요.", ""),
+    ("핵심 폐루프 r101 (2회)", "data/mtd_closed_loop/*_r101", "invalid", "같은 별칭 주소 문제예요.", "폐루프 r121–123"),
+    ("시뮬레이터 차단 판정 any_window", "results/multi_mtd_*_anywindow_*", "invalid",
+     "단계 중 아무 때나 한 번 켜지면 차단으로 쳐서, 깜빡이는 정책이 부당하게 유리했어요.", "first_contact 판정"),
+    ("시뮬레이터 차단 판정 until_end", "results/multi_mtd_*_untilend*", "exploratory",
+     "반응형 전환을 너그럽게 쳐서 민감도 분석으로만 남겨요.", "first_contact 판정(주)"),
 ]
-
 
 def validity():
     return [dict(zip(("result", "where", "status", "reason", "replaced_by"), v)) for v in VALIDITY]
@@ -242,20 +237,20 @@ def tiles():
     if a and b:
         n = b["attack_windows"]
         k = round(b["detected_share"] * n)
-        out.append({"label": "Live CTI detects Wi-Fi-path attack windows", "value": f"{b['detected_share']:.2f}",
-                    "sub": f"was {a['detected_share']:.2f} with the wired-only model", "n": n, "ci": wilson(k, n),
+        out.append({"label": "CTI가 Wi-Fi로 들어온 공격 구간을 탐지한 비율", "value": f"{b['detected_share']:.2f}",
+                    "sub": f"유선 전용 모델일 때는 {a['detected_share']:.2f}", "n": n, "ci": wilson(k, n),
                     "src": "cti_live_pooled/eval_wifi_r92.json (held-out live runs)", "kind": "after"})
     w = ev.get(("cti_live_pooled", "wired"))
     if w:
         n = w["benign_windows"]
-        out.append({"label": "False-alarm rate on benign windows (wired)", "value": f"{w['false_alarm_rate']:.3f}",
-                    "sub": f"attack windows detected {w['detected_share']:.2f} (n {w['attack_windows']})", "n": n,
+        out.append({"label": "정상 구간 오경보율 (유선)", "value": f"{w['false_alarm_rate']:.3f}",
+                    "sub": f"공격 구간 탐지율 {w['detected_share']:.2f} (n {w['attack_windows']})", "n": n,
                     "ci": wilson(round(w["false_alarm_rate"] * n), n), "src": "cti_live_pooled/eval_wired_r90.json"})
     rep = (j(RES / "flow40_eval_v2/report.json") or {}).get("tcn_hier")
     if rep:
         fa, ece = rep["iso"]["final_acc"], rep["iso"]["ece"]
-        out.append({"label": "Flow identified after the full kill chain (40 flows)", "value": f"{fa['mean']:.2f}",
-                    "sub": f"ECE {ece['mean']:.3f} ± {ece['sd']:.3f} (isotonic)", "n": f"{fa['n']} folds×seeds",
+        out.append({"label": "공격이 끝까지 진행된 뒤 40개 흐름 중 정답을 맞힌 비율", "value": f"{fa['mean']:.2f}",
+                    "sub": f"보정 오차 ECE {ece['mean']:.3f} ± {ece['sd']:.3f}", "n": f"{fa['n']} (교차검증 × 시드)",
                     "ci": [round(fa["mean"] - 1.96 * fa["sd"] / fa["n"] ** .5, 3),
                            round(fa["mean"] + 1.96 * fa["sd"] / fa["n"] ** .5, 3)],
                     "src": "flow40_eval_v2/report.json (tcn_hier)"})
@@ -263,24 +258,24 @@ def tiles():
     if tm:
         n = sum(v["steps"] for v in tm.values())
         k = sum(v["pred_stale_and_failed"] + v["pred_fresh_and_ok"] for v in tm.values())
-        out.append({"label": "Timing-race model predicts step outcome", "value": f"{k / n:.2f}",
-                    "sub": f"{k}/{n} closed-loop steps (moving mechanisms)", "n": n, "ci": wilson(k, n),
+        out.append({"label": "타이밍 모델이 공격 단계 성공/실패를 맞힌 비율", "value": f"{k / n:.2f}",
+                    "sub": f"폐루프 실측 {k}/{n} 단계", "n": n, "ci": wilson(k, n),
                     "src": "mtd_timing/timing_model.json · validation_closed_loop",
-                    "caveat": "Wi-Fi ip_shuffle steps include the alias artefact"})
+                    "caveat": "Wi-Fi ip_shuffle 단계 일부에 별칭 주소 문제 포함"})
     raw = j(RES / "mtd_resource_costs_hop_member_raw.json")
     if raw:
         hop = [r for r in raw["rows"] if "port_hop" in r["mech"] and r.get("probes")]
         n = sum(r["probes"] for r in hop)
         k = sum(len(r.get("member_failures") or []) for r in hop)
         ku = sum(round((r.get("legit_unavail_uninformed") or 0) * r["probes"]) for r in hop)
-        out.append({"label": "Synchronised port hop: member GCS probe failures", "value": f"{k / n:.3f}",
-                    "sub": f"{k}/{n} member vs {ku}/{n} uninformed client", "n": n, "ci": wilson(k, n),
+        out.append({"label": "동기화 포트 호핑에서 정상 GCS(유선) 접속 실패율", "value": f"{k / n:.3f}",
+                    "sub": f"멤버 {k}/{n}, 키를 모르는 클라이언트 {ku}/{n}", "n": n, "ci": wilson(k, n),
                     "src": "mtd_resource_costs_hop_member_raw.json", "kind": "after"})
     cal = (j(RES / "cti_live_pooled/wifi_calib_cti_live_pooled.json") or {}).get("deployed_rule") or {}
     t = cal.get("test")
     if t:
-        out.append({"label": "Alarm rule never switches MTD on before the attack", "value": f"{t['switched_on_before_attack']}/{t['runs']}",
-                    "sub": f"held-out runs; mean switch-on delay {t['mean_delay_s']} s after first contact", "n": t["runs"],
+        out.append({"label": "공격 전에 MTD가 잘못 켜진 실행 수", "value": f"{t['switched_on_before_attack']}/{t['runs']}",
+                    "sub": f"평가 실행 기준, 공격 시작 후 평균 {t['mean_delay_s']} s 만에 켜짐", "n": t["runs"],
                     "ci": wilson(t["switched_on_before_attack"], t["runs"]), "src": "wifi_calib_cti_live_pooled.json (c 0.5, K 2)"})
     return out
 
@@ -330,7 +325,13 @@ def build():
             "effect": effect_sets(), "runs": runs(), "sweep": sweep_rows(), "timing": timing(), "cti": cti(),
             "tiles": tiles(), "reviewers": content.get("reviewers", []), "changes": content.get("changes", []),
             "figs": figs}
+    sys.path.insert(0, str(ROOT / "tools"))
+    import dashboard_figs  # noqa: E402
+    svgs = dashboard_figs.all_figs(data)
+    data["sweep"] = [r for r in data["sweep"] if r["sweep"] == "v3b"]   # invalid v3 is listed on the validity board only
     html = (ROOT / "tools" / "dashboard_template.html").read_text()
+    for k, v in svgs.items():
+        html = html.replace(f"<!--FIG:{k}-->", v or "<p class='pend'>아직 데이터가 없어요.</p>")
     return html.replace("/*__DATA__*/null", json.dumps(data, default=str, separators=(",", ":")))
 
 

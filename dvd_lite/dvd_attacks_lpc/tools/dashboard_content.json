@@ -53,7 +53,11 @@
     "budget_sweep_fc/report/fig_budget_breach_R.png",
     "budget_sweep_fc/report/fig_budget_resource_outcome.png"
    ],
-   "mismatch": "Closed-loop summary figure is 'pending' in captions.json; closed loop n=1-3 per cell; CTI was blind to Wi-Fi path until pooled features"
+   "mismatch": "Closed-loop summary figure is 'pending' in captions.json; closed loop n=1-3 per cell; CTI was blind to Wi-Fi path until pooled features",
+   "title_ko": "개방 루프: CTI가 결정에 쓰이지 않음",
+   "concern_ko": "정책을 개방 루프로만 평가했고, CTI 출력이 MTD 결정에 들어가지 않았다는 지적이에요.",
+   "response_ko": "실시간 CTI 출력을 입력으로 받는 PPO를 테스트베드에서 폐루프로 돌려요(유선·Wi-Fi 공격자).",
+   "result_ko": ""
   },
   {
    "id": "R1#2",
@@ -109,7 +113,11 @@
     "figures_ieee/fig_eff_strength.png",
     "mtd_timing/report/fig_timing_model.png"
    ],
-   "mismatch": "'94%, 171 steps' matches (161/171 in timing_model.json validation_closed_loop); phase-averaged bin 0.75-0.99 pred 0.87 vs obs 0.69 (n 26)"
+   "mismatch": "'94%, 171 steps' matches (161/171 in timing_model.json validation_closed_loop); phase-averaged bin 0.75-0.99 pred 0.87 vs obs 0.69 (n 26)",
+   "title_ko": "상수와 확률의 근거 부족",
+   "concern_ko": "공격·방어 확률과 가중치가 가정값이라는 지적이에요.",
+   "response_ko": "메커니즘 × 공격 기법 효과를 5회 반복 실측했어요(120칸 중 반복 간 차이 0). 타이밍 경쟁 모델은 실제 171단계 중 161단계를 맞혔고, 정찰 시간도 실측했어요.",
+   "result_ko": "타이밍 모델 161/171 단계 일치, 효과 행렬 5회 반복 재현."
   },
   {
    "id": "R1#3",
@@ -140,9 +148,14 @@
      "note": "attacker alias artefact, fixed in 820bc38"
     },
     {
-     "what": "results/budget_sweep_v3b",
+     "what": "results/budget_sweep_v3b (wave 1)",
+     "validity": "valid",
+     "note": "pre-registered; PPO not better than best static in any condition"
+    },
+    {
+     "what": "results/budget_sweep_v3b (wave 2: observe 5 s, price 0 / 0.1)",
      "validity": "running",
-     "note": "pre-registered; primary = flight"
+     "note": ""
     },
     {
      "what": "results/budget_sweep_fc_fix",
@@ -179,7 +192,11 @@
     "figures_ieee/fig_attacker_profiles.png",
     "budget_sweep_fc/report/fig_budget_breach_R.png"
    ],
-   "mismatch": "Corrected sim: PPO not better than best static (sweep v3 criterion not met, then withdrawn); v3b has no report yet; fig_attacker_profiles: all significant diffs favour static"
+   "mismatch": "Corrected sim: PPO not better than best static (sweep v3 criterion not met, then withdrawn); v3b has no report yet; fig_attacker_profiles: all significant diffs favour static",
+   "title_ko": "강화학습과 기준 정책의 차이, CTI의 이득",
+   "concern_ko": "단순 기준 정책보다 나은지, CTI가 도움이 되는지 보이지 않았다는 지적이에요.",
+   "response_ko": "예산 0.25–1.0에서 PPO-Lagrangian과 최선 고정·임계값·전부 켜기 정책을 짝지은 검정(McNemar, 부트스트랩 CI)으로 비교해요. 분석은 사전 등록했어요(v3b).",
+   "result_ko": "사전 등록 v3b(시뮬레이터, 비행 침해율): 어떤 조건에서도 PPO가 최선 고정 정책보다 낫지 않았어요. 예산 1.0에서는 PPO 0.28, 고정 0 — 학습 문제인지 진단 중이에요(탐색 분석)."
   },
   {
    "id": "R1#4",
@@ -227,7 +244,11 @@
     "figures_ieee/fig_diag_shift.png",
     "figures_ieee/fig_flow_tree.png"
    ],
-   "mismatch": "ECE 0.057 matches (tcn_hier isotonic, n=15); flow window accuracy only 0.340; paper macro-F1 0.71 not reproducible from code"
+   "mismatch": "ECE 0.057 matches (tcn_hier isotonic, n=15); flow window accuracy only 0.340; paper macro-F1 0.71 not reproducible from code",
+   "title_ko": "CTI 정확도와 라벨 정의",
+   "concern_ko": "보고한 0.71 macro-F1 / 0.74 정확도가 무엇을 잰 것인지 불분명하다는 지적이에요.",
+   "response_ko": "실측 148회(40개 흐름), 계층형 TCN, 실측 보정(ECE 0.057), n-gram 기준선, 누설 제거로 다시 평가했어요.",
+   "result_ko": "40개 흐름 최종 식별 0.89, ECE 0.175 → 0.057, Wi-Fi 경로 탐지 0.12 → 0.64."
   },
   {
    "id": "R1#5",
@@ -269,7 +290,11 @@
     "budget_sweep_fc/report/fig_budget_breach_R.png",
     "figures_ieee/fig_ppo_breach.png"
    ],
-   "mismatch": "No dedicated reward-sweep figure in figures_ieee (notebook section 6 only)"
+   "mismatch": "No dedicated reward-sweep figure in figures_ieee (notebook section 6 only)",
+   "title_ko": "보상 설계",
+   "concern_ko": "MTD 보너스, -800/+500 같은 임의의 보상 항목에 대한 지적이에요.",
+   "response_ko": "예산 제약 최적화(CMDP)와 PPO-Lagrangian으로 바꿨어요. 사용 가격 0.05와 민감도 0 / 0.1도 확인해요.",
+   "result_ko": ""
   },
   {
    "id": "R1#6",
@@ -281,8 +306,8 @@
    "evidence": [
     {
      "what": "results/mtd_observe/observe_delay.json",
-     "validity": "running",
-     "note": "full measurement 1.0/0.75/0.5 levels in progress"
+     "validity": "valid",
+     "note": "78/78 hops observed; median 1.2 s, max 4.4 s"
     },
     {
      "what": "results/attacker_compare/attacker_compare.json",
@@ -327,7 +352,11 @@
     "figures_ieee/fig_countermoves.png",
     "figures_ieee/fig_flow_tree.png"
    ],
-   "mismatch": "Data is 40 flows (39 graph paths + SC7), 148 runs (SC1-7 x7, 33 flows x3), not strictly '39 x3'; observe_delay.json: 0 of 6 hops observed (parse_error), D not measured"
+   "mismatch": "Data is 40 flows (39 graph paths + SC7), 148 runs (SC1-7 x7, 33 flows x3), not strictly '39 x3'; observe_delay.json: 0 of 6 hops observed (parse_error), D not measured",
+   "title_ko": "공격자의 현실성",
+   "concern_ko": "정해진 대본대로 움직이는 공격자라는 지적이에요.",
+   "response_ko": "공격자 입장(허용 목록 멤버 / 외부자 / 주소 위장), 전체 포트 스캔, PSK를 가진 공격자의 관찰 지연 실측(중앙값 1.2 s), 반응형 공격자 프로파일 A1–A3을 넣었어요.",
+   "result_ko": "관찰 지연 실측 중앙값 1.2 s(최대 4.4 s, 78회): 시뮬레이터에서 1 s 조건은 모든 정책 침해 1.0 → PSK를 가진 멤버에게 포트 호핑은 효과가 거의 없어요."
   },
   {
    "id": "R1#7",
@@ -337,6 +366,16 @@
    "status": "run",
    "result": "Member GCS fails 1/300 hop probes vs 300/300 for an uninformed client; C2 gap 1.01 s.",
    "evidence": [
+    {
+     "what": "results/mtd_observe/member_hop_wifi_check.json",
+     "validity": "valid",
+     "note": "member GCS, 50 probes each: no hop 0/50 wired and Wi-Fi; synced hop 1/50 wired, 0/50 Wi-Fi; uninformed 50/50 both"
+    },
+    {
+     "what": "results/mtd_observe/observe_delay.json (probes)",
+     "validity": "invalid",
+     "note": "Wi-Fi MAVLink 399/400 failures during the delay run: not reproduced (repro 30/30 ok); not caused by hopping"
+    },
     {
      "what": "results/mtd_resource_costs.json",
      "validity": "valid",
@@ -379,7 +418,11 @@
     "figures_ieee/fig_resilience_curve.png",
     "effect_analysis/eff_pareto.png"
    ],
-   "mismatch": "Member 0/50 vs outsider 50/50 matches at 0.5/0.75 (1/50 member at 1.0); C2 gap < FS_GCS_TIMEOUT 5 s is a design mask, but DVD default FS_GCS_ENABLE=0 (audit 2.2)"
+   "mismatch": "Member 0/50 vs outsider 50/50 matches at 0.5/0.75 (1/50 member at 1.0); C2 gap < FS_GCS_TIMEOUT 5 s is a design mask, but DVD default FS_GCS_ENABLE=0 (audit 2.2)",
+   "title_ko": "자원 비용과 운용 영향",
+   "concern_ko": "드론과 정상 GCS에 주는 비용이 보이지 않는다는 지적이에요.",
+   "response_ko": "C2 하트비트 공백 5 s 제한을 강제 조건으로 두고, 동기화 포트 호핑, 비행 중 Wi-Fi 메커니즘 금지, 지연·지터 측정을 넣었어요. 배터리 에너지는 아직이에요.",
+   "result_ko": "동기화 호핑에서 유선 멤버 GCS 실패 1/300, 미동기 클라이언트 300/300. Wi-Fi 멤버도 재측정에서 호핑 없음 0/50, 동기 호핑 0/50 실패 — 관찰 지연 측정 때의 399/400 실패는 호핑 탓이 아니었고 재현되지 않았어요(그때 MAVLink 스트림이 흐르지 않은 것으로 보임)."
   },
   {
    "id": "R2#1",
@@ -411,7 +454,11 @@
     "figures_ieee/fig_eff_pareto.png",
     "figures_ieee/fig_resilience_curve.png"
    ],
-   "mismatch": "Novelty claims (no MTD+CMDP, no UAV MTD resilience-curve paper) rest on literature search notes, some refs marked unverified"
+   "mismatch": "Novelty claims (no MTD+CMDP, no UAV MTD resilience-curve paper) rest on literature search notes, some refs marked unverified",
+   "title_ko": "기존 MTD·CTI 연구 대비 새로움",
+   "concern_ko": "기존 연구와의 차이가 불분명하다는 지적이에요.",
+   "response_ko": "관련 연구 비교표를 작성할 예정이에요.",
+   "result_ko": ""
   },
   {
    "id": "R2#2",
@@ -441,7 +488,11 @@
    "figures": [
     "mtd_timing/report/fig_timing_model.png"
    ],
-   "mismatch": ""
+   "mismatch": "",
+   "title_ko": "표기와 문제 정식화",
+   "concern_ko": "수식과 표기가 따라가기 어렵다는 지적이에요.",
+   "response_ko": "POMDP / CMDP로 다시 정식화한 자료는 있고, 원고에는 아직 반영하지 않았어요.",
+   "result_ko": ""
   },
   {
    "id": "R2#3",
@@ -479,7 +530,11 @@
     "figures_ieee/fig_model_comparison.png",
     "figures_ieee/fig_eff_cells.png"
    ],
-   "mismatch": "Two figures pending in captions.json (closed-loop outcome/R per policy; PPO vs reactive attacker)"
+   "mismatch": "Two figures pending in captions.json (closed-loop outcome/R per policy; PPO vs reactive attacker)",
+   "title_ko": "발표와 그림",
+   "concern_ko": "그림이 읽기 어렵다는 지적이에요.",
+   "response_ko": "IEEE 스타일, 결과 중심 그림으로 고치고 있어요. 원고 그림은 아직이에요.",
+   "result_ko": ""
   },
   {
    "id": "R2#4",
@@ -524,7 +579,11 @@
     "figures_ieee/fig_model_comparison.png",
     "figures_ieee/fig_phase_p95.png"
    ],
-   "mismatch": "results/closed_loop_stats.json (Cochran Q/McNemar on closed loop) not found; mtd_effect_matrix_r5_ci.* not found"
+   "mismatch": "results/closed_loop_stats.json (Cochran Q/McNemar on closed loop) not found; mtd_effect_matrix_r5_ci.* not found",
+   "title_ko": "통계(시드, 신뢰구간)",
+   "concern_ko": "시드, 신뢰구간, 검정이 없다는 지적이에요.",
+   "response_ko": "시드 10개, 사전 등록한 중앙값 시드, 공통 난수, McNemar, 부트스트랩 CI를 써요.",
+   "result_ko": ""
   },
   {
    "id": "R2#5",
@@ -570,7 +629,11 @@
    "figures": [
     "figures_ieee/fig_training.png"
    ],
-   "mismatch": ""
+   "mismatch": "",
+   "title_ko": "재현성",
+   "concern_ko": "파이프라인과 출처 기록이 재현 가능하지 않다는 지적이에요.",
+   "response_ko": "모든 결과에 출처 기록(provenance), 단계별 파이프라인 스크립트 01–10, 성공 판정 스키마를 넣었어요.",
+   "result_ko": ""
   },
   {
    "id": "R2#6",
@@ -607,7 +670,11 @@
     "figures_ieee/fig_ident_models.png",
     "figures_ieee/fig_flow_tree.png"
    ],
-   "mismatch": "Single DVD testbed; Wi-Fi CTI test set small (2-8 runs); pooled CTI detects 63.8% of Wi-Fi attack windows vs 11.8% before"
+   "mismatch": "Single DVD testbed; Wi-Fi CTI test set small (2-8 runs); pooled CTI detects 63.8% of Wi-Fi attack windows vs 11.8% before",
+   "title_ko": "확장성 / 일반화",
+   "concern_ko": "시나리오가 작고 한정적이라는 지적이에요.",
+   "response_ko": "공격 흐름 40개, Wi-Fi 진입 경로, 공격자 입장별 조건으로 넓혔어요.",
+   "result_ko": ""
   },
   {
    "id": "R2#7",
@@ -649,7 +716,11 @@
    "figures": [
     "figures_ieee/fig_eff_noisy_or.png"
    ],
-   "mismatch": "Open items: rep 97-101 defended arms invalid; v3b unfinished; observe delay unmeasured; ALGORITHM_REVIEW C7-C9, L10-L13 open"
+   "mismatch": "Open items: rep 97-101 defended arms invalid; v3b unfinished; observe delay unmeasured; ALGORITHM_REVIEW C7-C9, L10-L13 open",
+   "title_ko": "한계와 타당성 위협",
+   "concern_ko": "한계 논의가 없다는 지적이에요.",
+   "response_ko": "시뮬레이터와 테스트베드의 차이, 철회한 결과, 관찰 지연 등을 목록으로 정리하고 있어요.",
+   "result_ko": ""
   }
  ],
  "changes": [
@@ -672,7 +743,13 @@
     "R1#7",
     "R2#2"
    ],
-   "better": "lower"
+   "better": "lower",
+   "topic_ko": "보상 / 목표",
+   "before_ko": "여러 항목을 가중합한 보상(생존, 방어, 비용, MTD 보너스, 종료 시 -800/+500)을 썼어요. 가중치 근거가 없었어요.",
+   "after_ko": "\"침해를 줄이되 자원은 예산 안에서\"라는 제약 최적화(CMDP)로 바꾸고, 라그랑주 승수로 예산을 지키는 PPO(PPO-Lagrangian)로 풀어요.",
+   "why_ko": "비용 항목이 전체 보상의 0.03%에 불과해 사실상 무시됐고, MTD 보너스가 비용보다 75배 커서 \"켜기만 하면 점수\"인 보상 해킹이 생겼어요.",
+   "method_ko": "CMDP(제약 마르코프 결정 과정, Altman 1999), PPO-Lagrangian(Ray 2019, Stooke 2020)",
+   "label_en": null
   },
   {
    "id": "ppo_bugs",
@@ -692,7 +769,13 @@
     "R1#3",
     "R2#5"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "PPO 구현 오류",
+   "before_ko": "tanh를 두 번 적용해 확률 계산이 틀렸고, KL(정책 변화량)이 음수가 될 수 있었고, 매 에피소드 같은 시드를 썼어요.",
+   "after_ko": "확률 계산을 바로잡고(야코비안 포함), KL 추정식과 조기 종료를 고치고, 에피소드마다 다른 시드를 써요.",
+   "why_ko": "첫 업데이트에서 정책 비율의 76%가 허용 범위를 벗어나 학습 자체가 망가져 있었어요.",
+   "method_ko": "PPO(Schulman 2017), 시드 관리(Henderson 2018)",
+   "label_en": null
   },
   {
    "id": "state",
@@ -712,7 +795,13 @@
     "R1#1",
     "R1#4"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "정책 입력: 가짜 CTI → 실제 CTI 출력",
+   "before_ko": "PPO가 받는 위협 정보가 규칙과 난수로 만든 값이었어요. 그래서 \"CTI 있음/없음\" 결과가 구분되지 않았어요.",
+   "after_ko": "PPO는 실제로 학습한 CTI 분류기의 출력 확률(현재 공격 위치, 다음 기법)을 입력으로 받아요. 폐루프에서도 같은 분류기가 실시간으로 돌아요.",
+   "why_ko": "논문의 핵심 주장(CTI가 MTD 결정을 돕는다)을 검증할 수 없는 구조였어요.",
+   "method_ko": "교차검증 밖(out-of-fold) 예측을 입력으로 사용, 인과적(미래를 보지 않는) TCN",
+   "label_en": null
   },
   {
    "id": "attacker",
@@ -733,7 +822,13 @@
     "R1#2",
     "R2#6"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "공격자 모델",
+   "before_ko": "확률로 움직이는 가상 공격자와 고정 시나리오 7개(실제 실행 28회)뿐이었어요.",
+   "after_ko": "테스트베드에서 실제로 실행한 공격 흐름 40개(148회), 공격자 입장(허용 목록 멤버 / 외부자 / 주소 위장), 전체 포트 스캔, 관찰 지연까지 반영해요.",
+   "why_ko": "공격 성공 확률이 근거 없는 상수로 정해져 있어 결과가 순환논리였어요.",
+   "method_ko": "테스트베드 실측 킬체인, 반응형 공격자 프로파일, Wilson 신뢰구간",
+   "label_en": null
   },
   {
    "id": "cti_data",
@@ -753,7 +848,13 @@
     "R1#4",
     "R2#6"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "CTI 학습 데이터: 합성 → 실측",
+   "before_ko": "실제 실행 28회에, 단일 공격을 이어 붙인 합성 흐름 700개가 학습을 지배했어요.",
+   "after_ko": "실측 실행 148회(40개 흐름)로 학습하고, 조기 종료와 보정도 실측 실행에서만 해요.",
+   "why_ko": "합성 데이터와 실측 데이터가 거의 완벽히 구분될 만큼(AUC 0.99) 분포가 달랐어요.",
+   "method_ko": "적대적 검증(Ovadia 2019), 실행 단위로 나눈 교차검증",
+   "label_en": null
   },
   {
    "id": "cti_model",
@@ -773,7 +874,13 @@
     "R1#4",
     "R2#1"
    ],
-   "better": "higher"
+   "better": "higher",
+   "topic_ko": "CTI 모델: 평면 → 계층형 TCN",
+   "before_ko": "40개 흐름을 한 번에 고르는 평면 분류기였어요.",
+   "after_ko": "먼저 \"공격 그래프의 어느 위치인가\"와 \"다음 기법은 무엇인가\"를 맞히고, 흐름 확률은 그 경로 위에서 계산해요.",
+   "why_ko": "평면 분류기는 이미 관찰한 앞부분과 맞지 않는 흐름에 확률의 19%를 줬어요.",
+   "method_ko": "계층형 출력, TCN(시간 합성곱 신경망, Bai 2018)",
+   "label_en": "Flow-window accuracy"
   },
   {
    "id": "cti_calibration",
@@ -793,7 +900,13 @@
     "R1#4",
     "R2#4"
    ],
-   "better": "lower"
+   "better": "lower",
+   "topic_ko": "CTI 확률 보정",
+   "before_ko": "합성 데이터가 93%인 검증셋으로 보정해서, 실측에서는 확률이 과신했어요.",
+   "after_ko": "실측 실행에서 온도 보정과 등위(isotonic) 보정을 하고, 편향을 줄인 보정 오차로 평가해요.",
+   "why_ko": "ECE(보정 오차: 예측 확률과 실제 정답률의 차이)가 0.175로 컸어요.",
+   "method_ko": "온도 보정(Guo 2017), isotonic, 편향 보정 ECE(Kumar 2019)",
+   "label_en": "ECE (40-flow TCN)"
   },
   {
    "id": "cti_path",
@@ -813,7 +926,13 @@
     "R1#4",
     "R2#6"
    ],
-   "better": "higher"
+   "better": "higher",
+   "topic_ko": "CTI의 Wi-Fi 경로 탐지",
+   "before_ko": "유선 경로 특징으로만 학습해서 Wi-Fi로 들어온 공격을 거의 보지 못했어요.",
+   "after_ko": "유선·Wi-Fi 관측 지점 특징을 합쳐 다시 학습하고, 경보 규칙(확률 0.5 이상 2창 연속)은 검증 실행에서 미리 정했어요.",
+   "why_ko": "공격 진입 경로가 바뀌면 특징 분포가 달라지는 문제를 다루지 않았어요.",
+   "method_ko": "관측 지점 특징 통합, 보류(held-out) 실측 평가",
+   "label_en": "Wi-Fi attack windows detected"
   },
   {
    "id": "cti_leakage",
@@ -833,7 +952,13 @@
     "R1#4",
     "R2#5"
    ],
-   "better": "honest"
+   "better": "honest",
+   "topic_ko": "CTI 라벨 / 정보 누설 수정",
+   "before_ko": "논문의 정확도 0.74, macro-F1 0.71이 코드 결과와 맞지 않았고, 같은 실행의 복제본이 학습·평가에 섞여 있었어요.",
+   "after_ko": "실행 단위로 데이터를 나누고, 공격 전 구간 라벨을 \"없음\"으로 고치고, 미래 정보를 쓰지 않도록 정규화를 바꿨어요.",
+   "why_ko": "누설 때문에 정확도가 0.99처럼 부풀려 보였어요(누설 제거 후 0.74).",
+   "method_ko": "그룹 분리 교차검증, 인과성 단위 테스트",
+   "label_en": "Stage-1 OOF accuracy (leakage)"
   },
   {
    "id": "mtd_action",
@@ -853,7 +978,13 @@
     "R1#7",
     "R2#2"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "MTD 행동 공간",
+   "before_ko": "강도 하나만 고르는 단일 행동이었고, 일정 값 이상이면 방어 확률이 1로 포화됐어요.",
+   "after_ko": "9개 메커니즘 각각의 강도(0 / 0.5 / 0.75 / 1)를 동시에 고르고, CPU·통신량·정상 서비스 중단·FC 쓰기 4가지 자원 예산을 지켜요.",
+   "why_ko": "자원과 방어 효과의 맞교환을 다룰 수 없었어요.",
+   "method_ko": "다중 자원 라그랑주 방법(RCPO, Tessler 2019)",
+   "label_en": null
   },
   {
    "id": "constants",
@@ -873,7 +1004,13 @@
     "R1#2",
     "R2#5"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "상수: 가정 → 실측",
+   "before_ko": "공격·방어 확률과 가중치를 저자가 정한 값으로 썼어요(논문과 코드 값도 달랐어요).",
+   "after_ko": "메커니즘 × 공격 기법 효과를 5회 반복 실측하고, 타이밍 경쟁 모델과 정찰 시간도 실측에서 맞췄어요.",
+   "why_ko": "결과가 저자가 정한 상수의 함수가 되어 버렸어요.",
+   "method_ko": "테스트베드 실측, Wilson 구간, 반복 일치도 검정",
+   "label_en": null
   },
   {
    "id": "eval_stats",
@@ -893,7 +1030,13 @@
     "R2#4",
     "R1#3"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "평가 통계",
+   "before_ko": "평균만 보고하고, 가장 좋은 시드를 골랐어요.",
+   "after_ko": "시드 10개 중 검증 성능 중앙값 시드를 미리 정한 규칙으로 고르고, 같은 난수로 짝지은 비교, McNemar 검정, 부트스트랩 신뢰구간을 써요.",
+   "why_ko": "좋은 시드만 고르는 선택 편향이 있었고 유의성 검정이 없었어요.",
+   "method_ko": "사전 등록, 공통 난수, McNemar, 부트스트랩",
+   "label_en": null
   },
   {
    "id": "net_resilience",
@@ -913,7 +1056,13 @@
     "R1#7",
     "R2#3"
    ],
-   "better": "honest"
+   "better": "honest",
+   "topic_ko": "네트워크·레질리언스 지표",
+   "before_ko": "측정할 수 없는 가중 합성 지수(DES/CDI/CER)를 썼어요.",
+   "after_ko": "C2 링크의 지연·지터·손실과 하트비트 공백을 실측하고, 레질리언스는 성능 손실 면적(Bruneau 2003)으로 계산해요.",
+   "why_ko": "손실 계산 오류로 손실이 20–40%로 잘못 나왔어요(실제 약 0%).",
+   "method_ko": "RFC 3550/5481, 레질리언스 삼각형(Bruneau 2003)",
+   "label_en": "C2 loss (counter fix)"
   },
   {
    "id": "harness",
@@ -933,7 +1082,13 @@
     "R1#1",
     "R1#6"
    ],
-   "better": "lower"
+   "better": "lower",
+   "topic_ko": "폐루프 실험 장치 v1 → v2 → v3",
+   "before_ko": "공격이 시작된 뒤에야 결정했고, Wi-Fi 서브넷 전체가 허용 목록이었어요.",
+   "after_ko": "정상 구간부터 결정하고, 허용 목록을 GCS·CC 주소로 좁히고, 성공 판정을 실제 영향 기준으로 바꿨어요.",
+   "why_ko": "Wi-Fi 공격자에 대한 방어 효과가 부풀려져 있었어요.",
+   "method_ko": "메커니즘 적용 여부를 매 실행 확인(probe)",
+   "label_en": "Techniques through quarantine"
   },
   {
    "id": "stop_rule",
@@ -953,7 +1108,13 @@
     "R1#1",
     "R1#3"
    ],
-   "better": "honest"
+   "better": "honest",
+   "topic_ko": "시뮬레이터 차단 판정 규칙",
+   "before_ko": "공격 단계 중 어느 한 순간이라도 메커니즘이 켜지면 차단으로 쳤어요.",
+   "after_ko": "공격이 처음 닿는 순간(first contact)에 켜져 있던 메커니즘만 차단으로 쳐요.",
+   "why_ko": "깜빡이듯 켰다 껐다 하는 정책이 부당하게 좋은 점수를 받았어요(침해 0.056 → 실제 0.50).",
+   "method_ko": "실측 판정 방식과 일치시킨 채점",
+   "label_en": "PPO breach (stop rule)"
   },
   {
    "id": "decoding",
@@ -972,7 +1133,13 @@
    "reviewer": [
     "R1#3"
    ],
-   "better": "lower"
+   "better": "lower",
+   "topic_ko": "PPO 배치 시 행동 선택",
+   "before_ko": "메커니즘마다 확률이 가장 큰 강도를 골랐어요. 확률이 여러 강도로 나뉘면 \"끔\"이 뽑혔어요.",
+   "after_ko": "\"켜질 확률 합이 0.5 이상이면 켬\"으로 고르고, 최선 고정 정책에서 학습을 시작해요.",
+   "why_ko": "학습 때와 배치 때 정책이 달라져 포트 호핑이 꺼졌어요.",
+   "method_ko": "배치 정책 기준 평가",
+   "label_en": "Held-out breach (decoding)"
   },
   {
    "id": "timing",
@@ -992,7 +1159,13 @@
     "R1#1",
     "R2#5"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "메커니즘 적용 시점",
+   "before_ko": "강도를 바꿔도 다음 이동(최대 120 s)까지 적용되지 않았는데, 기록에는 바로 적용된 것으로 남았어요.",
+   "after_ko": "강도가 바뀌면 바로 다시 적용하고, 시뮬레이터에도 결정 지연 1주기를 넣었어요.",
+   "why_ko": "기록과 실제 상태가 달랐어요.",
+   "method_ko": "정성적 수정",
+   "label_en": null
   },
   {
    "id": "port_hop",
@@ -1012,7 +1185,13 @@
     "R1#7",
     "R2#1"
    ],
-   "better": "lower"
+   "better": "lower",
+   "topic_ko": "정상 사용자를 위한 포트 호핑",
+   "before_ko": "포트를 무작위로 바꿔서 정상 GCS도 새 포트를 몰라 접속에 실패했어요.",
+   "after_ko": "GCS와 공유한 키로 시간 구간마다 포트를 계산하는 동기화 호핑으로 바꾸고, 3 s 동안 옛 포트도 열어 둬요.",
+   "why_ko": "호핑 비용이 \"정상 서비스 완전 중단\"으로 매겨졌어요.",
+   "method_ko": "Lee & Thing 2004, Badishi 외 TDSC 2007",
+   "label_en": "Legit probe failures (hop)"
   },
   {
    "id": "alias",
@@ -1032,7 +1211,13 @@
     "R1#6",
     "R2#7"
    ],
-   "better": null
+   "better": null,
+   "topic_ko": "공격자 별칭 주소 문제",
+   "before_ko": "공격자가 스캔 순서상 마지막 주소(ip_shuffle 별칭)를 골라, ip_shuffle이 효과가 있는 것처럼 보였어요.",
+   "after_ko": "공격자는 공개 주소를 우선 쓰고, 시뮬레이터에 공격자 입장과 관찰 지연을 넣었어요. v3 스윕은 철회하고 v3b를 사전 등록했어요.",
+   "why_ko": "허용 목록 멤버에게 ip_shuffle은 원래 효과가 없어요(7/7 성공). 관련 결과는 무효입니다.",
+   "method_ko": "사전 등록 재실험",
+   "label_en": null
   }
  ],
  "figures": [
