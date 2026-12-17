@@ -83,6 +83,35 @@ def legit_probe(ip: str = CC_IP, mp: int = MAV_PORT, wp: int = WEB_PORT) -> Dict
         return {"error": r.stderr[-200:]}
 
 
+LEGIT_PROBE_MEMBER = r'''
+import json,socket,sys,time,urllib.request
+''' + __import__("tifs.hop", fromlist=["HOP_PORT_SRC"]).HOP_PORT_SRC + r'''
+ip,key,mp_s,wp_s=sys.argv[1],sys.argv[2],float(sys.argv[3]),float(sys.argv[4])
+t=time.time()
+mp=hop_port(key,"mav_port_hop",mp_s,t//mp_s) if mp_s>0 else int(sys.argv[5])
+wp=hop_port(key,"web_port_hop",wp_s,t//wp_s) if wp_s>0 else int(sys.argv[6])
+out={"mav_port":mp,"web_port":wp}
+try:
+    s=socket.create_connection((ip,mp),timeout=3); s.settimeout(3); d=s.recv(64); out["mav_tcp"]=len(d)>0; s.close()
+except Exception: out["mav_tcp"]=False
+try:
+    urllib.request.urlopen(f"http://{ip}:{wp}/login",timeout=4); out["web"]=True
+except Exception as e: out["web"]=getattr(e,"code",None) is not None
+print(json.dumps(out))
+'''
+
+
+def legit_probe_member(key: str, mav_period: float = 0.0, web_period: float = 0.0, ip: str = CC_IP) -> Dict:
+    """A legitimate member that follows the hop schedule (tifs.hop): it is given the shared key and the hop period
+    in force (0 = that service is not hopping) and computes the current ports from its own clock."""
+    r = subprocess.run(["docker", "exec", GCS, "python3", "-c", LEGIT_PROBE_MEMBER, ip, key, str(mav_period),
+                        str(web_period), str(MAV_PORT), str(WEB_PORT)], capture_output=True, text=True, timeout=30)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {"error": r.stderr[-200:]}
+
+
 def decoy_lines() -> int:
     r = sh(f"docker exec {CC} sh -c 'wc -l < /tmp/mavlink_decoy.jsonl 2>/dev/null || echo 0'")
     try:

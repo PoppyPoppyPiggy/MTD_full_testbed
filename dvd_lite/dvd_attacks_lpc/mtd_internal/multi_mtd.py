@@ -41,6 +41,7 @@ from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, mov
 from tifs.testbed import ns, sh  # noqa: E402
 
 from tifs.config import CC_WIFI_IP, HARNESS_V3, SSH_PORT  # noqa: E402
+from tifs.hop import HOP_KEY, HOP_OVERLAP_S, HOP_SCHEDULE, hop_port  # noqa: E402
 
 CC_WIFI_DEV = "wlan1"                               # hostapd interface of the CC (infra: start.sh --wifi)
 
@@ -69,6 +70,8 @@ class MultiMTD:
         self.log: List[Dict] = []
         self.log_path = log_path
         self.cc_dev = None
+        self._hop_prev: Dict[str, float] = {}
+        self._slot_next: Dict[str, float] = {}
         self._chains()
 
     # ------------------------------------------------------------------ plumbing
@@ -107,6 +110,23 @@ class MultiMTD:
                 f.write(json.dumps(e, default=str) + "\n")
         return e
 
+    def _hop_rules(self, mech, real, ports):
+        ch = self._chain(mech)
+        self._flush(mech)
+        for p in ports:
+            ns(CC, f"iptables -t nat -A {ch} -p tcp --dport {p} -j REDIRECT --to-ports {real}")
+        ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
+               f"--ctorigdstport {real} -j REJECT --reject-with tcp-reset")
+
+    def _expire_overlap(self):
+        now = time.time()
+        for mech, t_exp in list(self._hop_prev.items()):
+            if now >= t_exp:
+                self._hop_prev.pop(mech)
+                if mech in self.active and self.param.get(mech):
+                    self._hop_rules(mech, MAV if mech == "mav_port_hop" else WEB, [self.param[mech]])
+                    self._rec(mech, "overlap_end", port=self.param[mech])
+
     def _allow_rules(self, ch, tail):
         for a in ALLOW:
             ns(CC, f"iptables -A {ch} -s {a} {tail} -j RETURN")
@@ -141,6 +161,24 @@ class MultiMTD:
                 ns(CC, f"ip addr del {old}/24 dev {self.cc_dev}", check=False)
             self.param[mech] = new
             return self._rec(mech, "move", service_ip=new, apply_s=round(time.time() - t0, 3), **extra)
+        if mech in ("mav_port_hop", "web_port_hop") and HOP_SCHEDULE:
+            # member-synchronised hopping (2026-12-17): the port of slot floor(t / P) is derived from a key shared
+            # with the legitimate members (hop_port); members that know the key and the current period P compute it
+            # themselves.  The previous slot's port stays mapped for HOP_OVERLAP_S (clock skew, connects in flight).
+            # NEW connections that dialled the real port directly are refused; established sessions are kept.
+            real = MAV if mech == "mav_port_hop" else WEB
+            P = period(a)
+            slot = int(time.time() // P)
+            port = hop_port(HOP_KEY, mech, P, slot)
+            prev = self.param.get(mech)
+            self._hop_rules(mech, real, [port] + ([prev] if prev and prev != port else []))
+            if prev and prev != port:
+                self._hop_prev[mech] = time.time() + HOP_OVERLAP_S
+            self.param[mech] = port
+            self.param[mech + "_period"] = P             # told to the members (control channel)
+            self._slot_next[mech] = (slot + 1) * P       # moves on the slot boundaries members compute
+            return self._rec(mech, "move", port=port, slot=slot, period_s=P, overlap_prev=prev,
+                             apply_s=round(time.time() - t0, 3))
         if mech in ("mav_port_hop", "web_port_hop"):
             real = MAV if mech == "mav_port_hop" else WEB
             port = random.randrange(20000, 60000)
@@ -226,12 +264,16 @@ class MultiMTD:
             # no re-randomisation from now on; the last SR0_* rates stay until the SITL reset of the next run
             note = {"note": "last stream rates persist until SITL reset"}
         self.param.pop(mech, None)
+        self.param.pop(mech + "_period", None)
+        self._hop_prev.pop(mech, None)
         return self._rec(mech, "off", apply_s=round(time.time() - t0, 3), **note)
 
     # ------------------------------------------------------------------ control step
     def step(self, a) -> Dict[str, float]:
         """Apply action vector a (len M, values in [0,1]).  Returns the active set {mech: intensity}."""
         now = time.time()
+        if self._hop_prev:
+            self._expire_overlap()
         for mech in APPLY_ORDER:
             ai = float(a[MECHS.index(mech)])
             on = mech in self.active
@@ -245,7 +287,7 @@ class MultiMTD:
                 elif not on or now >= self.next_move.get(mech, 0):
                     if self._apply(mech, ai)["what"] == "refused":
                         continue
-                    self.next_move[mech] = now + period(ai)
+                    self.next_move[mech] = self._slot_next.pop(mech, now + period(ai))
                 self.active[mech] = ai
             elif on:
                 self._revert(mech)

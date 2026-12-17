@@ -33,8 +33,14 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs.config import CC, FC, MECHS, RESOURCE_COSTS, WIFI_MECHS as WIFI  # noqa: E402
-from tifs.probes import gcs_heartbeat_monitor, legit_probe, max_gap_since  # noqa: E402
+from tifs.probes import gcs_heartbeat_monitor, legit_probe, legit_probe_member, max_gap_since  # noqa: E402
 from tifs.testbed import ns, prepare, sh  # noqa: E402
+from tifs.hop import HOP_KEY, HOP_SCHEDULE  # noqa: E402
+
+# --member (2026-12-17): run with TIFS_HOP_SCHEDULE=1; a member client that follows the hop schedule is probed next
+# to the uninformed one, every PROBE_EVERY s (more often than the default 10 s, to catch slot boundaries)
+MEMBER = False
+PROBE_EVERY = 10
 
 
 def cg_usage(container):
@@ -69,7 +75,7 @@ def hold(mm, mech, level, window):
     time.sleep(1)
     c0, f0, b0, s0, t0 = cg_usage(CC), cg_usage(FC), link_bytes(), self_cpu(), time.time()
     n_log0 = len(mm.log)
-    probes, ok = 0, 0
+    probes, ok, ok_m, fails_m = 0, 0, 0, []
     next_probe = t0
     while time.time() - t0 < window:
         mm.step(a)                                  # re-randomises when the mechanism's period elapses
@@ -77,7 +83,14 @@ def hold(mm, mech, level, window):
             p = legit_probe()
             probes += 1
             ok += int(bool(p.get("mav_tcp")) and bool(p.get("web")))
-            next_probe += 10
+            if MEMBER:
+                pm = legit_probe_member(HOP_KEY, mm.param.get("mav_port_hop_period", 0.0),
+                                        mm.param.get("web_port_hop_period", 0.0))
+                good = bool(pm.get("mav_tcp")) and bool(pm.get("web"))
+                ok_m += int(good)
+                if not good:
+                    fails_m.append({"t": round(time.time() - t0, 1), **pm})
+            next_probe += PROBE_EVERY
         time.sleep(1)
     dt = time.time() - t0
     c1, f1, b1, s1 = cg_usage(CC), cg_usage(FC), link_bytes(), self_cpu()
@@ -91,6 +104,9 @@ def hold(mm, mech, level, window):
             "c2_bytes_s": None if b0 is None else (b1 - b0) / dt,
             "c2_gap_s": gap,
             "legit_unavail": 1 - ok / max(probes, 1),
+            **({"legit_unavail_uninformed": 1 - ok / max(probes, 1),
+                "legit_unavail_member": 1 - ok_m / max(probes, 1), "member_failures": fails_m,
+                "hop_schedule": True, "probes": probes} if MEMBER else {}),
             "moves": sum(1 for e in acts if e["what"] in ("move", "set")),
             "refused": sum(1 for e in acts if e["what"] == "refused"),
             "fc_param_writes_per_min": 60 * sum(len(e.get("rates") or {}) for e in acts) / dt}
@@ -102,7 +118,15 @@ def main():
     ap.add_argument("--levels", default="0.5,0.75,1.0")
     ap.add_argument("--ref-reps", type=int, default=3)
     ap.add_argument("--out", default=str(RESOURCE_COSTS))
+    ap.add_argument("--mechs", default="", help="only these mechanisms (comma separated), plus the references")
+    ap.add_argument("--member", action="store_true", help="probe a schedule-following member too (needs "
+                    "TIFS_HOP_SCHEDULE=1)")
+    ap.add_argument("--probe-every", type=float, default=10)
     x = ap.parse_args()
+    global MEMBER, PROBE_EVERY
+    MEMBER, PROBE_EVERY = x.member, x.probe_every
+    if MEMBER and not HOP_SCHEDULE:
+        raise SystemExit("--member needs TIFS_HOP_SCHEDULE=1")
     out = Path(x.out)
     res = json.loads(out.read_text()) if out.exists() else {"rows": []}
     done = {(r["mech"], r["level"], r.get("context"), r.get("rep", 0)) for r in res["rows"]}
@@ -110,7 +134,7 @@ def main():
     for ctx in ("flight", "ground"):
         plan += [("none", 0.0, ctx, k) for k in range(x.ref_reps)]
         plan += [(m, float(l), ctx, 0) for m in MECHS for l in x.levels.split(",")
-                 if (m in WIFI) == (ctx == "ground")]
+                 if (m in WIFI) == (ctx == "ground") and (not x.mechs or m in x.mechs.split(","))]
     cur_ctx = None
     for i, (mech, level, ctx, k) in enumerate(plan):
         if (mech, level, ctx, k) in done:
