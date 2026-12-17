@@ -210,7 +210,22 @@ def main():
         val = V.drop(columns=["bin"]).to_dict("records")
     else:
         calib = pd.DataFrame()
-    res = {"a": a, "fit": fit_info, "p_learn": {"topports": p_learn, "fullscan": p_learn_full},
+    # extra recon time of the full-scan attacker: timing-race recon durations (same recon code + the full CC port
+    # sweep) minus the median recon of the v3 wired closed-loop runs (same recon code, no full sweep)
+    base_rc = []
+    for d in cl:
+        try:
+            mm_ = json.loads((Path(d) / "meta.json").read_text())
+        except Exception:
+            continue
+        s0 = (mm_.get("steps") or [{}])[0]
+        if mm_.get("harness_version") == "v3" and not mm_.get("wifi_attacker") and "t_end" in s0:
+            base_rc.append(s0["t_end"] - s0["t_start"])
+    full_rc = [r["t_recon_end"] - r["t_recon_start"] for r in json.loads(Path(x.timing).read_text())["rows"]]
+    med = float(np.median(base_rc)) if base_rc else 0.0
+    extra = {"samples": [round(max(0.0, v - med), 2) for v in full_rc], "base_median_s": round(med, 2),
+             "n_base": len(base_rc), "full_median_s": round(float(np.median(full_rc)), 2), "n_full": len(full_rc)}
+    res = {"a": a, "fit": fit_info, "recon_extra_fullscan_s": extra, "p_learn": {"topports": p_learn, "fullscan": p_learn_full},
            "p_learn_note": "topports = the kill-chain attacker of every closed-loop run (top-251 sweep + service ports: "
                            "a hopped MAVLink port is never found); fullscan = the timing-race attacker (all CC ports); "
                            "web_port_hop under fullscan: no measurement, taken as the topports value",

@@ -197,7 +197,10 @@ class TraceEnv:
         if rt is None or self.endpoint(tech) not in self.ENDPOINT_MOVING[m]:
             return False
         a = self.timing["a"]["address" if m == "ip_shuffle" else "port"]
-        sight = rt[0] + a * (rt[1] - rt[0])
+        # full-scan attacker: its recon is longer by x (measured, drawn per episode); every later step is shifted by
+        # x too, so in trace time the sight moves to rs + a (re + x - rs) - x
+        x = self.recon_extra
+        sight = rt[0] + a * (rt[1] + x - rt[0]) - x
         if self.on_since[i] is None:
             return False
         if self.on_since[i] > sight:                     # switched on after the sight: the apply itself moved it
@@ -259,6 +262,8 @@ class TraceEnv:
         if self.timing:
             pl = self.timing["p_learn_used"]
             self.learned = [self.rng.random() < pl.get(m, 1.0) for m in MECHS]
+            ex = self.timing.get("recon_extra_samples") or [0.0]
+            self.recon_extra = ex[self.rng.randrange(len(ex))]
         return self._obs()
 
     def _obs(self):
@@ -711,9 +716,11 @@ def main():
     if x.timing_model:
         tm = json.loads(Path(x.timing_model).read_text())
         pl = {m: v["p"] for m, v in tm["p_learn"]["topports"].items()}
+        extra = [0.0]
         if x.recon_capability == "fullscan":
             pl.update({m: v["p"] for m, v in tm["p_learn"]["fullscan"].items()})
-        env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl}
+            extra = tm["recon_extra_fullscan_s"]["samples"]
+        env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra}
         h_src["timing_model"] = {"file": x.timing_model, "a": tm["a"], "recon_capability": x.recon_capability,
                                  "p_learn": pl}
     global DECODE
