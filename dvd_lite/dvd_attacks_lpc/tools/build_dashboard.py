@@ -9,6 +9,7 @@ Data are read from result files when the page is built; nothing is simulated for
 usage: build_dashboard.py [--out ~/tifs/results/dashboard.html] [--copy-to /mnt/c/Users/user/Desktop/tifs_view]"""
 import argparse
 import json
+import re
 import shutil
 import sys
 import time
@@ -549,10 +550,50 @@ def build():
     import dashboard_figs  # noqa: E402
     svgs = dashboard_figs.all_figs(data)
     data["sweep"] = [r for r in data["sweep"] if r["sweep"] in ("v3c", "v3b")]   # invalid v3 is listed on the validity board only
-    html = (ROOT / "tools" / "dashboard_template.html").read_text()
+    html = (ROOT / "tools" / "report_template.html").read_text()
     for k, v in svgs.items():
-        html = html.replace(f"<!--FIG:{k}-->", v or "<p class='pend'>아직 데이터가 없어요.</p>")
-    return html.replace("/*__DATA__*/null", json.dumps(data, default=str, separators=(",", ":")))
+        html = html.replace(f"<!--FIG:{k}-->", v or "<p class='small'>아직 결과가 없습니다.</p>")
+    html = re.sub(r"<!--FIG:\w+-->", "<p class='small'>결과가 들어오면 그림을 그립니다.</p>", html)
+    js = json.dumps(data, default=str, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    html = html.replace("/*__DATA__*/null", js)
+    return html.replace("/*__FONTS__*/", embedded_fonts(html))
+
+
+FONT_SANS = Path("/mnt/c/Windows/Fonts/NotoSansKR-VF.ttf")     # SIL OFL 1.1
+FONT_SERIF = Path("/mnt/c/Windows/Fonts/NotoSerifKR-VF.ttf")   # SIL OFL 1.1
+
+
+def embedded_fonts(html):
+    """Subset the OFL Noto Sans KR / Noto Serif KR variable fonts to the characters on the page and embed them as
+    WOFF data URIs, so the report renders the same offline (no CDN)."""
+    import base64
+    import io
+    import re
+    try:
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return ""
+    text = set(re.sub(r"<[^>]+>", " ", html)) | set(" .,:;()[]{}%+-–—→·…'\"/0123456789")
+    heads = set("".join(re.findall(r"<h[12][^>]*>(.*?)</h[12]>", html, re.S))) | set("0123456789. ")
+    css = []
+    for name, path, chars, wght in (("RBody", FONT_SANS, text, "100 900"), ("RSerif", FONT_SERIF, heads, "200 900")):
+        if not path.exists():
+            continue
+        f = TTFont(str(path))
+        opt = subset.Options()
+        opt.flavor = "woff"
+        opt.layout_features = ["*"]
+        s = subset.Subsetter(opt)
+        s.populate(text="".join(c for c in chars if c.isprintable()))
+        s.subset(f)
+        buf = io.BytesIO()
+        f.flavor = "woff"
+        f.save(buf)
+        b64 = base64.b64encode(buf.getvalue()).decode()
+        css.append(f'@font-face{{font-family:"{name}";src:url(data:font/woff;base64,{b64}) format("woff");'
+                   f'font-weight:{wght};font-display:swap}}')
+    return "\n".join(css)
 
 
 if __name__ == "__main__":

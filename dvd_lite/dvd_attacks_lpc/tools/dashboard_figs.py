@@ -56,7 +56,8 @@ def fig_sweep(rows, standings=(("member", "Allow-listed member, no observation")
                                ("member_obs10", "Member, observation delay 10 s"),
                                ("member_obs1", "Member, observation delay 1 s"),
                                ("outsider", "Outsider (not allow-listed)"))):
-    rows = [r for r in rows if r["sweep"] == "v3b" and r["variant"] == "price0.05"]
+    # v3c (fixed move model) for member / outsider; v3b only for the observation-delay cells it left valid
+    rows = [r for r in rows if r["sweep"] in ("v3c", "v3b") and r["variant"] == "price0.05"]
     have = [s for s in standings if any(r["standing"] == s[0] for r in rows)]
     if not have:
         return None
@@ -114,7 +115,7 @@ def fig_observe(rows):
     a.text(0.98, 0.96, f"n = {len(d)} hops", transform=a.transAxes, ha="right", va="top", fontsize=6.5)
     S.panel(a, "a")
     # simulator: flight breach vs assumed observation delay, budget 0.5
-    sub = [r for r in rows if r["sweep"] == "v3b" and r["variant"] == "price0.05" and r["budget"] == 0.5]
+    sub = [r for r in rows if r["sweep"] in ("v3c", "v3b") and r["variant"] == "price0.05" and r["budget"] == 0.5]
     xs = {"member_obs1": 1, "member_obs5": 5, "member_obs10": 10, "member": 14}
     for gname in ("PPO-Lagrangian", "best static", "all-max"):
         pts = sorted([(xs[r["standing"]], r["breach_flight"]) for r in sub if r["policy"] == gname and r["standing"] in xs])
