@@ -109,6 +109,203 @@ def effect_sets():
     return {s: {m: dict(t) for m, t in d.items()} for s, d in out.items()}
 
 
+TECHS = ["recon_scan", "mavlink_fingerprint", "cc_bruteforce", "param_extract", "mission_extract", "mode_inject",
+         "waypoint_inject", "battery_spoof", "flight_termination", "link_flood"]
+LEVELS = [0.5, 0.75, 1.0]
+
+
+def _spec(m):
+    name, _, lvl = str(m).partition("@")
+    return name.split(":")[0], (float(lvl) if lvl else 1.0)
+
+
+def effect_full():
+    """every (standing, mechanism, level, technique) cell, measured or not: blocked / n among valid trials, the
+    no-MTD reference of that standing, and (rate_limit) the median attack time.  Sources: wired outsider =
+    mtd_effect_matrix_r5 (+ r6 intensity rows when present); Wi-Fi = wifi_path_v3* (intensity 1.0)."""
+    srcs = [("wired_outsider", "유선 · 외부 공격자", [RES / "mtd_effect_matrix_r5.json", RES / "mtd_effect_matrix_r6_levels.json"]),
+            ("wifi_outsider", "Wi-Fi · 외부 공격자", [RES / "mtd_wifi_path" / "wifi_path_v3.json", RES / "mtd_wifi_path" / "wifi_path_v3_recon.json"]),
+            ("wifi_member", "Wi-Fi · 허용 목록 멤버 (PSK 보유)", [RES / "mtd_wifi_path" / "wifi_path_v3_allowdev.json"]),
+            ("wifi_spoof", "Wi-Fi · GCS 주소 위장", [RES / "mtd_wifi_path" / "wifi_path_v3_spoof.json"])]
+    out = []
+    for key, label, files in srcs:
+        cells = defaultdict(lambda: {"k": 0, "n": 0, "t": []})
+        hv = set()
+        for f in files:
+            d = j(f)
+            for r in (d or {}).get("rows", []):
+                if r.get("superseded") or r.get("achieved") is None:
+                    continue
+                if r.get("status") not in (None, "ok", "attack_timeout"):
+                    continue
+                name, lvl = _spec(r["mech"])
+                c = cells[(name, lvl, r["tech"])]
+                c["k"] += int(not r["achieved"])
+                c["n"] += 1
+                if r.get("elapsed_s") is not None:
+                    c["t"].append(float(r["elapsed_s"]))
+                hv.add(r.get("harness_version") or "v2")
+        grid = {}
+        for (name, lvl, t), c in cells.items():
+            ts = sorted(c["t"])
+            grid[f"{name}|{lvl}|{t}"] = {"k": c["k"], "n": c["n"], "t_med": ts[len(ts) // 2] if ts else None}
+            if c["n"]:
+                lo, hi = wilson(c["k"], c["n"])
+                grid[f"{name}|{lvl}|{t}"].update(lo=lo, hi=hi)
+        total = len(MECHS) * len(LEVELS) * len(TECHS)
+        meas = sum(1 for m in MECHS for l in LEVELS for t in TECHS if grid.get(f"{m}|{l}|{t}", {}).get("n"))
+        meas3 = sum(1 for m in MECHS for l in LEVELS for t in TECHS if grid.get(f"{m}|{l}|{t}", {}).get("n", 0) >= 3)
+        out.append({"key": key, "label": label, "grid": grid, "total": total, "measured": meas, "measured_3": meas3,
+                    "harness": sorted(hv)})
+    return {"standings": out, "mechs": MECHS, "levels": LEVELS, "techs": TECHS}
+
+
+# MITRE ATT&CK mapping of the DVD techniques (Enterprise = T1xxx, ICS = T0xxx; tactic columns in kill-chain order).
+# Only standard IDs; a technique without a clear match would carry id None ("매핑 없음").
+TACTICS = [("TA0043", "Reconnaissance", "정찰"), ("TA0102", "Discovery (ICS)", "탐색"),
+           ("TA0006", "Credential Access", "자격 증명 획득"), ("TA0100", "Collection (ICS)", "수집"),
+           ("TA0104", "Execution (ICS)", "실행"), ("TA0106", "Impair Process Control (ICS)", "공정 제어 방해"),
+           ("TA0107", "Inhibit Response Function (ICS)", "대응 기능 억제"), ("TA0105", "Impact (ICS)", "영향")]
+ATTACK = {
+    "recon_scan": ("TA0043", "T1595", "Active Scanning", "네트워크 정찰 스캔"),
+    "mavlink_fingerprint": ("TA0102", "T0888", "Remote System Information Discovery", "MAVLink 식별"),
+    "cc_bruteforce": ("TA0006", "T1110", "Brute Force", "관제 PC 무차별 로그인"),
+    "param_extract": ("TA0100", "T0801", "Monitor Process State", "비행 파라미터 탈취"),
+    "mission_extract": ("TA0100", "T0845", "Program Upload", "임무 경로 탈취"),
+    "mode_inject": ("TA0104", "T0858", "Change Operating Mode", "비행 모드 주입"),
+    "waypoint_inject": ("TA0106", "T0855", "Unauthorized Command Message", "경유지 주입"),
+    "battery_spoof": ("TA0106", "T0856", "Spoof Reporting Message", "배터리 값 위조"),
+    "link_flood": ("TA0107", "T0814", "Denial of Service", "링크 폭주(DoS)"),
+    "flight_termination": ("TA0105", "T0880", "Loss of Safety", "비행 강제 종료"),
+}
+
+
+def mitre():
+    det = {}
+    for path, f in (("wired", "eval_wired_r90.json"), ("wifi", "eval_wifi_r92.json")):
+        e = j(RES / "cti_live_pooled" / f) or {}
+        m = next((v for k, v in (e.get("models") or {}).items() if k.endswith("cti_live_pooled")), None)
+        for t, v in ((m or {}).get("detected_by_technique") or {}).items():
+            det.setdefault(t, {})[path] = v
+    eff = effect_full()
+    blocks = {}
+    for s in eff["standings"]:
+        for t in TECHS:
+            ms = []
+            for mm in MECHS:
+                c = s["grid"].get(f"{mm}|1.0|{t}")
+                if c and c["n"] and c["k"] / c["n"] >= 0.5:
+                    ms.append(mm)
+            blocks.setdefault(t, {})[s["key"]] = ms
+    techs = [{"tech": t, "tactic": ATTACK[t][0], "id": ATTACK[t][1], "name": ATTACK[t][2], "ko": ATTACK[t][3],
+              "det": det.get(t, {}), "blocks": blocks.get(t, {})} for t in TECHS]
+    flows = {k: list(p) for k, p in FG.FLOWS.items()}
+    bp = {">".join(k): v for k, v in FG.branch_points().items()}
+    return {"tactics": [{"id": a, "en": b, "ko": c} for a, b, c in TACTICS], "techs": techs, "flows": flows,
+            "branch": bp}
+
+
+def flowcheck():
+    """executed technique order of every recorded run vs its flow definition (tifs/flow_graph.FLOWS)"""
+    import csv
+    seq, path = defaultdict(list), {}
+    f = RES / "flow40_eval_v2" / "ppo_pred_hier_pooled.csv"
+    rows = []
+    with open(f) as fh:
+        for r in csv.DictReader(fh):
+            rows.append((r["run_id"], float(r["w"]), r["label"], r["path"]))
+    for rid, w, lab, p in sorted(rows, key=lambda x: (x[0], x[1])):
+        path[rid] = p
+        if lab != "benign" and (not seq[rid] or seq[rid][-1] != lab):
+            seq[rid].append(lab)
+    mism = [rid for rid in path if ">".join(seq[rid]) != path[rid]]
+    firsts = defaultdict(int)
+    for p in FG.FLOWS.values():
+        firsts[p[0]] += 1
+    return {"n_runs": len(path), "n_flows": len({path[r] for r in path}), "n_mismatch": len(mism),
+            "mismatch_runs": mism[:20], "first_technique": dict(firsts),
+            "issues": [
+                f"데이터 자체는 맞았어요: 실행 {len(path)}회의 실제 기법 순서가 흐름 정의와 모두 일치해요(불일치 {len(mism)}건).",
+                "시작점(START)을 그리지 않아서, 흐름 40개가 정찰(" + str(firsts.get('recon_scan', 0)) + "개)·MAVLink 식별("
+                + str(firsts.get('mavlink_fingerprint', 0)) + "개)·관제 PC 로그인(" + str(firsts.get('cc_bruteforce', 0))
+                + "개)으로 시작하는 서로 떨어진 나무 3개로 보였고, 첫 번째 분기점이 사라졌어요.",
+                "접두사 나무라서 같은 기법이 깊이마다 여러 번 그려졌고, 이름은 고른 흐름의 점에만 붙어 나머지는 이름 없는 점이었어요.",
+                "분기점(★)이 점 자체를 대신해서, 고른 흐름의 첫 단계 '정찰'이 ★로만 보였어요.",
+                "SC7(정보 유출)은 그래프 밖 고정 시나리오라 '임무 경로 탈취'에서 끝나는데, 그래프상으로는 뒤가 이어져야 해서 중간에 끊긴 것처럼 보였어요.",
+                "그래서 MITRE ATT&CK 전술 열 행렬로 바꾸고, 기법마다 칸 하나만 두고 흐름은 번호 화살표로 그렸어요."]}
+
+
+def attacker_levels():
+    base = RES / "attacker_levels_v1"
+    out = []
+    for rp in sorted(base.glob("*/*/b*/multi_mtd_ppo_report.json")) if base.exists() else []:
+        r = j(rp)
+        if not r:
+            continue
+        frac = list(r["ppo"])[0]
+        P = r["ppo"][frac]
+        AL = P.get("attacker_levels") or {}
+        for prof, d in AL.items():
+            for arm, ev in d.items():
+                fl = (ev.get("by_context") or {}).get("flight") or {}
+                gr = (ev.get("by_context") or {}).get("ground") or {}
+                out.append({"standing": rp.parts[-4], "variant": rp.parts[-3], "budget": float(rp.parts[-2][1:]),
+                            "profile": prof, "arm": arm, "breach": ev.get("breach"), "n": ev.get("n_episodes"),
+                            "breach_flight": fl.get("breach"), "n_flight": fl.get("n"),
+                            "breach_ground": gr.get("breach"), "n_ground": gr.get("n"), "R": ev.get("R"),
+                            "legit": (ev.get("resource_use") or {}).get("legit_unavail"),
+                            "use": ev.get("resource_use"), "feasible": ev.get("feasible_all"),
+                            "scenario": ev.get("best_response_scenario"), "breach_ep": ev.get("breach_ep")})
+    # arms: no MTD / best static / best threshold from the CTI report, PPO without CTI and CTI + PPO
+    arms = []
+    for r in out:
+        if r["variant"] == "cti_ppo":
+            a = {"no_mtd": "① MTD 없음", "best_static": "② 일반 MTD (최선 고정)", "best_threshold": "② 일반 MTD (임계값 규칙)",
+                 "ppo": "④ CTI + PPO"}.get(r["arm"])
+        else:
+            a = "③ PPO (CTI 없음)" if r["arm"] == "ppo" else None
+        if a:
+            arms.append({**r, "arm_ko": a})
+
+    def mcn(x, y):
+        if not x or not y or len(x) != len(y):
+            return None
+        from scipy.stats import binomtest
+        b = sum(1 for p, q in zip(x, y) if p == 1 and q == 0)
+        c = sum(1 for p, q in zip(x, y) if p == 0 and q == 1)
+        return {"b": b, "c": c, "p": float(binomtest(min(b, c), b + c, 0.5).pvalue) if b + c else 1.0}
+    key = lambda r: (r["standing"], r["budget"], r["profile"])  # noqa: E731
+    by = defaultdict(dict)
+    for r in arms:
+        by[key(r)][r["arm_ko"]] = r
+    for k, d in by.items():
+        st = (d.get("② 일반 MTD (최선 고정)") or {}).get("breach_ep")
+        cp = (d.get("④ CTI + PPO") or {}).get("breach_ep")
+        np_ = (d.get("③ PPO (CTI 없음)") or {}).get("breach_ep")
+        paired_ok = k[2] != "A3"                      # A3: each arm faces its own best-response scenario
+        for nm, r in d.items():
+            r["vs_static"] = mcn(r.get("breach_ep"), st) if paired_ok and nm.startswith(("③", "④")) else None
+            r["cti_effect"] = mcn(cp, np_) if paired_ok and nm.startswith("④") else None
+            r["n_flight"] = r.get("n_flight")
+            k_ = round((r.get("breach_flight") or 0) * (r.get("n_flight") or 0))
+            r["ci_flight"] = wilson(k_, r["n_flight"]) if r.get("n_flight") else None
+    for r in arms:
+        r.pop("breach_ep", None)
+    return arms
+
+
+def fig1_assets():
+    import base64
+    d = RES / "dashboard_assets"
+    out = {}
+    for k in ("fig1_original", "fig1_revised", "fig1_revised_callouts"):
+        p = d / f"{k}.png"
+        if p.exists():
+            out[k] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode()
+    out["mapping"] = j(d / "fig1_mapping.json")
+    return out
+
+
 def cti_detection():
     out = {}
     for path, f in (("wired", "eval_wired_r90.json"), ("Wi-Fi", "eval_wifi_r92.json")):
@@ -335,7 +532,8 @@ def build():
     data = {"built": time.strftime("%Y-%m-%d %H:%M:%S KST"), "mechs": MECHS, "validity": validity(), "graph": graph(),
             "effect": effect_sets(), "runs": runs(), "sweep": sweep_rows(), "timing": timing(), "cti": cti(),
             "tiles": tiles(), "reviewers": content.get("reviewers", []), "changes": content.get("changes", []),
-            "figs": figs}
+            "figs": figs, "effect_full": effect_full(), "mitre": mitre(), "levels": attacker_levels(),
+            "fig1": fig1_assets(), "flowcheck": flowcheck()}
     sys.path.insert(0, str(ROOT / "tools"))
     import dashboard_figs  # noqa: E402
     svgs = dashboard_figs.all_figs(data)

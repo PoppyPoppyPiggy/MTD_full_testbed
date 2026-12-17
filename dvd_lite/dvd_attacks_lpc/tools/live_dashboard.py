@@ -772,13 +772,26 @@ def _overnight():
     return m
 
 
+def _live_now():
+    """tools/live_now.py (big 'now running' header, per-job charts, recent events), re-read each cycle"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("live_now", Path(__file__).resolve().parent / "live_now.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def render(st, refresh):
     pg = Page()
     try:
-        ov = _overnight()
-        status, latest = ov.status_line(), ov.fragment(embed=False, rel="overnight")
+        now = _live_now().section()
     except Exception as e:  # noqa: BLE001
-        status, latest = f"<p class='empty'>overnight view failed: {esc(repr(e))}</p>", ""
+        now = f"<p class='empty'>live_now failed: {esc(repr(e))}</p>"
+    try:
+        ov = _overnight()
+        status, latest = now, ov.fragment(embed=False, rel="overnight")
+    except Exception as e:  # noqa: BLE001
+        status, latest = now + f"<p class='empty'>overnight view failed: {esc(repr(e))}</p>", ""
     if latest:
         pg.cell("Latest results (overnight 16 -> 17 Dec)", "Corrected PPO sweep v3, timing-race model, "
                 "member-synchronised port-hop cost, budget sweep and flight closed loop (exploratory), CTI retrained on "
@@ -838,8 +851,7 @@ def render(st, refresh):
     pg.cell("Console", "Last lines of the three most recently written logs (warnings removed; errors in red).",
             console(st), fn=None)
     return (f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-            f"<title>TIFS testbed - live</title><noscript><meta http-equiv='refresh' content='{refresh}'></noscript>"
-            f"<style>{CSS}</style></head><body><header><div class='bar'><b>TIFS TESTBED · LIVE</b>"
+            f"<title>TIFS testbed - live</title><noscript><meta http-equiv='refresh' content='{refresh}'></noscript>"            f"<style>{CSS}</style></head><body><header><div class='bar'><b>TIFS TESTBED · LIVE</b>"
             f"<span>updated {esc(st['t_kst'])} · refreshes every {refresh} s</span></div></header><main>"
             f"{status}<h1>Attack flows, moving-target defence and scenario identification</h1>"
             f"<p class='standfirst'>Live view of the experiments running on the DVD testbed: collection progress, the "

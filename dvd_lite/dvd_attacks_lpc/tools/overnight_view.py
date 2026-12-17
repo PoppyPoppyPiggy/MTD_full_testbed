@@ -84,6 +84,13 @@ def _running(pat):
 def in_progress():
     """What is running now, from live processes (the v3 / q387 queue entries below are kept for old logs)."""
     parts = []
+    if _running("scratchpad/q448.sh"):
+        n = len(list((RES / "budget_sweep_v3c").glob("*/*/b*/hist_*.csv")))
+        parts.append(f"PPO sweep v3c (slot move model; wave 1 = 12 cells, wave 2 = 8 cells, 10 seeds each): {n}/200 seeds")
+    if _running("scratchpad/q450.sh"):
+        d = Path("/home/user/tifs/data/mtd_closed_loop")
+        n = len([p for p in list(d.glob("*_r14[1-3]")) + list(d.glob("*_r15[1-3]")) if (p / "meta.json").exists()])
+        parts.append(f"key flight closed loop with v3c policies (5 arms x 4 scenarios x 3 reps): {n}/60 runs")
     if _running("scratchpad/q402.sh"):
         n = len(list((RES / "budget_sweep_v3b").glob("*/*/b*/multi_mtd_ppo_report.json")))
         parts.append(f"PPO sweep v3b (pre-registered; member / observe 1-10 s / outsider; primary = flight): "

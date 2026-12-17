@@ -42,7 +42,7 @@ table{border-collapse:collapse;width:100%;font-size:15px}td,th{border-bottom:1px
 svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 </style></head><body>
 <header><div class="hin"><b>TIFS 결과 대시보드</b>
-<button id="tb-flow" onclick="tab('flow')">① 전체 흐름</button><button id="tb-res" onclick="tab('res')">② 핵심 결과</button><button id="tb-rev" onclick="tab('rev')">③ 리뷰어별 대응</button><button id="tb-ba" onclick="tab('ba')">④ 개선 전/후</button>
+<button id="tb-flow" onclick="tab('flow')">① 전체 흐름</button><button id="tb-res" onclick="tab('res')">② 핵심 결과</button><button id="tb-rev" onclick="tab('rev')">③ 리뷰어별 대응</button><button id="tb-ba" onclick="tab('ba')">④ 개선 전/후</button><button id="tb-lv" onclick="tab('lv')">⑤ 공격자 수준별 비교</button>
 <a href="live.html">실시간 현황</a><a href="figures_gallery.html">그림 모음</a></div></header>
 <main>
 <p class="sub" id="built"></p>
@@ -65,7 +65,12 @@ svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 <div class="st split">③ 임무 경로 탈취<small>mission_extract</small></div><span class="arrow">→</span><div class="st split">④ 경유지 주입<small>waypoint_inject</small></div><span class="arrow">→</span><div class="st goal">목표<small>SC1_mission_hijack</small>임무 탈취</div></div>
 <div class="box"><div><b>왜 중요한가</b>② 단계까지만 본 상태에서는 SC1인지 SC2인지 <b>원리적으로 구분할 수 없어요</b>. 그래서 CTI의 "흐름 맞히기" 정확도에는 넘을 수 없는 상한(접두사 상한)이 있고, 우리는 이 상한과 비교해서 CTI를 평가해요. 갈라지는 지점(★ 분기점)은 전체에 <span id="nbranch"></span>개 있어요.</div></div>
 
-<h2>(나) 우리 시스템의 처리 순서</h2>
+<h2>(나) 논문 Fig. 1: 원본과 수정본, 그리고 지금 시스템</h2>
+<div class="box"><div><b>무엇을 보여주나</b>원고의 전체 구조 그림(Fig. 1) 원본과 리비전 수정본이에요. 아래 큰 그림은 수정본에 지금 시스템의 처리 단계 ①–⑦을 번호로 표시하고, 그림에 없던 내용을 같은 양식으로 덧붙인 것이에요.</div>
+<div><b>어떻게 읽나</b>작은 두 그림은 누르면 크게 열려요. 번호 원과 아래 표의 번호가 같아요. 표의 "탭"을 누르면 그 결과로 이동해요.</div>
+<div><b>결론</b><span class="concl">원고 Fig. 1에는 예산 제약, Wi-Fi 경로, 9개 메커니즘, 계층형 TCN, 정상 운용 영향이 빠져 있어서 대시보드 그림에만 덧붙였어요. 원고 그림도 같은 내용으로 고칠지 결정이 필요해요.</span></div></div>
+<div id="fig1"></div>
+<h3>우리 시스템의 처리 순서 (①–⑦)</h3>
 <p>각 상자를 누르면 그 단계의 결과로 이동해요.</p>
 <div class="pipe">
 <div class="pp" onclick="go('res','r-valid')"><span class="n">①</span> DVD 테스트베드에서 공격 실행<span class="r">흐름 40개, 148회</span></div>
@@ -88,13 +93,14 @@ svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 <tr><td>95% CI</td><td>95% 신뢰구간. 같은 실험을 반복하면 참값이 이 범위에 들어갈 것으로 기대되는 구간이에요.</td></tr>
 </table></details>
 
-<h2>(다) 공격 그래프: 흐름 하나씩 보기</h2>
-<div class="box"><div><b>무엇을 보여주나</b>40개 공격 흐름을 위에서 아래로 그린 나무예요. 위가 첫 단계, 아래로 갈수록 다음 단계예요.</div>
-<div><b>어떻게 읽나</b>흐름을 하나 고르면 그 경로만 진하게 보여요. ★는 분기점(여기서 목표가 갈라짐)이에요.</div>
-<div><b>결론</b>대부분의 흐름이 "정찰 → MAVLink 식별"을 공유해서, 초반에는 목표를 구분하기 어려워요.</div></div>
-<div class="ctl"><label>흐름 선택</label><select id="fsel"></select></div>
-<div class="fig" id="tree"></div>
-<p class="cap" id="treecap"></p>
+<h2>(다) 공격 행렬 (MITRE ATT&amp;CK 방식): 흐름 하나씩 보기</h2>
+<div class="box"><div><b>무엇을 보여주나</b>DVD 공격 기법 10개를 MITRE ATT&amp;CK 전술(왼쪽 → 오른쪽 = 공격 진행 순서) 열에 배치한 행렬이에요. 칸마다 ATT&amp;CK 기법 ID(T1xxx = Enterprise, T0xxx = ICS)가 있어요.</div>
+<div><b>어떻게 읽나</b>칸의 색은 CTI 탐지율(유선 / Wi-Fi 중 낮은 값, 진할수록 잘 탐지)이고, 칸 아래 작은 배지는 그 기법을 막는 메커니즘이에요(강도 1.0, 막은 비율 ≥ 50 %; 유=유선 외부자, 멤=Wi-Fi 멤버). 흐름을 고르면 그 흐름의 칸이 진해지고 1, 2, 3… 순서대로 화살표가 그려져요. ★는 같은 앞부분을 가진 흐름이 여기서 갈라진다는 표시예요.</div>
+<div><b>결론</b><span class="concl" id="mitreconcl"></span></div></div>
+<div class="ctl"><label>흐름 선택</label><select id="fsel"></select><span id="fpath" class="sub"></span></div>
+<div class="fig" id="mitre" style="overflow-x:auto;width:min(1250px,100vw - 16px);margin-left:calc(50% - min(625px,50vw - 8px))"></div>
+<p class="cap" id="mitrecap"></p>
+<details><summary>흐름 데이터 점검 결과 (실행 로그 대조)</summary><div id="flowcheck"></div></details>
 </section>
 
 <!-- ============================================================== ② 핵심 결과 -->
@@ -126,6 +132,13 @@ svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 <div><b>결론</b><span class="concl">외부 공격자는 여러 메커니즘이 막지만, 허용 목록 멤버(Wi-Fi 비밀번호를 가진 공격자)는 거의 막지 못해요. 멤버에게 통하는 것은 비밀번호 교체(wifi_psk_rot)인데, 비행 중에는 쓸 수 없어요.</span></div></div>
 <div class="fig"><!--FIG:effect--></div>
 <p class="cap"><b>Fig. 3.</b> Measured blocking per mechanism (rows) and attack technique (columns), text: blocked / trials, all levels pooled, for four attacker standings: (a) wired outsider (effect matrix, 5 repetitions), (b) Wi-Fi outsider, (c) allow-listed Wi-Fi member, (d) GCS-address spoof (harness v3).</p>
+
+<h3 id="r-effect-full">3-2. 효과 행렬 전체 표 (강도별 · 공격자 입장별)</h3>
+<div class="box"><div><b>무엇을 보여주나</b>메커니즘 9개 × 강도 3단계(0.5 / 0.75 / 1.0) × 공격 기법 10개의 모든 칸이에요. 칸 숫자는 "막힌 횟수 / 시도 횟수"이고, 빈칸은 숨기지 않고 "미측정"으로 표시해요.</div>
+<div><b>어떻게 읽나</b>위에서 공격자 입장을 고르세요. 진할수록 많이 막아요. 칸에 마우스를 올리면 95% 신뢰구간(Wilson)과 공격 소요 시간 중앙값이 보여요(rate_limit는 공격을 늦추는 효과라 시간이 중요해요). 맨 아래 줄은 메커니즘이 없을 때 공격 성공 횟수(기준)예요.</div>
+<div><b>결론</b><span class="concl" id="effconcl"></span></div></div>
+<div class="ctl" id="effctl"></div>
+<div id="efftab" style="overflow-x:auto"></div>
 
 <h2 id="r-timing">4. 시뮬레이터의 타이밍 모델은 실측과 맞는가</h2>
 <div class="box"><div><b>무엇을 보여주나</b>(a) 정찰과 공격 사이에 주소/포트가 몇 번 바뀌었는지에 따른 공격 성공률(실측). (b) 모델이 예측한 실패 확률과 실제 실패 비율.</div>
@@ -174,6 +187,22 @@ svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 <p class="cap"><b>Fig. 7.</b> Before (grey) and after (blue: method change; orange square: value re-scored after a bias was removed) for the changes with a measured share in the result files. Changes without a number are listed in the cards only.</p>
 <div id="bacards"></div>
 </section>
+<!-- ============================================================== ⑤ 공격자 수준별 비교 -->
+<section class="tab" id="tab-lv">
+<h1>공격자 수준별 비교: MTD 없음 · 일반 MTD · PPO · CTI + PPO</h1>
+<div class="box"><div><b>무엇을 보여주나</b>공격자의 수준(고정 시나리오 / 적응형 / 최선대응)과 입장(외부자 / 허용 목록 멤버 / 관찰하는 멤버)마다 네 가지 방어의 비행 중 침해율이에요. 이 논문의 핵심 비교이고, 리뷰어 R1#3("강화학습이 단순 정책보다 나은가, CTI가 도움이 되는가")에 대한 답이에요.</div>
+<div><b>어떻게 읽나</b>낮을수록 좋아요. 칸마다 침해율과 95% 신뢰구간, 시행 수(n)가 있고, 가장 좋은 방어는 굵게 표시해요. "CTI 효과"는 같은 공격 에피소드에서 ④와 ③을 짝지어 비교한 McNemar 검정이에요. 아직 결과가 없는 칸은 "진행 중"이에요.</div>
+<div><b>결론</b><span class="concl" id="lvconcl"></span></div></div>
+<div class="ctl"><label>예산</label><select id="lvb"></select></div>
+<div id="lvtab" style="overflow-x:auto"></div>
+<div class="fig"><!--FIG:levels--></div>
+<p class="cap"><b>Fig. 8.</b> Flight breach rate per defence arm and attacker level (simulator, fixed timing model, budget 0.5; 120 held-out flight episodes per point for A1/A2, held-out runs of the best-response scenario for A3); error bars: 95% Wilson intervals. Arms: no MTD, best budget-feasible static vector, PPO-Lagrangian without CTI input, PPO-Lagrangian with CTI input.</p>
+<h2>공격자 수준 설명</h2>
+<div id="lvprose"></div>
+<h2>원고용 문단 (측정된 숫자만)</h2>
+<div class="box"><div id="lvpara_ko"></div></div>
+<details><summary>English version for the manuscript</summary><div id="lvpara_en" style="font-family:'Times New Roman',serif"></div></details>
+</section>
 </main><div id="tip"></div>
 <script>
 const D=/*__DATA__*/null;
@@ -190,35 +219,102 @@ const TK={recon_scan:'정찰',mavlink_fingerprint:'MAVLink 식별',cc_bruteforce
  battery_spoof:'배터리 값 위조',flight_termination:'비행 강제 종료',waypoint_inject:'경유지 주입',mode_inject:'비행 모드 주입',link_flood:'링크 폭주(DoS)'};
 const MK={ip_shuffle:'주소 바꾸기',mav_port_hop:'MAVLink 포트 호핑',mav_decoy:'MAVLink 미끼',web_port_hop:'웹 포트 호핑',rate_limit:'속도 제한',src_quarantine:'출발지 격리',fc_stream_div:'FC 스트림 분산',wifi_psk_rot:'Wi-Fi 비밀번호 교체',wifi_chan_hop:'Wi-Fi 채널 변경'};
 const ST={valid:'유효',invalid:'무효·철회',exploratory:'탐색(참고용)',running:'진행 중'};
-function tab(t){['flow','res','rev','ba'].forEach(k=>{$('#tab-'+k).className='tab'+(k==t?' on':'');$('#tb-'+k).className=k==t?'on':''});history.replaceState(null,'','#'+t);scrollTo(0,0)}
+function tab(t){['flow','res','rev','ba','lv'].forEach(k=>{$('#tab-'+k).className='tab'+(k==t?' on':'');$('#tb-'+k).className=k==t?'on':''});history.replaceState(null,'','#'+t);scrollTo(0,0)}
 function go(t,id){tab(t);setTimeout(()=>document.getElementById(id).scrollIntoView(),30)}
-{const h=(location.hash||'').slice(1);tab(['flow','res','rev','ba'].includes(h)?h:'flow')}
+{const h=(location.hash||'').slice(1);tab(['flow','res','rev','ba','lv'].includes(h)?h:'flow')}
 $('#built').textContent='생성 시각 '+D.built+' · 모든 그림과 숫자는 이 시각의 결과 파일에서 계산했어요.';
 
-/* ---------- ① tree */
-(function(){const G=D.graph;$('#nbranch').textContent=G.n_branch;
- const kids={};G.edges.forEach(([a,b])=>(kids[a]=kids[a]||[]).push(b));const hasP=new Set(G.edges.map(e=>e[1]));const roots=G.nodes.filter(n=>!hasP.has(n.id)).map(n=>n.id);
- let leaf=0;const xo={};function lay(i){const k=kids[i]||[];if(!k.length){xo[i]=leaf++;return xo[i]}const xs=k.map(lay);xo[i]=(Math.min(...xs)+Math.max(...xs))/2;return xo[i]}roots.forEach(lay);
- const flows=uniq(G.nodes.flatMap(n=>n.flows)).sort();opts($('#fsel'),flows,flows.map(f=>f.replace(/_/g,' ')));
+/* ---------- ① Fig. 1 original / revised */
+(function(){const F=D.fig1||{},host=$('#fig1');if(!F.fig1_revised_callouts){host.innerHTML='<p class="pend">그림 파일이 아직 없어요.</p>';return}
+ const M=F.mapping||{},rows=(M.mapping||M.callouts||[]);
+ const TABN={'① 전체 흐름':'flow','② 핵심 결과':'res','③ 리뷰어별 대응':'rev','④ 개선 전/후':'ba'};
+ host.innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+  <figure style="margin:0"><a href="${F.fig1_original}" target="_blank"><img src="${F.fig1_original}" style="width:100%;border:1px solid #ccc"></a><figcaption class="cap" style="text-align:center;margin:2px 0">(a) 원본 (투고본)</figcaption></figure>
+  <figure style="margin:0"><a href="${F.fig1_revised}" target="_blank"><img src="${F.fig1_revised}" style="width:100%;border:1px solid #ccc"></a><figcaption class="cap" style="text-align:center;margin:2px 0">(b) 리비전 수정본</figcaption></figure></div>
+  <figure style="margin:12px 0 0"><img src="${F.fig1_revised_callouts}" style="width:100%;border:1px solid #ccc"></figure>
+  <p class="cap"><b>Fig. 0.</b> Overview of the framework: (a) submitted manuscript, (b) revised manuscript (paper_figures/tifs_revision), (c, large) revised figure with numbered callouts ①–⑦ for the pipeline steps of the current system; text in the boxes marked by a callout was added or replaced in the figure's own style where the current system differs from the revised figure.</p>
+  <table><tr><th>번호</th><th>단계</th><th>그림 속 위치</th><th>덧붙인 내용</th><th>탭</th></tr>${rows.map(r=>`<tr><td><b>${r.callout||''}</b></td><td>${r.step_ko||''}</td><td>${r.box_label_in_figure||''}</td><td>${r.note||''}${r.added_by_edit?' <span class="chip exploratory">대시보드 그림에만 추가</span>':''}</td><td style="white-space:nowrap">${TABN[r.dashboard_tab]?`<a href="#${TABN[r.dashboard_tab]}" onclick="tab('${TABN[r.dashboard_tab]}');return false">${r.dashboard_tab}</a>`:(r.dashboard_tab||'')}</td></tr>`).join('')}</table>
+  ${(M.differences_ko||M.differences||[]).length?`<details><summary>원본 → 수정본에서 바뀐 점 (${(M.differences_ko||M.differences).length}개)</summary><ul>${(M.differences_ko||M.differences).map(d=>`<li>${typeof d=='string'?d:(d.ko||d.change||JSON.stringify(d))}</li>`).join('')}</ul></details>`:''}`;
+})();
+
+/* ---------- ① MITRE ATT&CK matrix with flow paths */
+(function(){const X=D.mitre;$('#nbranch').textContent=Object.keys(X.branch).length;
+ const tac=X.tactics,TI={};tac.forEach((t,i)=>TI[t.id]=i);
+ const byT={};X.techs.forEach(t=>(byT[t.tactic]=byT[t.tactic]||[]).push(t));
+ const pos={};const W=1240,cw=W/tac.length,th=92,top=80;
+ tac.forEach((t,i)=>(byT[t.id]||[]).forEach((te,j)=>pos[te.tech]={x:i*cw+12,y:top+j*(th+46),w:cw-24,h:th}));
+ const H=top+2*(th+46)+20;
+ const flows=Object.keys(X.flows);opts($('#fsel'),flows,flows.map(f=>f.replace(/_/g,' ')+' ('+X.flows[f].length+'단계)'));
  if(flows.includes('SC2_mode_hijack'))$('#fsel').value='SC2_mode_hijack';
- function draw(){const f=$('#fsel').value,host=$('#tree');host.innerHTML='';const W=960,H=430,m={l:90,r:20,t:30,b:20};
-  const svg=S('svg',{class:'js',width:W,height:H,viewBox:`0 0 ${W} ${H}`},host);const x=v=>m.l+v*((W-m.l-m.r)/Math.max(1,leaf-1)),y=d=>m.t+(d-1)*((H-m.t-m.b-40)/4)+10;
-  for(let d=1;d<=5;d++)T(svg,8,y(d)+5,`${d}단계`,{'font-size':'15',fill:'#555'});
-  const on=new Set(G.nodes.filter(n=>n.flows.includes(f)).map(n=>n.id));
-  G.edges.forEach(([a,b])=>{const A=G.nodes[a],B=G.nodes[b],hi=on.has(a)&&on.has(b);S('path',{d:`M${x(xo[a])},${y(A.depth)} C${x(xo[a])},${y(A.depth)+40} ${x(xo[b])},${y(B.depth)-40} ${x(xo[b])},${y(B.depth)}`,fill:'none',stroke:hi?'#0072B2':'#d6d6d6','stroke-width':hi?3:1},svg)});
-  G.nodes.forEach(n=>{const hi=on.has(n.id),cx=x(xo[n.id]),cy=y(n.depth);const g=S('g',{},svg);
-   if(n.branch)T(g,cx,cy+6,'★',{'text-anchor':'middle','font-size':hi?'22':'16',fill:hi?'#D55E00':'#bbb'});
-   else S('circle',{cx,cy,r:hi?7:4,fill:hi?'#0072B2':'#ccc'},g);
-   hov(g,`<b>${TK[n.tech]||n.tech}</b> (${n.tech}) · ${n.depth}단계<br>이 지점을 지나는 흐름 ${n.flows.length}개${n.branch?'<br>★ 분기점: 다음은 '+n.branch.map(t=>TK[t]||t).join(' / '):''}`)});
-  const path=G.nodes.filter(n=>on.has(n.id)).sort((a,b)=>a.depth-b.depth);
-  path.forEach(n=>{const cx=x(xo[n.id]),cy=y(n.depth);const right=cx<W/2;
-   T(svg,cx+(right?14:-14),cy-10,TK[n.tech]||n.tech,{'text-anchor':right?'start':'end','font-size':'17','font-weight':'700',fill:'#1a1a1a'})});
-  const L=path[path.length-1];
-  T(svg,x(xo[L.id]),y(L.depth)+30,'목표: '+f.replace(/_/g,' '),{'text-anchor':'middle','font-size':'16',fill:'#1a1a1a'});
-  const nShare=path.filter(n=>n.flows.length>1).length;
-  $('#treecap').innerHTML=`<b>Fig. 0.</b> Prefix tree of the 40 attack flows (top: first step). Highlighted: ${f.replace(/_/g,' ')} — ${path.length} steps, of which the first ${nShare} are shared with other flows. ★: branch point (the next technique differs between flows with the same prefix).`;
+ const SB={wired_outsider:'유',wifi_member:'멤'},MS={ip_shuffle:'IP',mav_port_hop:'MPH',mav_decoy:'DEC',web_port_hop:'WPH',rate_limit:'RL',src_quarantine:'QUA',fc_stream_div:'FCS',wifi_psk_rot:'PSK',wifi_chan_hop:'CH'};
+ function det(t){const v=Object.values(t.det||{}).map(a=>a[0]);return v.length?Math.min(...v):null}
+ function draw(){const f=$('#fsel').value,p=X.flows[f],host=$('#mitre');host.innerHTML='';
+  const svg=S('svg',{class:'js',width:W,height:H,viewBox:`0 0 ${W} ${H}`},host);
+  S('defs',{},svg).innerHTML='<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#D55E00"/></marker>';
+  tac.forEach((t,i)=>{S('rect',{x:i*cw+1,y:0,width:cw-2,height:48,fill:'#1a1a1a'},svg);
+   T(svg,i*cw+cw/2,20,t.ko,{'text-anchor':'middle','font-size':'15','font-weight':'700',fill:'#fff'});
+   T(svg,i*cw+cw/2,39,t.en.replace(' (ICS)',''),{'text-anchor':'middle','font-size':'11.5',fill:'#ddd'})});
+  const step={};p.forEach((t,k)=>step[t]=(step[t]||[]).concat(k+1));
+  X.techs.forEach(t=>{const P=pos[t.tech],on=step[t.tech]!=null,d=det(t);const g=S('g',{},svg);
+   S('rect',{x:P.x,y:P.y,width:P.w,height:P.h,rx:4,fill:d==null?'#fff':grey(d*0.85),stroke:on?'#D55E00':'#999','stroke-width':on?3:1,opacity:on?1:0.55},g);
+   const dark=d!=null&&d>0.55;
+   T(g,P.x+6,P.y+17,t.id||'매핑 없음',{'font-size':'12',fill:dark?'#fff':'#333'});
+   const kw=t.ko.length>8&&t.ko.includes(' ')?[t.ko.slice(0,t.ko.lastIndexOf(' ')),t.ko.slice(t.ko.lastIndexOf(' ')+1)]:[t.ko];
+   kw.forEach((w,q)=>T(g,P.x+6,P.y+36+q*17,w,{'font-size':'14.5','font-weight':'700',fill:dark?'#fff':'#111'}));
+   T(g,P.x+6,P.y+P.h-8,d==null?'CTI 탐지율 미측정':'CTI 탐지 '+Math.round(d*100)+'%',{'font-size':'11.5',fill:dark?'#fff':'#333'});
+   let bx=P.x;Object.entries(SB).forEach(([s,lab],r)=>{const ms=(t.blocks||{})[s]||[];T(g,P.x,P.y+P.h+14+r*14,lab+': '+(ms.length?ms.map(m=>MS[m]).join(' '):'없음'),{'font-size':'11',fill:'#555'})});
+   if(on)step[t.tech].forEach((k,q)=>{S('circle',{cx:P.x+P.w-12-q*22,cy:P.y+14,r:10,fill:'#D55E00'},g);T(g,P.x+P.w-12-q*22,P.y+18.5,k,{'text-anchor':'middle','font-size':'13','font-weight':'700',fill:'#fff'})});
+   hov(g,()=>`<b>${t.ko}</b> (${t.tech})<br>MITRE ATT&CK ${t.id||'매핑 없음'} ${t.name}<br>CTI 탐지율: 유선 ${t.det.wired?Math.round(t.det.wired[0]*100)+'% (n='+t.det.wired[1]+')':'미측정'}, Wi-Fi ${t.det.wifi?Math.round(t.det.wifi[0]*100)+'% (n='+t.det.wifi[1]+')':'미측정'}<br>막는 메커니즘(강도 1.0, ≥50%) — 유선 외부자: ${((t.blocks||{}).wired_outsider||[]).map(m=>MK[m]).join(', ')||'없음'}; Wi-Fi 멤버: ${((t.blocks||{}).wifi_member||[]).map(m=>MK[m]).join(', ')||'없음'}`)});
+  for(let k=1;k<p.length;k++){const A=pos[p[k-1]],B=pos[p[k]];
+   const x1=A.x+A.w/2,y1=A.y+A.h/2,x2=B.x+B.w/2,y2=B.y+B.h/2;const sx=x2>x1?A.x+A.w:x1,ex=x2>x1?B.x:x2,sy=x2>x1?y1:(y2>y1?A.y+A.h:A.y),ey=x2>x1?y2:(y2>y1?B.y:B.y+B.h);
+   const far=Math.abs(x2-x1)>cw*1.5,lane=top-16+(k%2)*6;
+   const d=far?`M${x1+8},${A.y} L${x1+8},${lane} L${x2-8},${lane} L${x2-8},${B.y}`:`M${sx},${sy} C${(sx+ex)/2},${sy} ${(sx+ex)/2},${ey} ${ex},${ey}`;
+   S('path',{d,fill:'none',stroke:'#D55E00','stroke-width':2.5,'marker-end':'url(#ar)'},svg);
+   const pre=p.slice(0,k).join('>');if(X.branch[pre]){T(svg,sx+(x2>x1?6:0),sy-6,'★',{'font-size':'18',fill:'#D55E00'})}}
+  const pre0=X.branch['']?'시작부터 '+X.branch[''].length+'갈래로 나뉘고, ':'';
+  const bps=p.map((_,k)=>p.slice(0,k+1).join('>')).filter(q=>X.branch[q]);
+  $('#fpath').textContent=' 순서: '+p.map((t,k)=>(k+1)+'. '+TK[t]).join(' → ');
+  $('#mitrecap').innerHTML=`<b>Fig. 0b.</b> DVD techniques in MITRE ATT&CK tactic columns (Enterprise T1xxx, ICS T0xxx). Shade: CTI detection rate (pooled hierarchical TCN, minimum of wired r90 and Wi-Fi r92 live runs). Highlighted: flow ${f.replace(/_/g,' ')}, steps numbered in execution order; ★: branch point after the prefix. Badges: mechanisms blocking ≥ 50 % at intensity 1.0 (유 wired outsider, 멤 Wi-Fi allow-listed member).`;
+  $('#mitreconcl').textContent=`고른 흐름은 ${p.length}단계예요. 이 흐름에서 갈림길(★)은 ${bps.length}곳이에요. 40개 흐름 전체로는 ${pre0}분기점이 ${Object.keys(X.branch).length}개라서, 앞 단계만 보고는 목표를 확정할 수 없어요. 정찰은 CTI가 잘 못 잡고(탐지율 낮음), Wi-Fi 멤버를 막는 메커니즘은 거의 없어요(배지 '멤').`;
  }
- $('#fsel').onchange=draw;draw()})();
+ $('#fsel').onchange=draw;draw();
+ const FC=D.flowcheck||{};$('#flowcheck').innerHTML=`<p>실행 로그(148회, ${FC.n_flows||'?'}개 흐름)의 실제 기법 순서를 흐름 정의와 하나씩 비교했어요: 불일치 <b>${FC.n_mismatch??'?'}</b>건.</p><p>이전 그림이 이상해 보인 이유:</p><ul>${(FC.issues||[]).map(i=>`<li>${i}</li>`).join('')}</ul>`;
+})();
+
+/* ---------- ② full effect matrix */
+(function(){const E=D.effect_full;if(!E)return;let cur=E.standings[0].key;const c=$('#effctl');
+ E.standings.forEach(s=>{const b=document.createElement('button');b.textContent=s.label+` (${s.measured}/${s.total})`;b.dataset.k=s.key;b.style.cssText='font-size:14px;font-family:inherit;padding:3px 12px;border-radius:14px;border:1px solid #ccc;background:#fff;cursor:pointer;margin:2px';b.onclick=()=>{cur=s.key;draw()};c.appendChild(b)});
+ const tot=E.standings.reduce((a,s)=>a+s.total,0),me=E.standings.reduce((a,s)=>a+s.measured,0),m3=E.standings.reduce((a,s)=>a+s.measured_3,0);
+ $('#effconcl').textContent=`전체 ${tot}칸 중 ${me}칸(${Math.round(100*me/tot)}%)을 실측했고, 3회 이상 반복한 칸은 ${m3}칸이에요. 유선은 강도 1.0이 대부분이고 0.5/0.75는 rate_limit만 있어요. Wi-Fi는 강도 1.0, 1회뿐이에요. 빈칸은 테스트베드가 비는 시간에 채우고 있어요(폐루프 다음 순서).`;
+ function draw(){[...c.children].forEach(b=>{b.style.background=b.dataset.k==cur?'#1a1a1a':'#fff';b.style.color=b.dataset.k==cur?'#fff':'#1a1a1a'});
+  const s=E.standings.find(x=>x.key==cur);let h='<table style="font-size:13px"><tr><th>메커니즘</th><th>강도</th>'+E.techs.map(t=>`<th style="writing-mode:vertical-rl;transform:rotate(180deg);height:110px">${TK[t]}</th>`).join('')+'</tr>';
+  E.mechs.forEach(m=>E.levels.forEach((l,li)=>{h+=`<tr>${li==0?`<td rowspan="3"><b>${MK[m]}</b><div class="mono">${m}</div></td>`:''}<td>${l}</td>`+E.techs.map(t=>{const g=s.grid[`${m}|${l}|${t}`];
+   if(!g||!g.n)return '<td style="color:#bbb;font-size:11px;text-align:center">미측정</td>';const r=g.k/g.n,dk=r>0.6;
+   return `<td title="막힘 ${g.k}/${g.n}, 95% CI [${g.lo}, ${g.hi}]${g.t_med!=null?', 공격 시간 중앙값 '+g.t_med.toFixed(1)+' s':''}" style="text-align:center;background:${grey(r*0.85)};color:${dk?'#fff':'#111'}">${g.k}/${g.n}${m=='rate_limit'&&g.t_med!=null?`<div style="font-size:10px">${g.t_med.toFixed(0)} s</div>`:''}</td>`}).join('')+'</tr>'}));
+  h+='<tr><td colspan="2"><b>MTD 없음 (기준)</b><div class="sub" style="font-size:11px">공격 성공/시도</div></td>'+E.techs.map(t=>{const g=s.grid[`none|1|${t}`]||s.grid[`none|1.0|${t}`];return g&&g.n?`<td style="text-align:center">${g.n-g.k}/${g.n}</td>`:'<td style="color:#bbb;font-size:11px;text-align:center">미측정</td>'}).join('')+'</tr></table>';
+  $('#efftab').innerHTML=h+`<p class="sub">측정 칸 ${s.measured}/${s.total} (3회 이상 ${s.measured_3}) · 하네스 ${s.harness.join(', ')}</p>`}
+ draw()})();
+
+/* ---------- ⑤ attacker levels */
+(function(){const LV=D.levels||[];const ARMS=['① MTD 없음','② 일반 MTD (최선 고정)','② 일반 MTD (임계값 규칙)','③ PPO (CTI 없음)','④ CTI + PPO'];
+ const ROWS=[['A1','고정 시나리오 (L1)'],['A2','적응형 (L2)'],['A3','최선대응 (L3)']],STD=[['outsider','외부자'],['member','허용 목록 멤버'],['member_obs1.2','관찰하는 멤버 (지연 1.2 s)']];
+ const bs=uniq(LV.map(r=>r.budget)).sort();opts($('#lvb'),bs.length?bs.map(String):['0.5'],null);if(bs.includes(0.5))$('#lvb').value='0.5';
+ function cell(r){if(!r)return '<td style="color:#999">진행 중</td>';const ci=r.ci_flight?` [${r.ci_flight[0].toFixed(2)}, ${r.ci_flight[1].toFixed(2)}]`:'';return `<td data-v="${r.breach_flight}">${f2(r.breach_flight)}<span class="sub" style="font-size:12px">${ci}<br>n=${r.n_flight||'–'}${r.vs_static?` · vs② p=${r.vs_static.p.toPrecision(2)}`:''}${r.cti_effect?`<br>CTI 효과 p=${r.cti_effect.p.toPrecision(2)} (${r.cti_effect.b}:${r.cti_effect.c})`:''}${r.scenario?`<br>공격 선택: ${r.scenario}`:''}</span></td>`}
+ function draw(){const b=+$('#lvb').value;let h='<table><tr><th>공격자 수준</th><th>입장</th>'+ARMS.map(a=>`<th>${a}</th>`).join('')+'</tr>';
+  ROWS.forEach(([p,pl])=>STD.forEach(([s,sl])=>{const cs=ARMS.map(a=>LV.find(r=>r.budget==b&&r.profile==p&&r.standing==s&&r.arm_ko==a));const v=cs.map(r=>r&&r.breach_flight!=null?r.breach_flight:9);const mn=Math.min(...v);
+   h+=`<tr><td>${pl}</td><td>${sl}</td>`+cs.map((r,i)=>cell(r).replace('<td',v[i]==mn&&mn<9?'<td style="font-weight:700;background:#e3f4e6"':'<td')).join('')+'</tr>'}));
+  $('#lvtab').innerHTML=h+'</table>'}
+ $('#lvb').onchange=draw;draw();
+ const done=LV.filter(r=>r.budget==0.5).length;
+ $('#lvconcl').textContent=done?`예산 0.5에서 ${done}칸이 측정됐어요. 표의 굵은 칸이 그 줄에서 가장 낮은 침해율이에요.`:'수정된 시뮬레이터(v3c) 스윕이 끝나면 자동으로 시작돼요(사전 등록 15:10). 지금은 모든 칸이 진행 중이에요.';
+ const P=[['L1 고정 시나리오 (A1)','기록된 DVD 공격 흐름을 그대로 실행해요. 막혀도 다시 시도하지 않아요. 포트 호핑·주소 바꾸기는 공격자가 정찰로 알아낸 주소/포트를 쓸모없게 만들어 막아요(타이밍 모델, Fig. 4).'],
+  ['L2 적응형 (A2)','막힌 단계를 최대 2번 다시 시도해요. 포트가 바뀌어 막혔으면 다시 정찰해 새 포트를 찾아요. 그래서 호핑 주기보다 재정찰이 빠르면 방어가 약해져요. 미끼·격리처럼 확률로 막는 메커니즘은 재시도마다 같은 확률로 다시 막아요.'],
+  ['L3 최선대응 (A3)','A2처럼 행동하면서, 방어 정책을 알고 가장 잘 뚫리는 시나리오를 골라요(학습용 실행에서 고르고, 평가용 실행에서 측정). 그래서 방어 정책마다 상대하는 시나리오가 다를 수 있어 짝 비교는 하지 않아요.']];
+ $('#lvprose').innerHTML=P.map(([a,b])=>`<div class="card"><h3>${a}</h3><p>${b}</p><p class="sub">어떤 방어가 통하는지, CTI가 PPO에 무엇을 더하는지는 결과가 나오면 위 표의 숫자로 여기에 채워요.</p></div>`).join('')+
+  '<div class="card"><h3>입장</h3><p><b>외부자</b>: Wi-Fi 비밀번호가 없어 허용 목록 밖이에요. 주소 바꾸기·호핑 모두 상대해야 해요. <b>허용 목록 멤버</b>: 비밀번호를 가져 주소 바꾸기의 예외예요. <b>관찰하는 멤버</b>: 암호를 풀어 정상 GCS의 트래픽을 보고 바뀐 포트를 실측 중앙값 1.2초 만에 알아요(Fig. 2). 옛 포트를 3초 더 열어 두기 때문에 이 공격자에게 호핑은 거의 효과가 없어요.</p></div>';
+ $('#lvpara_ko').textContent=done?'(측정된 칸의 숫자로 자동 작성 예정)':'결과가 아직 없어 원고용 문단은 비워 두었어요. 측정된 숫자만으로 쓰기 위해서예요.';
+ $('#lvpara_en').textContent=done?'(to be generated from measured cells)':'No results yet; the paragraph is written only from measured numbers.';
+})();
 
 /* ---------- ② tiles + conclusions */
 $('#tiles').innerHTML=(D.tiles||[]).map(t=>`<div class="tile"><div class="l">${t.label}</div><div class="v">${t.value}</div><div class="s">${t.ci?'95% CI ['+t.ci.join(', ')+'] · ':''}n = ${t.n}</div><div class="s">${t.sub}</div>${t.caveat?`<div class="s warn">주의: ${t.caveat}</div>`:''}<div class="m">${t.src}</div></div>`).join('');
