@@ -215,12 +215,26 @@ class TraceEnv:
         sight = rt[0] + a * (rt[1] + x - rt[0]) - x
         if self.on_since[i] is None:
             return False
-        if self.on_since[i] > sight:                     # switched on after the sight: the apply itself moved it
+        if self.on_since[i] > sight and (self.timing.get("move_model", "slot") == "apply" or not self._on_at(i, sight)):
+            # switched on after a sight of the published endpoint: the apply moved it.  move_model "slot"
+            # (2026-12-17): the hop schedule (tifs/hop.py) draws the port from the time slot only, so a mechanism
+            # that was on at the sight and is switched off and on again serves the same slot port - re-activation
+            # is not a move.  "apply" (sweeps before 2026-12-17 14:30) counted every re-activation as a move, which
+            # a stochastic policy that flickers the hops exploited in training (and its decoded policy cannot).
             return True
         if not self.learned[i]:                          # in force through the recon, which missed the moved endpoint
             return True
         T = period(LEVELS[self.lv[i]])
         return (self._w[self.t] - sight) >= self.phase[i] * T
+
+    def _on_at(self, i, s):
+        """was mechanism i on at trace time s (from the on/off transitions of this episode)"""
+        st = False
+        for w, on in self.on_hist[i]:
+            if w > s:
+                break
+            st = on
+        return st
 
     def stop_p(self, m, l, t):
         if (m, l, t) in self.S:
@@ -270,6 +284,7 @@ class TraceEnv:
         self.alive, self.drawn = {}, {}
         self.run, self.tech_k = {}, {}       # until_end: level each mechanism has held without a break, per step
         self.on_since = [None] * M           # window from which each mechanism has been on without a break
+        self.on_hist = [[] for _ in range(M)]  # (window, on) at every on/off transition
         self.phase = [self.rng.random() for _ in range(M)] if self.timing else None
         if self.timing:
             pl = self.timing["p_learn_used"]
@@ -288,9 +303,12 @@ class TraceEnv:
         self.t += 1                                        # the action acts on the NEXT window
         for i in range(M):
             if lv[i] == 0:
+                if self.on_since[i] is not None:
+                    self.on_hist[i].append((self._w[self.t], False))
                 self.on_since[i] = None
             elif self.on_since[i] is None:
                 self.on_since[i] = self._w[self.t]
+                self.on_hist[i].append((self._w[self.t], True))
         tech, k = self._lab[self.t], int(self._ks[self.t])
         if tech != "benign" and k >= 0:
             first = k not in self.alive
@@ -667,6 +685,9 @@ def main():
                          "allow-listed (races ip_shuffle too)")
     ap.add_argument("--observe-delay", type=float, default=None,
                     help="timing model: the attacker observes the GCS traffic and follows moved ports with this delay (s)")
+    ap.add_argument("--move-model", default="slot", choices=["slot", "apply"],
+                    help="timing model: does re-activating a hop that was on at the attacker's sight move the endpoint? "
+                         "slot (schedule ports depend on the time slot only): no; apply (before 2026-12-17 14:30): yes")
     ap.add_argument("--hop-overlap", type=float, default=3.0, help="old port kept after a hop (s), tifs/hop.py")
     ap.add_argument("--recon-capability", default="topports", choices=["topports", "fullscan"],
                     help="recon capability used for P(recon learns a moved endpoint) (timing model only)")
@@ -748,11 +769,12 @@ def main():
         if x.observe_delay is not None:
             pl.update({m: 1.0 for m in moving})        # an observer learns the moved endpoint from the traffic
         env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra,
-                      "moving": moving, "observe_delay_s": x.observe_delay, "overlap_s": x.hop_overlap}
+                      "moving": moving, "observe_delay_s": x.observe_delay, "overlap_s": x.hop_overlap,
+                      "move_model": x.move_model}
         h_src["timing_model"] = {"file": x.timing_model, "a": tm["a"], "recon_capability": x.recon_capability,
                                  "p_learn": pl, "attacker_standing": x.attacker_standing,
                                  "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
-                                 "overlap_s": x.hop_overlap}
+                                 "overlap_s": x.hop_overlap, "move_model": x.move_model}
     global DECODE
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule

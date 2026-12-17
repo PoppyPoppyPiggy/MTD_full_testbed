@@ -225,13 +225,13 @@ $('#tiles').innerHTML=(D.tiles||[]).map(t=>`<div class="tile"><div class="l">${t
 (function(){const R=D.sweep.filter(r=>r.variant=='price0.05');const pairs=[];
  uniq(R.map(r=>r.standing+'|'+r.budget)).forEach(k=>{const [s,b]=k.split('|');const a=R.find(r=>r.standing==s&&r.budget==+b&&r.policy=='PPO-Lagrangian'),st=R.find(r=>r.standing==s&&r.budget==+b&&r.policy=='best static');if(a&&st)pairs.push([a.breach_flight,st.breach_flight])});
  const better=pairs.filter(p=>p[0]<p[1]-0.005).length,worse=pairs.filter(p=>p[0]>p[1]+0.005).length;
- $('#sweepconcl').textContent=pairs.length?`비교한 ${pairs.length}칸(공격자 조건 × 예산) 중 PPO가 고정 정책보다 침해율이 낮은 칸은 ${better}개, 높은 칸은 ${worse}개예요. 사전 등록 기준으로 PPO의 우위는 확인되지 않았어요. 예산 1.0에서 PPO가 더 나쁜 것은 학습 문제일 수 있어 따로 진단하고 있어요(탐색 분석).`:'아직 결과가 없어요.';
+ $('#sweepconcl').textContent=pairs.length?`비교한 ${pairs.length}칸(공격자 조건 × 예산) 중 PPO가 고정 정책보다 침해율이 낮은 칸은 ${better}개, 높은 칸은 ${worse}개예요. 멤버·외부자 칸은 시뮬레이터 결함(호핑을 껐다 켜면 매번 '이동'으로 계산)을 고친 v3c로 다시 돌리는 중이라, 그 칸이 비어 있으면 아직 결과가 없는 거예요. 관찰 지연 1 s / 10 s 칸은 결함과 무관해 v3b 값이에요.`:'아직 결과가 없어요.';
  $('#sweeptab').innerHTML='<table><tr><th>공격자 조건</th><th>예산</th><th>정책</th><th>비행 침해율</th><th>지상 침해율</th><th>R(비행)</th></tr>'+R.slice().sort((a,b)=>a.standing.localeCompare(b.standing)||a.budget-b.budget).map(r=>`<tr><td>${r.standing}</td><td>${r.budget}</td><td>${r.policy}</td><td>${f2(r.breach_flight)}</td><td>${f2(r.breach_ground)}</td><td>${f2(r.R_flight)}</td></tr>`).join('')+'</table>';
  const ob=(D.timing.observe||[]).map(h=>h.d_wire_s).filter(v=>v!=null).sort((a,b)=>a-b);
  $('#obsconcl').textContent=ob.length?`실측 관찰 지연은 중앙값 ${ob[Math.floor(ob.length/2)].toFixed(1)}초, 최대 ${ob[ob.length-1].toFixed(1)}초(${ob.length}회)로, 옛 포트를 열어 두는 3초 안팎이에요. 시뮬레이터에서 이 범위는 침해율이 매우 높은 구간이라, PSK를 가진 멤버에게 포트 호핑은 거의 효과가 없어요.`:'측정 결과가 아직 없어요.';
  const tm=(D.tiles||[]).find(t=>t.label.startsWith('타이밍'));$('#timconcl').textContent=tm?`실측 폐루프 단계 중 ${tm.sub.replace('폐루프 실측 ','')}을 맞혔어요(${tm.value}). 다만 확신이 매우 높은 구간(0.75–0.99)에서는 예측 0.87, 실제 0.69로 실패를 조금 과대 예측해요.`:'';
  const v=D.validity;$('#valconcl').textContent=`유효 ${v.filter(x=>x.status=='valid').length}개, 진행 중 ${v.filter(x=>x.status=='running').length}개, 탐색 ${v.filter(x=>x.status=='exploratory').length}개, 무효 ${v.filter(x=>x.status=='invalid').length}개. 무효 결과는 모두 원인을 찾아 고쳤고 데이터는 보존했어요.`;
- $('#mainconcl').textContent='CTI는 Wi-Fi 경로 공격까지 탐지하도록 개선됐고(0.12 → 0.64), 동기화 포트 호핑은 유선 정상 GCS를 거의 끊지 않아요. 그러나 시뮬레이터 비교에서 학습 정책(PPO)은 최선 고정 정책보다 낫지 않았고, Wi-Fi 비밀번호를 가진 공격자에게는 비행 중 쓸 수 있는 방어가 사실상 없어요.';
+ $('#mainconcl').textContent='CTI는 Wi-Fi 경로 공격까지 탐지하도록 개선됐고(0.12 → 0.64), 동기화 포트 호핑은 유선 정상 GCS를 거의 끊지 않아요. 학습 정책(PPO)과 고정 정책의 비교는 시뮬레이터 결함을 고쳐 다시 계산 중이에요(지금까지 유효한 칸에서는 PPO가 낫지 않았어요). Wi-Fi 비밀번호를 가진 공격자에게는 비행 중 쓸 수 있는 방어가 사실상 없어요.';
  $('#vtab').innerHTML='<table><tr><th>판정</th><th>결과</th><th>이유</th><th>대체한 결과</th></tr>'+v.map(x=>`<tr><td><span class="chip ${x.status}">${ST[x.status]}</span></td><td>${x.result}<div class="mono" style="color:#999">${x.where}</div></td><td>${x.reason}</td><td>${x.replaced_by||''}</td></tr>`).join('')+'</table>';
 })();
 

@@ -47,11 +47,19 @@ VALIDITY = [
      "유선 외부 공격자 27회 실측으로 맞췄어요. 폐루프 검증에 섞인 Wi-Fi 단계 일부는 별칭 주소 문제를 포함해요.", ""),
     ("관찰 지연 실측 (PSK를 가진 공격자가 복호화로 새 포트를 아는 시간)", "results/mtd_observe/observe_delay.json", "valid",
      "78회 모두 관찰, 중앙값 1.2 s, 최대 4.4 s. GCS가 다시 접속하는 주기에 좌우돼요.", ""),
-    ("PPO 예산 스윕 v3b, wave 1 (사전 등록, 주 지표 = 비행)", "results/budget_sweep_v3b", "valid",
-     "어떤 조건에서도 PPO가 최선 고정 정책보다 낫지 않았어요. 예산 1.0의 역전은 학습 문제인지 탐색 분석 중이에요.", ""),
-    ("PPO 예산 스윕 v3b, wave 2 (관찰 5 s, 사용 가격 0 / 0.1)", "results/budget_sweep_v3b", "running", "진행 중이에요.", ""),
-    ("수정된 비행 폐루프 (멤버, 전체 스캔, r121–123)", "data/mtd_closed_loop/*_r12[1-3]", "running",
-     "5개 정책 × 4개 시나리오 × 3회, 진행 중이에요.", ""),
+    ("PPO 예산 스윕 v3b, 멤버·외부자 칸 (결함 있는 학습기 결과)", "results/budget_sweep_v3b", "invalid",
+     "시뮬레이터가 호핑을 껐다 켤 때마다 '이동'으로 쳐 줘서, 학습(확률적) 정책이 깜빡이기로 침해율 0.04를 얻었지만 "
+     "배치하는 결정적 정책은 그걸 못 해 0.25가 됐어요. 예산 1.0의 역전도 이것 때문이에요.", "스윕 v3c"),
+    ("PPO 예산 스윕 v3b, 관찰 지연 1 s / 10 s 칸", "results/budget_sweep_v3b", "valid",
+     "관찰 지연 모델 경로는 이번 결함과 무관해 그대로 유효해요.", ""),
+    ("PPO 예산 스윕 v3c (수정된 타이밍 모델, 멤버·외부자·가격 0/0.1·관찰 5 s)", "results/budget_sweep_v3c", "running",
+     "진행 중이에요.", ""),
+    ("비행 폐루프 r121/r131 (9회)", "data/mtd_closed_loop/*_r121", "invalid",
+     "중단(검증 전): 오류 확인을 위해 멈췄어요. 데이터는 보존하고 결과에는 쓰지 않아요.", "폐루프 r141–143"),
+    ("비행 폐루프 재시작 (v3c 정책, r141–143)", "data/mtd_closed_loop/*_r14[1-3]", "running",
+     "v3c 예산 0.5 결과가 나오면 시작해요. 5개 정책 × 4개 시나리오 × 3회.", ""),
+    ("Wi-Fi 멤버 GCS 접속 (호핑 없음 / 동기 / 미동기, 각 50회)", "results/mtd_observe/member_hop_wifi_check.json", "valid",
+     "Wi-Fi 0/50·0/50·50/50, 유선 0/50·1/50·50/50. 관찰 지연 측정 때의 MAVLink 399/400 실패는 재현되지 않았어요.", ""),
     ("첫 PPO 예산 스윕 (최빈값 선택 방식)", "results/budget_sweep_fc", "invalid",
      "메커니즘마다 확률이 가장 큰 강도를 고르는 방식이 포트 호핑을 꺼 버렸어요.", "budget_sweep_v3b"),
     ("PPO 수정·가격 스윕 (옛 시뮬레이터)", "results/budget_sweep_fc_fix", "exploratory",
@@ -175,10 +183,13 @@ def runs(limit=80):
 # ------------------------------------------------------------------------------------------- 5 sweep + timing
 def sweep_rows():
     rows = []
-    for tag, base, valid in (("v3b", RES / "budget_sweep_v3b", "pre-registered"), ("v3", RES / "budget_sweep_v3", "invalid")):
+    for tag, base, valid in (("v3c", RES / "budget_sweep_v3c", "pre-registered, fixed timing model"),
+                             ("v3b", RES / "budget_sweep_v3b", "pre-registered"), ("v3", RES / "budget_sweep_v3", "invalid")):
         if not base.exists():
             continue
         for rp in sorted(base.glob("*/*/b*/multi_mtd_ppo_report.json")):
+            if tag == "v3b" and rp.parts[-4] not in ("member_obs1", "member_obs10"):
+                continue            # v3b member / outsider cells: defective timing model (apply moves), see v3c
             r = j(rp)
             if not r:
                 continue
@@ -328,7 +339,7 @@ def build():
     sys.path.insert(0, str(ROOT / "tools"))
     import dashboard_figs  # noqa: E402
     svgs = dashboard_figs.all_figs(data)
-    data["sweep"] = [r for r in data["sweep"] if r["sweep"] == "v3b"]   # invalid v3 is listed on the validity board only
+    data["sweep"] = [r for r in data["sweep"] if r["sweep"] in ("v3c", "v3b")]   # invalid v3 is listed on the validity board only
     html = (ROOT / "tools" / "dashboard_template.html").read_text()
     for k, v in svgs.items():
         html = html.replace(f"<!--FIG:{k}-->", v or "<p class='pend'>아직 데이터가 없어요.</p>")
