@@ -283,12 +283,19 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
     return adv, adv + val[:len(rew)]
 
 
-def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50):
+def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, warm=None, warm_bias=3.0):
     """Returns the net, the per-iteration history and the shadow prices averaged over the last `avg_last`
-    iterations (the last iterate of a dual ascent oscillates)."""
+    iterations (the last iterate of a dual ascent oscillates).  warm: level indices per mechanism (the best
+    budget-feasible static vector); the policy head's bias then starts at +warm_bias on those levels, so the
+    initial policy is close to that static policy and PPO starts from it instead of from uniform."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
     net = Net(env.obs_dim, K)
+    if warm is not None:
+        with torch.no_grad():
+            b = torch.zeros(M, L)
+            b[np.arange(M), np.asarray(warm)] = warm_bias
+            net.pi.bias.copy_(b.view(-1))
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     lam, hist, lam_hist = np.zeros(K), [], []
     for it in range(iters):
@@ -439,15 +446,31 @@ def export_numpy(net, path):
     Path(path).write_text(json.dumps({k: v.detach().numpy().tolist() for k, v in net.state_dict().items()}))
 
 
+DECODE = "argmax"
+
+
+def decode_levels(probs, rule):
+    """Deterministic level per mechanism from its level distribution (rows: mechanisms, cols: LEVELS).
+    argmax: the most probable level.  on_mass (2026-12-17): on if P(any level > 0) > 0.5, at the most probable
+    non-zero level.  argmax switches a mechanism off whenever its 'on' mass is split over the three non-zero levels
+    (e.g. P = 0.4 off / 0.2 / 0.2 / 0.2: on with probability 0.6, decoded off) - which is how the budget-0.5 PPO,
+    on ~half the time in training, ended up with mav_port_hop at mean level 0.02-0.23 when deployed."""
+    probs = np.asarray(probs)
+    if rule == "argmax":
+        return probs.argmax(-1)
+    on = probs[:, 1:].sum(-1) > 0.5
+    return np.where(on, 1 + probs[:, 1:].argmax(-1), 0)
+
+
 def net_policy(net, greedy):
-    """greedy: argmax per mechanism (what the closed loop deploys); else sample the learned distribution (the
-    randomised policy the Lagrangian optimises: its constraint guarantee holds in expectation only)"""
+    """greedy: deterministic decoding per mechanism (DECODE; what the closed loop deploys); else sample the learned
+    distribution (the randomised policy the Lagrangian optimises: its constraint guarantee holds in expectation only)"""
     def pol(o, env, rng):
         with torch.no_grad():
             logit = net(torch.as_tensor(o))[0]
         logit = logit.masked_fill(~torch.as_tensor(env._mk), -1e9)
         if greedy:
-            return logit.argmax(-1).numpy()
+            return decode_levels(torch.softmax(logit, -1).numpy(), DECODE)
         return torch.distributions.Categorical(logits=logit).sample().numpy()
     return pol
 
@@ -489,6 +512,10 @@ def main():
     ap.add_argument("--static-check", default="",
                     help="evaluate static vectors 'mech=level,...;...' and/or 'search' (wider static search), then exit")
     ap.add_argument("--static-samples", type=int, default=400)
+    ap.add_argument("--decode", default="argmax", choices=["argmax", "on_mass"],
+                    help="deterministic decoding of the deployed policy (see decode_levels)")
+    ap.add_argument("--warm-start", default="none", choices=["none", "static"],
+                    help="start PPO from the best budget-feasible static vector (policy-head bias)")
     ap.add_argument("--val-frac", type=float, default=0.0,
                     help="share of the training runs (per scenario) held out to select the deployed seed")
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
@@ -538,6 +565,8 @@ def main():
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
+    global DECODE
+    DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
     env.exclude = set(m for m in x.exclude.split(",") if m)
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
@@ -564,6 +593,7 @@ def main():
                         "max_use_all_mechanisms": dict(zip(RESOURCES, env.scale.tolist())),
                         "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
            "rediscover_s": x.rediscover_s, "attacker_model": h_src, "levels": LEVELS, "resources": RESOURCES,
+           "decode": x.decode, "warm_start": x.warm_start, "stop_rule": x.stop_rule,
            "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
                     "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
                     "val": [str(g["run_id"].iloc[0]) for g in env.val_runs],
@@ -643,7 +673,8 @@ def main():
         res = []
         for s in range(x.seeds):
             env.rng.seed(s)
-            net, hist, lam = train(env, B, iters=x.iters, seed=s)
+            net, hist, lam = train(env, B, iters=x.iters, seed=s,
+                                   warm=lv_s if x.warm_start == "static" else None)
             ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
                   "greedy": evaluate(env, net_policy(net, True), budgets=B),
                   "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),

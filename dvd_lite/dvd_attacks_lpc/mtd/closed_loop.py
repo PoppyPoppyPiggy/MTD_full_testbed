@@ -203,6 +203,8 @@ def run(a):
     active = np.zeros(len(MECHS))
     report = (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json"
     mask = level_mask(bool(flight), report)
+    decode = (json.loads(report.read_text()).get("decode", "argmax") if report.exists() else "argmax")
+    meta["ppo_decode"] = decode if a.policy == "ppo" else None
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     # the level vector static_all and threshold switch on: every mechanism at 1.0 (default), or a budget-feasible
     # vector from the simulator ("mech=level,..." via --on-levels); levels the drone may not afford are dropped
@@ -233,7 +235,12 @@ def run(a):
                 lv_probs = None
                 if a.policy == "ppo":
                     lv_probs = pol.level_probs(pol.obs(pt, ps, pn, flight, active), mask)
-                    level = np.array(LEVELS)[lv_probs.argmax(1)]
+                    # same deterministic decoding as the simulator's evaluation of this policy (report "decode")
+                    if decode == "on_mass":
+                        on = lv_probs[:, 1:].sum(1) > 0.5
+                        level = np.where(on, np.array(LEVELS)[1 + lv_probs[:, 1:].argmax(1)], 0.0)
+                    else:
+                        level = np.array(LEVELS)[lv_probs.argmax(1)]
                 elif a.policy == "static_all":
                     level = on_vec.copy()
                 elif a.policy == "static_network":
