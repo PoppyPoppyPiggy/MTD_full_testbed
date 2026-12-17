@@ -1104,7 +1104,11 @@ def main():
                 for nm, pol in pols.items():
                     if prof == "A3":
                         tr = evaluate(env, pol, runs=env.train_runs, reps=5)
-                        sc = max(sorted(tr["breach_by_scenario"]), key=lambda s: tr["breach_by_scenario"][s])
+                        # best response chosen on training outcomes, among the scenarios this fold holds out (a
+                        # flow with 3 runs has no held-out run in some folds; it cannot be evaluated there)
+                        held = {run_scenario(g) for g in env.test_runs}
+                        cand = sorted(s for s in tr["breach_by_scenario"] if s in held) or sorted(held)
+                        sc = max(cand, key=lambda s: tr["breach_by_scenario"].get(s, -1.0))
                         ev = evaluate(env, pol, runs=[g for g in env.test_runs if run_scenario(g) == sc], budgets=B)
                         ev.update(best_response_scenario=sc, train_breach_by_scenario=tr["breach_by_scenario"],
                                   # attacker that knows the held-out outcome (upper bound, selection on test)
