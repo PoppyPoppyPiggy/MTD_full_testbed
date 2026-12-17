@@ -213,8 +213,11 @@ class TraceEnv:
         self.train_runs, self.test_runs = split_runs(self.all_runs, seed=seed)
         self.runs = self.train_runs                       # episodes are drawn from these
         self.obs_dim = len(self.pt) + len(self.ps) + len(self.pn) + 1 + M
-        # all mechanisms at full intensity, per resource (the larger of the two contexts)
-        self.scale = np.maximum(np.maximum(U["flight"][:, -1].sum(0), U["ground"][:, -1].sum(0)), 1e-9)
+        # all mechanisms at their largest measured use, per resource (the larger of the two contexts).  Until
+        # 2026-12-18 this took the use at level 1.0; a resource measured above zero only at an intermediate level
+        # (e2e_20261217: legit_unavail 0.02 at web_port_hop 0.75, 0 at 1.0) then had a 1e-9 scale, and its use
+        # became ~1e7 times the budget (EVAL_CRITERIA §11.8).  Identical whenever use does not fall with level.
+        self.scale = np.maximum(np.maximum(U["flight"].max(1).sum(0), U["ground"].max(1).sum(0)), 1e-9)
         self._cache = {}
         self._masks = {"flight": self.mask(True), "ground": self.mask(False)}
         self.timing = None                   # timing-race model of the endpoint-moving mechanisms (load_timing)
