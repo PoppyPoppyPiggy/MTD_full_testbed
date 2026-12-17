@@ -283,11 +283,16 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
     return adv, adv + val[:len(rew)]
 
 
-def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, warm=None, warm_bias=3.0):
+def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, warm=None, warm_bias=3.0,
+          use_price=0.0):
     """Returns the net, the per-iteration history and the shadow prices averaged over the last `avg_last`
     iterations (the last iterate of a dual ascent oscillates).  warm: level indices per mechanism (the best
     budget-feasible static vector); the policy head's bias then starts at +warm_bias on those levels, so the
-    initial policy is close to that static policy and PPO starts from it instead of from uniform."""
+    initial policy is close to that static policy and PPO starts from it instead of from uniform.
+    use_price: a fixed price per unit of (fraction of max) use of every resource, added to the dual prices.  Without
+    it a slack budget has price 0 and resources are free, so the policy has no reason to keep anything off (at
+    budget 1.0 every seed held legit unavailability at ~1.0); the static baseline stops raising mechanisms once
+    breach stops falling, i.e. it prefers less use at equal breach, and the price gives PPO the same preference."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
     net = Net(env.obs_dim, K)
@@ -330,7 +335,8 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, av
         # dual ascent; the step does not depend on the budget, so shadow prices are comparable across budgets
         lam = np.maximum(0.0, lam + eta * (use - budgets))
         lam_hist.append(lam.copy())
-        adv = (adv_r - (adv_c * lam).sum(1)) / (1.0 + lam.sum())
+        lam_eff = lam + use_price
+        adv = (adv_r - (adv_c * lam_eff).sum(1)) / (1.0 + lam_eff.sum())
         adv = torch.as_tensor((adv - adv.mean()) / (adv.std() + 1e-8))
         ret_r, ret_c = torch.as_tensor(ret_r), torch.as_tensor(ret_c)
         for _ in range(4):
@@ -516,6 +522,8 @@ def main():
                     help="deterministic decoding of the deployed policy (see decode_levels)")
     ap.add_argument("--warm-start", default="none", choices=["none", "static"],
                     help="start PPO from the best budget-feasible static vector (policy-head bias)")
+    ap.add_argument("--use-price", type=float, default=0.0,
+                    help="fixed price per unit resource use added to the dual prices (see train)")
     ap.add_argument("--val-frac", type=float, default=0.0,
                     help="share of the training runs (per scenario) held out to select the deployed seed")
     ap.add_argument("--attacker", default="A1", choices=["A1", "A2"],
@@ -593,7 +601,7 @@ def main():
                         "max_use_all_mechanisms": dict(zip(RESOURCES, env.scale.tolist())),
                         "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
            "rediscover_s": x.rediscover_s, "attacker_model": h_src, "levels": LEVELS, "resources": RESOURCES,
-           "decode": x.decode, "warm_start": x.warm_start, "stop_rule": x.stop_rule,
+           "decode": x.decode, "warm_start": x.warm_start, "stop_rule": x.stop_rule, "use_price": x.use_price,
            "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
                     "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
                     "val": [str(g["run_id"].iloc[0]) for g in env.val_runs],
@@ -674,7 +682,7 @@ def main():
         for s in range(x.seeds):
             env.rng.seed(s)
             net, hist, lam = train(env, B, iters=x.iters, seed=s,
-                                   warm=lv_s if x.warm_start == "static" else None)
+                                   warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price)
             ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
                   "greedy": evaluate(env, net_policy(net, True), budgets=B),
                   "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),
