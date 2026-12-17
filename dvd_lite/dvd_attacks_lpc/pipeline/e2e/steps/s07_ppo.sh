@@ -8,6 +8,10 @@ source "$(dirname "$0")/../env.sh"
 set -uo pipefail
 P=$R/ppo
 mkdir -p $P/logs
+# EVAL_CRITERIA §11.7: techniques the Wi-Fi harness cannot score (no-MTD reference 0) take the wired in-flight rows
+EFF=$R/mtd_wifi_path/effect_for_ppo.json
+$VPY $L/tools/effect_fallback.py $R/mtd_wifi_path/wifi_path_v3_allowdev_3pass.json /home/user/tifs/results/mtd_effect_matrix_r5.json $EFF
+export EFF
 JOBS=$P/jobs.txt
 : > $JOBS
 if [ "$SMOKE" = 1 ]; then
@@ -31,7 +35,7 @@ one() {
   [ $arm = nocti ] && extra="$extra --obs-mask cti"
   nice -n 15 env OMP_NUM_THREADS=1 CUDA_VISIBLE_DEVICES= $TPY mtd/multi_mtd_ppo.py --pred $R/flow40_eval_v2/ppo_pred_hier_pooled.csv \
     --resources $R/mtd_resource_costs_hop_member.json --budgets $B --iters $ITERS --seeds $seeds --val-frac 0.25 \
-    --stop-rule first_contact --rediscover-from $D/cti_flows40 --effect $R/mtd_wifi_path/wifi_path_v3_allowdev_3pass.json \
+    --stop-rule first_contact --rediscover-from $D/cti_flows40 --effect $EFF \
     --scenarios $SUBSET --out $P/$out --timing-model $R/mtd_timing/timing_model.json --decode on_mass --warm-start static \
     --recon-capability fullscan --move-model slot --use-price $p --n-folds $NF --fold $f --split-seed 0 --eval-reps 20 \
     --attacker-levels $extra > $P/logs/$(echo $out | tr / _).log 2>&1
@@ -39,7 +43,7 @@ one() {
   echo "$(date +%T) $out rc=$rc"
   [ $rc = 0 ] || tail -5 $P/logs/$(echo $out | tr / _).log
 }
-export -f one; export P ITERS NF
+export -f one; export P ITERS NF EFF
 NJ=${PPO_PARALLEL:-22}
 echo "$(wc -l < $JOBS) jobs, $NJ in parallel"
 xargs -P $NJ -L 1 bash -c 'one "$@"' _ < $JOBS

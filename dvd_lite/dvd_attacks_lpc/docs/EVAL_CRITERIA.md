@@ -275,3 +275,8 @@ multi_mtd_ppo.py에 넣은 것 (EXPERIMENT_AUDIT 결함 1, 2, 4, 6, 8):
 - 오전에 tool_error 행을 전부 빼도록 바꿨는데(§4 규칙 3), 기존 파일의 tool_error 48행(유선 r5 38, Wi-Fi v3 10)을 열어 보니 전부 MTD가 켜진 칸에서 난 소켓 오류였다: ip_shuffle·mav_port_hop에서 "Connection refused", wifi_psk_rot에서 "No route to host". 공격자가 알던 포트·주소·키가 바뀌어 접속이 거절된 것이므로 메커니즘의 효과다. 다 빼면 가장 잘 막는 칸의 증거만 사라져 효과를 낮게 잡는다.
 - 새 규칙(mtd/multi_mtd_ppo.py effect_row_use): MTD가 켜진 칸의 tool_error 중 오류가 소켓 거절·경로 없음·네트워크 도달 불가·연결 시간 초과이면 "막힘"(달성 안 됨)으로 쓴다. 그 밖의 tool_error와, MTD 없음 칸의 소켓 오류는 뺀다(도구나 환경 문제).
 - 이 규칙으로 기존 두 파일의 tool_error 48행은 모두 "막힘"으로 들어가고, 빠지는 행은 없다. 보고서에는 상태별 행 수(ok / attack_timeout / 막힘으로 쓴 tool_error / 뺀 행)를 표로 남긴다.
+
+### 11.7 Wi-Fi에서 잴 수 없는 기법: flight_termination (2026-12-17 21:05 KST, PPO 시작 전)
+- Wi-Fi 효과 측정은 기체가 지상에 있고 시동이 꺼진 상태에서 돈다. flight_termination의 성공 기준은 시동 상태가 바뀌는 것이라 MTD가 없어도 성공하지 못한다(1회차 MTD 없음 칸 achieved = False, 측정 전 armed = False). 이 칸들은 어떤 메커니즘에 대해서도 정보가 없고, 그대로 쓰면 기준값 0 때문에 모든 메커니즘의 차단 효과가 0으로 들어간다.
+- 규칙(tools/effect_fallback.py): Wi-Fi 파일에서 MTD 없음 기준값이 0인 기법은 Wi-Fi 행을 빼고, 비행 중에 잰 유선 효과 행렬(mtd_effect_matrix_r5.json)의 같은 메커니즘 행으로 바꾼다. 행에는 source = wired_flight_fallback을 남긴다. 이번에 해당하는 기법은 flight_termination 하나다.
+- 한계로 적는다: 이 기법의 효과만 유선 경로 값이다. 대표 흐름 중 SC3과 F13이 이 기법으로 끝난다.
