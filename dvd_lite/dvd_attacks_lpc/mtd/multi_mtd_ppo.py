@@ -174,6 +174,32 @@ class TraceEnv:
         self._cache = {}
         self._masks = {"flight": self.mask(True), "ground": self.mask(False)}
         self.timing = None                   # timing-race model of the endpoint-moving mechanisms (load_timing)
+        # attacker-level comparison (2026-12-17 15:10, OVERNIGHT_LOG): obs_mask "cti" replaces the CTI part of the
+        # observation by zeros (PPO without CTI); profile "A2" = adaptive attacker that retries a blocked step
+        # (see _retry_ok).  Defaults reproduce the earlier behaviour exactly.
+        self.obs_mask = None
+        self.profile, self.retries = "A1", 2
+
+    # --------------------------------------------------------------- adaptive attacker A2 (2026-12-17)
+    def _retry_ok(self, i=None, k=None, tech=None, p=None):
+        """A2: after a blocked step the attacker tries again, up to self.retries times.  A step blocked by an
+        endpoint move (timing race): it re-runs its recon (scanner: connection (1 - a) x recon duration after the
+        new sight; observer: follows the traffic, retry after the observe delay D) and the retry fails again iff the
+        mechanism moves within that gap: P = min(1, gap / T) at the level in force now.  A step blocked by another
+        mechanism (effect matrix, stop probability p): each retry is stopped again independently with p.  The
+        retries are assumed to fit in the recorded step (the replay does not lengthen the run).  A1: no retry."""
+        if self.profile == "A1":
+            return False
+        if p is None:
+            D = self.timing.get("observe_delay_s")
+            if D is not None:
+                gap = D
+            else:
+                rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+                a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
+                gap = (1 - a) * ((rt[1] - rt[0]) + self.recon_extra) if rt else 0.0
+            p = min(1.0, gap / period(LEVELS[self.lv[i]]))
+        return any(self.rng.random() >= p for _ in range(self.retries))
 
     # --------------------------------------------------------------- timing race (2026-12-17)
     # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
@@ -294,7 +320,10 @@ class TraceEnv:
         return self._obs()
 
     def _obs(self):
-        return np.concatenate([self._X[self.t], [self.flight], LEVELS_A[self.lv]]).astype(np.float32)
+        X = self._X[self.t]
+        if self.obs_mask == "cti":
+            X = np.zeros_like(X)
+        return np.concatenate([X, [self.flight], LEVELS_A[self.lv]]).astype(np.float32)
 
     def step(self, lv):
         lv = np.where(self._mk[np.arange(M), lv], lv, 0)
@@ -331,14 +360,14 @@ class TraceEnv:
                       (first and self.stop_rule == "first_contact") else []):
                 if self.timing and MECHS[i] in self.timing.get("moving", self.ENDPOINT_MOVING) and tech != "recon_scan":
                     # timing-race model replaces the effect-matrix draw for this mechanism (first contact only)
-                    if first and self.alive[k] and self.timing_stale(i, k, tech):
+                    if first and self.alive[k] and self.timing_stale(i, k, tech) and not self._retry_ok(i, k, tech):
                         self.alive[k] = False
                     continue
                 p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
                 p0 = self.drawn[k][i]
                 if p > p0:
                     # stopped at the higher level with probability p overall: the extra draw is conditional
-                    if self.alive[k] and self.rng.random() < (p - p0) / max(1e-9, 1 - p0):
+                    if self.alive[k] and self.rng.random() < (p - p0) / max(1e-9, 1 - p0) and not self._retry_ok(p=p):
                         self.alive[k] = False
                     self.drawn[k][i] = p
         done = self.t >= self.horizon
@@ -685,6 +714,12 @@ def main():
                          "allow-listed (races ip_shuffle too)")
     ap.add_argument("--observe-delay", type=float, default=None,
                     help="timing model: the attacker observes the GCS traffic and follows moved ports with this delay (s)")
+    ap.add_argument("--attacker-levels", action="store_true",
+                    help="also evaluate the deployed PPO and the baselines against attacker profiles A1 / A2 / A3")
+    ap.add_argument("--retries", type=int, default=2, help="A2 / A3: retries of a blocked step")
+    ap.add_argument("--obs-mask", default="none", choices=["none", "cti"],
+                    help="cti: the policy sees zeros instead of the CTI outputs (PPO without CTI; the threshold "
+                         "baseline in such a report is not meaningful)")
     ap.add_argument("--move-model", default="slot", choices=["slot", "apply"],
                     help="timing model: does re-activating a hop that was on at the attacker's sight move the endpoint? "
                          "slot (schedule ports depend on the time slot only): no; apply (before 2026-12-17 14:30): yes")
@@ -752,6 +787,9 @@ def main():
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
     env.reward_kind = x.reward
+    env.obs_mask = None if x.obs_mask == "none" else x.obs_mask
+    env.retries = x.retries
+    h_src["obs_mask"] = x.obs_mask
     if x.timing_model:
         tm = json.loads(Path(x.timing_model).read_text())
         pl = {m: v["p"] for m, v in tm["p_learn"]["topports"].items()}
@@ -882,7 +920,7 @@ def main():
         rep["baselines"][f"best_feasible_threshold_f{frac}"] = {
             "levels": dict(zip(MECHS, np.array(LEVELS)[lv_t].tolist())),
             "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
-        res = []
+        res, nets = [], []
         for s in range(x.seeds):
             env.rng.seed(s)
             net, hist, lam = train(env, B, iters=x.iters, seed=s,
@@ -899,6 +937,7 @@ def main():
             res.append(ev)
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
             export_numpy(net, out / f"policy_f{frac}_s{s}.json")
+            nets.append(net)
         rep["ppo"][str(frac)] = {
             "seeds": res,
             "breach_mean": float(np.mean([r["breach"] for r in res])),
@@ -929,6 +968,32 @@ def main():
                           "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"])
                                         for nm, ref in (("best_static", best["static"]),
                                                         ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]))}}
+        if x.attacker_levels and cand:
+            # attacker levels (pre-registered 2026-12-17 15:10): the deployed (selected-median) PPO and the baselines
+            # against A1 (scripted), A2 (retries a blocked step, see TraceEnv._retry_ok) and A3 (A2 + the scenario
+            # with the highest breach against that policy on the training runs, reported on its held-out runs)
+            i_sel = P["selected_median"]["seed"]
+            pols = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "best_static": static_policy(lv_s),
+                    "ppo": net_policy(nets[i_sel], True)}
+            if env.obs_mask is None:
+                pols["best_threshold"] = threshold_policy(lv_t, pt_b)
+            AL = {}
+            for prof in ("A1", "A2", "A3"):
+                env.profile = "A1" if prof == "A1" else "A2"
+                AL[prof] = {}
+                for nm, pol in pols.items():
+                    if prof == "A3":
+                        tr = evaluate(env, pol, runs=env.train_runs, reps=5)
+                        sc = max(sorted(tr["breach_by_scenario"]), key=lambda s: tr["breach_by_scenario"][s])
+                        ev = evaluate(env, pol, runs=[g for g in env.test_runs if run_scenario(g) == sc], budgets=B)
+                        ev.update(best_response_scenario=sc, train_breach_by_scenario=tr["breach_by_scenario"],
+                                  # attacker that knows the held-out outcome (upper bound, selection on test)
+                                  heldout_breach_by_scenario=AL["A2"][nm]["breach_by_scenario"])
+                    else:
+                        ev = evaluate(env, pol, budgets=B)
+                    AL[prof][nm] = ev
+            env.profile = "A1"
+            P["attacker_levels"] = AL
         # all seeds against the static optimum (seed-level, one-sample on the differences)
         d = np.array([r["greedy"]["breach"] for r in res]) - best["static"]["breach"]
         P["seeds_minus_best_static"] = {"values": d.round(4).tolist(), **mean_ci(d.tolist()),
