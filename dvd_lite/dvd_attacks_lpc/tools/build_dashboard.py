@@ -302,6 +302,17 @@ def fig1_assets():
         p = d / f"{k}.png"
         if p.exists():
             out[k] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode()
+    from PIL import Image
+    import io
+    fr = ROOT.parents[1] / "paper_figures" / "tifs_revision"
+    for k, p in (("fig1_revised_v2", fr / "revised" / "fig_1_revised_v2.png"),
+                 ("fig1_revised_v2_marked", fr / "marked" / "fig_1_revised_v2_marked.png")):
+        if p.exists():
+            im = Image.open(p).convert("RGB")
+            im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "PNG", optimize=True)
+            out[k] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
     out["mapping"] = j(d / "fig1_mapping.json")
     return out
 

@@ -68,7 +68,7 @@ svg.js text{font-family:"Times New Roman",Times,serif}.pend{color:#8a3b00}
 <h2>(나) 논문 Fig. 1: 원본과 수정본, 그리고 지금 시스템</h2>
 <div class="box"><div><b>무엇을 보여주나</b>원고의 전체 구조 그림(Fig. 1) 원본과 리비전 수정본이에요. 아래 큰 그림은 수정본에 지금 시스템의 처리 단계 ①–⑦을 번호로 표시하고, 그림에 없던 내용을 같은 양식으로 덧붙인 것이에요.</div>
 <div><b>어떻게 읽나</b>작은 두 그림은 누르면 크게 열려요. 번호 원과 아래 표의 번호가 같아요. 표의 "탭"을 누르면 그 결과로 이동해요.</div>
-<div><b>결론</b><span class="concl">원고 Fig. 1에는 예산 제약, Wi-Fi 경로, 9개 메커니즘, 계층형 TCN, 정상 운용 영향이 빠져 있어서 대시보드 그림에만 덧붙였어요. 원고 그림도 같은 내용으로 고칠지 결정이 필요해요.</span></div></div>
+<div><b>결론</b><span class="concl">1차 수정본에 빠져 있던 예산 제약, Wi-Fi 경로, 9개 메커니즘, 계층형 TCN, 정상 운용 영향을 원고 그림 수정본 v2(c)에 같은 양식으로 넣었어요(변경 ⑫–⑰).</span></div></div>
 <div id="fig1"></div>
 <h3>우리 시스템의 처리 순서 (①–⑦)</h3>
 <p>각 상자를 누르면 그 단계의 결과로 이동해요.</p>
@@ -228,12 +228,21 @@ $('#built').textContent='생성 시각 '+D.built+' · 모든 그림과 숫자는
 (function(){const F=D.fig1||{},host=$('#fig1');if(!F.fig1_revised_callouts){host.innerHTML='<p class="pend">그림 파일이 아직 없어요.</p>';return}
  const M=F.mapping||{},rows=(M.mapping||M.callouts||[]);
  const TABN={'① 전체 흐름':'flow','② 핵심 결과':'res','③ 리뷰어별 대응':'rev','④ 개선 전/후':'ba'};
- host.innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-  <figure style="margin:0"><a href="${F.fig1_original}" target="_blank"><img src="${F.fig1_original}" style="width:100%;border:1px solid #ccc"></a><figcaption class="cap" style="text-align:center;margin:2px 0">(a) 원본 (투고본)</figcaption></figure>
-  <figure style="margin:0"><a href="${F.fig1_revised}" target="_blank"><img src="${F.fig1_revised}" style="width:100%;border:1px solid #ccc"></a><figcaption class="cap" style="text-align:center;margin:2px 0">(b) 리비전 수정본</figcaption></figure></div>
-  <figure style="margin:12px 0 0"><img src="${F.fig1_revised_callouts}" style="width:100%;border:1px solid #ccc"></figure>
-  <p class="cap"><b>Fig. 0.</b> Overview of the framework: (a) submitted manuscript, (b) revised manuscript (paper_figures/tifs_revision), (c, large) revised figure with numbered callouts ①–⑦ for the pipeline steps of the current system; text in the boxes marked by a callout was added or replaced in the figure's own style where the current system differs from the revised figure.</p>
-  <table><tr><th>번호</th><th>단계</th><th>그림 속 위치</th><th>덧붙인 내용</th><th>탭</th></tr>${rows.map(r=>`<tr><td><b>${r.callout||''}</b></td><td>${r.step_ko||''}</td><td>${r.box_label_in_figure||''}</td><td>${r.note||''}${r.added_by_edit?' <span class="chip exploratory">대시보드 그림에만 추가</span>':''}</td><td style="white-space:nowrap">${TABN[r.dashboard_tab]?`<a href="#${TABN[r.dashboard_tab]}" onclick="tab('${TABN[r.dashboard_tab]}');return false">${r.dashboard_tab}</a>`:(r.dashboard_tab||'')}</td></tr>`).join('')}</table>
+ const sm=(src,cap)=>src?`<figure style="margin:0"><a href="${src}" target="_blank"><img src="${src}" style="width:100%;border:1px solid #ccc"></a><figcaption class="cap" style="text-align:center;margin:2px 0">${cap}</figcaption></figure>`:'';
+ host.innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">${sm(F.fig1_original,'(a) 원본 (투고본)')}${sm(F.fig1_revised,'(b) 1차 수정본 (①–⑪)')}${sm(F.fig1_revised_v2,'(c) 수정본 v2 — 원고에 넣을 그림 (⑫–⑰ 추가)')}</div>
+  ${F.fig1_revised_v2_marked?`<h3 style="margin-top:14px">수정본 v2에서 바뀐 곳 (응답서용 표시본)</h3><figure style="margin:0"><img src="${F.fig1_revised_v2_marked}" style="width:100%;border:1px solid #ccc"></figure>
+  <table><tr><th>번호</th><th>바뀐 내용</th><th>관련 의견</th></tr>
+  <tr><td>⑫</td><td>관측 화살표: Log (QoS, System, etc) → Wired + Wi-Fi Capture &amp; Telemetry Logs (Wi-Fi 공격 경로)</td><td>R2 #4</td></tr>
+  <tr><td>⑬</td><td>Phase 1에 실험 규모 (40 flows, 148 runs)</td><td>R2 #5</td></tr>
+  <tr><td>⑭</td><td>CTI Classifier → Hierarchical TCN, 출력에 (Stage, Next Technique)</td><td>R1 #1</td></tr>
+  <tr><td>⑮</td><td>Initialize MTD Policy → Init. PPO-Lagrangian MTD Policy, Derive MTD Policy Decision → Pick MTD Combo &amp; Intensity in Budget (자원 예산 제약)</td><td>R1 #3, #5</td></tr>
+  <tr><td>⑯</td><td>Multi-MTD Action Vector 아래 (9 MTD Mechanisms)</td><td>R1 #2, #3</td></tr>
+  <tr><td>⑰</td><td>Security Impact Assessment → Attack Outcome &amp; Ops-Impact Assessment (정상 운용 영향)</td><td>R1 #6, #7</td></tr></table>
+  <p class="sub">글자 크기: IEEE 두 단 폭(7.16 in)에서 상자 글씨 약 5.6 pt, 화살표 라벨 약 6.5 pt예요. 원본 그림의 크기 그대로라 8 pt에 못 미쳐요. 8 pt로 키우려면 다시 그려야 해요.</p>`:''}
+  <h3 style="margin-top:14px">지금 시스템의 처리 단계 ①–⑦ (대시보드용)</h3>
+  <figure style="margin:0"><img src="${F.fig1_revised_callouts}" style="width:100%;border:1px solid #ccc"></figure>
+  <p class="cap"><b>Fig. 0.</b> Overview of the framework: (a) submitted manuscript, (b) first revision (changes 1–11), (c) revision v2 for the manuscript (changes 12–17: Wi-Fi path, experiment scale, hierarchical TCN, PPO-Lagrangian with resource budget, nine MTD mechanisms, operational-impact assessment). Large: v2 with numbered callouts 1–7 for the pipeline steps of the current system.</p>
+  <table><tr><th>번호</th><th>단계</th><th>그림 속 위치</th><th>덧붙인 내용</th><th>탭</th></tr>${rows.map(r=>`<tr><td><b>${r.callout||''}</b></td><td>${r.step_ko||''}</td><td>${r.box_label_in_figure||''}</td><td>${r.note||''}${r.added_by_edit?' <span class="chip valid">원고 v2에 반영</span>':''}</td><td style="white-space:nowrap">${TABN[r.dashboard_tab]?`<a href="#${TABN[r.dashboard_tab]}" onclick="tab('${TABN[r.dashboard_tab]}');return false">${r.dashboard_tab}</a>`:(r.dashboard_tab||'')}</td></tr>`).join('')}</table>
   ${(M.differences_ko||M.differences||[]).length?`<details><summary>원본 → 수정본에서 바뀐 점 (${(M.differences_ko||M.differences).length}개)</summary><ul>${(M.differences_ko||M.differences).map(d=>`<li>${typeof d=='string'?d:(d.ko||d.change||JSON.stringify(d))}</li>`).join('')}</ul></details>`:''}`;
 })();
 
