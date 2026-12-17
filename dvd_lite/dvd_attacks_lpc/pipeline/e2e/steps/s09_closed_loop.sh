@@ -24,7 +24,9 @@ else
   for REP in 201 202 203; do
     for SC in ${SCEN//,/ }; do
       cl $SC none $REP
-      cl $SC ppo $REP --ppo $PP
+      # no budget-feasible seed on validation -> no selected policy (EVAL_CRITERIA 11.8): the PPO arm is reported
+      # as "no selected policy", the other arms still run
+      [ -n "$PP" ] && cl $SC ppo $REP --ppo $PP
       [ "$SV" != none ] && cl $SC static_all $REP --on-levels $SV
       [ "$TV" != none ] && cl $SC threshold $REP --on-levels $TV
     done
