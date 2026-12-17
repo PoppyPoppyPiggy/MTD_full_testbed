@@ -55,6 +55,7 @@ import json
 import math
 import random
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -108,8 +109,12 @@ def load_resources(path):
 
 
 def load_effect(path):
+    # env errors never ran; a tool_error row (the attack tool itself failed) says nothing about the mechanism and was
+    # counted as 'stopped' before 2026-12-17 (EXPERIMENT_AUDIT finding 4): only ok / attack_timeout rows are used
+    # (EVAL_CRITERIA §4 rule 3, same as the dashboard)
     rows = [r for r in json.loads(Path(path).read_text())["rows"]
-            if not r.get("superseded") and r.get("achieved") is not None]      # env errors never ran
+            if not r.get("superseded") and r.get("achieved") is not None
+            and r.get("status", "ok") in ("ok", "attack_timeout")]
     df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
     S = {}
@@ -137,20 +142,34 @@ def complete_runs(pred):
     return keep, dropped
 
 
-def split_runs(runs, test_frac=0.3, seed=0):
-    """Held-out evaluation: per scenario, a fixed share of the runs is never seen in training."""
+def split_runs(runs, test_frac=0.3, seed=0, n_folds=0, fold=0):
+    """Held-out evaluation: per scenario, a fixed share of the runs is never seen in training.
+    n_folds > 0 (cross-fitting, EVAL_CRITERIA §2): per (scenario, context) stratum the runs are shuffled with `seed`
+    and dealt round-robin into n_folds folds; fold `fold` is the test set.  Running every fold puts every measured
+    run (flight trajectory) in a test set exactly once, so the held-out evaluation covers all trajectories."""
     rng = random.Random(seed)
     by = {}
     for g in runs:
-        by.setdefault(run_scenario(g), []).append(g)
+        key = (run_scenario(g), str(g["context"].iloc[0])) if n_folds else run_scenario(g)
+        by.setdefault(key, []).append(g)
     tr, te = [], []
     for s in sorted(by):
         rs = sorted(by[s], key=lambda g: str(g["run_id"].iloc[0]))
         rng.shuffle(rs)
+        if n_folds:
+            off = rng.randrange(n_folds)              # strata with fewer runs than folds do not all land in fold 0
+            for j, g in enumerate(rs):
+                (te if (j + off) % n_folds == fold else tr).append(g)
+            continue
         n_te = int(round(test_frac * len(rs))) if len(rs) >= 3 else 0
         te += rs[:n_te]
         tr += rs[n_te:]
     return tr, (te or tr)
+
+
+def run_key(g):
+    """stable integer id of a run (common random numbers are keyed by run, not by its position in a list)"""
+    return zlib.crc32(str(g["run_id"].iloc[0]).encode())
 
 
 class TraceEnv:
@@ -179,6 +198,24 @@ class TraceEnv:
         # (see _retry_ok).  Defaults reproduce the earlier behaviour exactly.
         self.obs_mask = None
         self.profile, self.retries = "A1", 2
+        self.crn, self._draw = None, {}
+
+    # --------------------------------------------------------------- common random numbers (2026-12-17)
+    # Every random decision of an episode is a uniform draw named by (site, step k, mechanism i, retry r).  In
+    # evaluation self.crn = (eval seed, run key, rep) and the draw is a pure function of (crn, name): two policies
+    # on the same (run, rep) see the same attacker base success, the same per-(step, mechanism) stop draw, the same
+    # phases and the same retries, whatever order they consume them in (EXPERIMENT_AUDIT finding 2).  One draw per
+    # name per episode: a mechanism raised from p0 to p stops the step iff u < p, the same law as the old
+    # conditional redraw.  In training (crn None) the names are drawn from self.rng.
+    U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX = 1, 2, 3, 4, 5, 6
+
+    def _u(self, *name):
+        v = self._draw.get(name)
+        if v is None:
+            v = (float(np.random.default_rng([*self.crn, *name]).random()) if self.crn is not None
+                 else self.rng.random())
+            self._draw[name] = v
+        return v
 
     # --------------------------------------------------------------- adaptive attacker A2 (2026-12-17)
     def _retry_ok(self, i=None, k=None, tech=None, p=None):
@@ -199,7 +236,7 @@ class TraceEnv:
                 a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
                 gap = (1 - a) * ((rt[1] - rt[0]) + self.recon_extra) if rt else 0.0
             p = min(1.0, gap / period(LEVELS[self.lv[i]]))
-        return any(self.rng.random() >= p for _ in range(self.retries))
+        return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
 
     # --------------------------------------------------------------- timing race (2026-12-17)
     # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
@@ -311,12 +348,13 @@ class TraceEnv:
         self.run, self.tech_k = {}, {}       # until_end: level each mechanism has held without a break, per step
         self.on_since = [None] * M           # window from which each mechanism has been on without a break
         self.on_hist = [[] for _ in range(M)]  # (window, on) at every on/off transition
-        self.phase = [self.rng.random() for _ in range(M)] if self.timing else None
+        self._draw = {}
+        self.phase = [self._u(self.U_PHASE, i) for i in range(M)] if self.timing else None
         if self.timing:
             pl = self.timing["p_learn_used"]
-            self.learned = [self.rng.random() < pl.get(m, 1.0) for m in MECHS]
+            self.learned = [self._u(self.U_LEARN, i) < pl.get(m, 1.0) for i, m in enumerate(MECHS)]
             ex = self.timing.get("recon_extra_samples") or [0.0]
-            self.recon_extra = ex[self.rng.randrange(len(ex))]
+            self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
         return self._obs()
 
     def _obs(self):
@@ -342,7 +380,7 @@ class TraceEnv:
         if tech != "benign" and k >= 0:
             first = k not in self.alive
             if first:
-                self.alive[k] = self.rng.random() < self.base.get(tech, 1.0)
+                self.alive[k] = self._u(self.U_BASE, k) < self.base.get(tech, 1.0)
                 self.drawn[k] = np.zeros(M)
                 self.run[k], self.tech_k[k] = np.zeros(M, dtype=int), tech
             # stop rules (2026-12-17):
@@ -366,15 +404,15 @@ class TraceEnv:
                 p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
                 p0 = self.drawn[k][i]
                 if p > p0:
-                    # stopped at the higher level with probability p overall: the extra draw is conditional
-                    if self.alive[k] and self.rng.random() < (p - p0) / max(1e-9, 1 - p0) and not self._retry_ok(p=p):
+                    # stopped at the highest level used with probability p overall: one draw u per (step, mechanism)
+                    if self.alive[k] and self._u(self.U_STOP, k, i) < p and not self._retry_ok(i=i, k=k, p=p):
                         self.alive[k] = False
                     self.drawn[k][i] = p
         done = self.t >= self.horizon
         if done and self.stop_rule == "until_end":
             for k in sorted(self.run):
                 for i in np.flatnonzero(self.run[k] > 0):
-                    if self.alive[k] and self.rng.random() < self.stop_p(MECHS[i], LEVELS[self.run[k][i]], self.tech_k[k]):
+                    if self.alive[k] and self._u(self.U_STOP, k, i) < self.stop_p(MECHS[i], LEVELS[self.run[k][i]], self.tech_k[k]):
                         self.alive[k] = False
         # kill chain: the objective is reached only if every step succeeded
         breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
@@ -519,9 +557,14 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
     feasibility flag (mean use <= budget + tol)."""
     rng = np.random.default_rng(seed)
     out, lvl = [], []
+    if runs is None and getattr(env, "eval_reps", None):   # held-out evaluation: --eval-reps per trajectory
+        reps = env.eval_reps
     for ri, run in enumerate(env.test_runs if runs is None else runs):
+        rk = run_key(run)
         for rep in range(reps):
-            env.rng.seed(seed * 100003 + ri * 1009 + rep)
+            env.rng.seed(seed * 100003 + rk % 100003 * 1009 + rep)
+            env.crn = (seed, rk, rep)                      # CRN table: draws named per episode (TraceEnv._u)
+            env._tg = torch.Generator().manual_seed(seed * 7919 + rk * 31 + rep)   # stochastic-policy sampling
             o, done, u, n, lv_sum = env.reset(run), False, np.zeros(len(RESOURCES)), 0, np.zeros(M)
             # resilience index (as mtd/attacker_env.py): R = mean over the attack horizon (first attack window ..
             # end) of Q(t) = (1 - legitimate requests unavailable at t) x [objective not yet reached]; the
@@ -541,9 +584,11 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
             q = np.array(q_legit) if q_legit else np.ones(1)
             if info["breach"] and t_last is not None and t_att is not None:
                 q[max(0, t_last - t_att):] = 0.0
-            out.append({"scenario": run_scenario(run), "context": env.ctx, "breach": info["breach"],
+            out.append({"run": str(run["run_id"].iloc[0]), "scenario": run_scenario(run), "context": env.ctx,
+                        "breach": info["breach"],
                         "R": float(q.mean()), **dict(zip(RESOURCES, u / n))})
             lvl.append(lv_sum / n)
+    env.crn, env._tg = None, None
     df = pd.DataFrame(out)
     use = {k: float(df[k].mean()) for k in RESOURCES}
     res = {"breach": float(df.breach.mean()), "resource_use": use, "n_episodes": int(len(df)),
@@ -554,7 +599,9 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
                           for c, g in df.groupby("context")},
            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist())),
            # per episode, in a fixed (run, rep) order with common random numbers: for paired comparisons
-           "breach_ep": df.breach.astype(int).tolist()}
+           "breach_ep": df.breach.astype(int).tolist(),
+           # the trajectory (measured run) of each episode: clusters for the trajectory bootstrap (EVAL_CRITERIA §3)
+           "run_ep": df.run.tolist(), "context_ep": df.context.tolist()}
     if budgets is not None:
         res["feasible"] = {k: bool(use[k] <= b + tol) for k, b in zip(RESOURCES, budgets)}
         res["feasible_all"] = all(res["feasible"].values())
@@ -595,13 +642,22 @@ def best_static(env, budgets, reps=4, make=None):
 
 
 def threshold_policy(levels, pt_b, on_after=2):
-    """the deployed rule (mtd/closed_loop.py, latched since 2026-12-17): activate the given levels once the CTI has
-    called `on_after` windows not benign, and keep them on for the rest of the episode"""
+    """the deployed rule, exactly as mtd/closed_loop.py (THR_ON = 2, latched): an alarm window is one whose most
+    probable technique class is an attack AND P(benign) < 0.5; `on_after` alarm windows IN A ROW switch the given
+    levels on for the rest of the episode.  Before 2026-12-17 16:00 the simulator counted any windows (not in a row)
+    with P(benign) < 0.5 only (EXPERIMENT_AUDIT finding 8)."""
+    n_pt = None
+
     def pol(o, env, rng):
+        nonlocal n_pt
+        if n_pt is None:
+            n_pt = len(env.pt)
         if env.t == 0:
-            env._thr_n = 0
-        env._thr_n += int(o[pt_b] < 0.5)
-        return static_policy(levels * int(env._thr_n >= on_after))(o, env, rng)
+            env._thr_run, env._thr_on = 0, False
+        alarm = o[pt_b] < 0.5 and int(np.argmax(o[:n_pt])) != pt_b
+        env._thr_run = env._thr_run + 1 if alarm else 0
+        env._thr_on = env._thr_on or env._thr_run >= on_after
+        return static_policy(levels * int(env._thr_on))(o, env, rng)
     return pol
 
 
@@ -666,6 +722,9 @@ def net_policy(net, greedy):
             if DECODE.endswith("_proj"):
                 lv = project_budget(env, lv)
             return lv
+        g = getattr(env, "_tg", None)
+        if g is not None:                             # seeded per evaluation episode (EXPERIMENT_AUDIT, line 669)
+            return torch.multinomial(torch.softmax(logit, -1), 1, generator=g).squeeze(-1).numpy()
         return torch.distributions.Categorical(logits=logit).sample().numpy()
     return pol
 
@@ -680,9 +739,11 @@ def mean_ci(v):
     return out
 
 
-def paired(a, b, n_boot=5000, seed=0):
+def paired(a, b, n_boot=5000, seed=0, clusters=None):
     """paired comparison of two per-episode breach vectors evaluated with common random numbers (same episode
-    order): mean difference a - b, bootstrap 95 % CI over episodes, discordant pairs and exact McNemar p"""
+    order): mean difference a - b, bootstrap 95 % CI over episodes, discordant pairs and exact McNemar p.
+    clusters (the trajectory of each episode): also the trajectory-cluster bootstrap CI, the primary interval of
+    EVAL_CRITERIA §3 (replays of one trajectory are not independent)."""
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     d = a - b
     rng = np.random.default_rng(seed)
@@ -690,8 +751,23 @@ def paired(a, b, n_boot=5000, seed=0):
     n01, n10 = int(((a == 0) & (b == 1)).sum()), int(((a == 1) & (b == 0)).sum())
     from scipy.stats import binomtest
     p = float(binomtest(min(n01, n10), n01 + n10, 0.5).pvalue) if n01 + n10 else 1.0
-    return {"n": int(len(d)), "mean_diff": float(d.mean()), "ci95": [float(np.percentile(bs, 2.5)),
-            float(np.percentile(bs, 97.5))], "a_only_stopped": n01, "b_only_stopped": n10, "mcnemar_p": p}
+    out = {"n": int(len(d)), "mean_diff": float(d.mean()), "ci95": [float(np.percentile(bs, 2.5)),
+           float(np.percentile(bs, 97.5))], "a_only_stopped": n01, "b_only_stopped": n10, "mcnemar_p": p}
+    if clusters is not None:
+        out.update(cluster_boot(d, clusters, n_boot, seed))
+    return out
+
+
+def cluster_boot(d, clusters, n_boot=5000, seed=0):
+    """bootstrap over clusters (trajectories): resample clusters with replacement, mean of all their episodes"""
+    d = np.asarray(d, dtype=float)
+    keys = sorted(set(clusters))
+    idx = {k: np.flatnonzero(np.asarray(clusters) == k) for k in keys}
+    s = np.array([d[idx[k]].sum() for k in keys]); c = np.array([len(idx[k]) for k in keys])
+    rng = np.random.default_rng(seed)
+    pick = rng.integers(0, len(keys), (n_boot, len(keys)))
+    bs = s[pick].sum(1) / c[pick].sum(1)
+    return {"n_clusters": len(keys), "ci95_cluster": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]}
 
 
 def main():
@@ -750,8 +826,13 @@ def main():
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
                     help="comma-separated run dirs: h = median measured recon time (overrides --rediscover-s)")
+    ap.add_argument("--n-folds", type=int, default=0,
+                    help="cross-fitting (EVAL_CRITERIA §2): split the runs into this many folds per (scenario, context)")
+    ap.add_argument("--fold", type=int, default=0, help="with --n-folds: the fold used as the held-out test set")
+    ap.add_argument("--split-seed", type=int, default=0, help="seed of the train/test (fold) assignment")
+    ap.add_argument("--eval-reps", type=int, default=20, help="held-out evaluation replays per trajectory")
     x = ap.parse_args()
-    torch.set_num_threads(1)                       # small net; leave the other cores to the testbed
+    torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
     pred = pd.read_csv(x.pred)
@@ -787,6 +868,12 @@ def main():
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
     env.reward_kind = x.reward
+    env.eval_reps = x.eval_reps
+    if x.n_folds or x.split_seed:
+        env.train_runs, env.test_runs = split_runs(env.all_runs, seed=x.split_seed, n_folds=x.n_folds, fold=x.fold)
+        env.runs = env.train_runs
+    h_src["split"] = {"n_folds": x.n_folds, "fold": x.fold, "split_seed": x.split_seed, "eval_reps": x.eval_reps,
+                      "crn": "named-draw table (TraceEnv._u)"}
     env.obs_mask = None if x.obs_mask == "none" else x.obs_mask
     env.retries = x.retries
     h_src["obs_mask"] = x.obs_mask
@@ -954,18 +1041,26 @@ def main():
         # training runs), the one with the MEDIAN selection breach (lower median for an even count); its held-out
         # result is the one to report.  The best-on-selection seed is reported alongside.
         key = "val_greedy" if env.val_runs else "train_runs_greedy"
-        cand = sorted((r[key]["breach"], i) for i, r in enumerate(res) if r[key]["feasible_all"])
+        # ties (frequent: few selection episodes) are broken by the lower mean resource use on the selection runs,
+        # then by the seed number; the number of seeds tied with the pick is reported (EXPERIMENT_AUDIT finding 6)
+        cand = sorted((r[key]["breach"], float(np.mean(list(r[key]["resource_use"].values()))), i)
+                      for i, r in enumerate(res) if r[key]["feasible_all"])
         P = rep["ppo"][str(frac)]
-        P["selection"] = {"rule": f"median {key} breach among {key}-feasible seeds", "n_candidates": len(cand)}
+        P["selection"] = {"rule": f"median {key} breach among {key}-feasible seeds; ties: lower mean use, then seed",
+                          "n_candidates": len(cand)}
         if cand:
-            for tag, (_, i_sel) in (("selected_median", cand[(len(cand) - 1) // 2]), ("selected_best", cand[0])):
+            med = cand[(len(cand) - 1) // 2]
+            P["selection"]["n_tied_with_median"] = int(sum(abs(c[0] - med[0]) < 1e-12 for c in cand))
+            P["selection"]["n_tied_with_best"] = int(sum(abs(c[0] - cand[0][0]) < 1e-12 for c in cand))
+            for tag, (_, _, i_sel) in (("selected_median", med), ("selected_best", cand[0])):
                 P[tag] = {"seed": i_sel, "selection_breach": res[i_sel][key]["breach"],
                           "heldout_greedy": res[i_sel]["greedy"]["breach"],
                           "heldout_greedy_feasible": res[i_sel]["greedy"]["feasible_all"],
                           "mean_intensity": res[i_sel]["greedy"]["mean_intensity"],
                           "heldout_eval": {k: v for k, v in res[i_sel]["greedy"].items() if k != "breach_ep"},
                           "policy": f"policy_f{frac}_s{i_sel}.json",
-                          "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"])
+                          "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"],
+                                                   clusters=ref["run_ep"])
                                         for nm, ref in (("best_static", best["static"]),
                                                         ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]))}}
         if x.attacker_levels and cand:
