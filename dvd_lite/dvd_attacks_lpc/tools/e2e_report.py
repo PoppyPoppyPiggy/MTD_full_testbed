@@ -396,7 +396,7 @@ def build(run):
     try:
         sys.path.insert(0, str(Path(__file__).parent))
         from build_dashboard import embedded_fonts
-        doc = embedded_fonts(doc)
+        doc = doc.replace("<style>", "<style>" + embedded_fonts(doc), 1)   # returns the @font-face CSS only
     except Exception as e:  # noqa: BLE001
         print("fonts not embedded:", e)
     return doc

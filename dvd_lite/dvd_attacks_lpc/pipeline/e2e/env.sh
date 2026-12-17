@@ -5,7 +5,7 @@ export L=/home/user/tifs/wt_flow39/dvd_lite/dvd_attacks_lpc
 export E=$L/pipeline/e2e
 export VPY=/home/user/tifs/.venv/bin/python        # scapy, sklearn, pymavlink (testbed steps)
 export GPY=/home/user/tifs/.venv_gpu/bin/python    # torch + CUDA (CTI)
-export TPY=/usr/bin/python3                        # torch CPU (PPO)
+export TPY=/home/user/tifs/.venv_gpu/bin/python    # torch, run on CPU for PPO (CUDA hidden in s07)
 # every output of this run stays under $RUN (tifs/config.py reads TIFS_DATA / TIFS_RESULTS)
 export TIFS_DATA=$RUN/data TIFS_RESULTS=$RUN/results
 export D=$TIFS_DATA R=$TIFS_RESULTS

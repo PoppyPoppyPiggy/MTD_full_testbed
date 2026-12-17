@@ -29,7 +29,7 @@ one() {
   local extra=""
   [ $st = outsider ] && extra="$extra --attacker-standing outsider"
   [ $arm = nocti ] && extra="$extra --obs-mask cti"
-  nice -n 15 env OMP_NUM_THREADS=1 $TPY mtd/multi_mtd_ppo.py --pred $R/flow40_eval_v2/ppo_pred_hier_pooled.csv \
+  nice -n 15 env OMP_NUM_THREADS=1 CUDA_VISIBLE_DEVICES= $TPY mtd/multi_mtd_ppo.py --pred $R/flow40_eval_v2/ppo_pred_hier_pooled.csv \
     --resources $R/mtd_resource_costs_hop_member.json --budgets $B --iters $ITERS --seeds $seeds --val-frac 0.25 \
     --stop-rule first_contact --rediscover-from $D/cti_flows40 --effect $R/mtd_wifi_path/wifi_path_v3_allowdev_3pass.json \
     --scenarios $SUBSET --out $P/$out --timing-model $R/mtd_timing/timing_model.json --decode on_mass --warm-start static \
