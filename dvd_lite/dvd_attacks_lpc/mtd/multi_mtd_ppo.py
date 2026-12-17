@@ -161,6 +161,7 @@ class TraceEnv:
         self.rng = random.Random(seed)
         self.S, self.base, self.U, self.gap, self.h = S, base, U, gap, rediscover_s
         self.stop_rule = "until_end"
+        self.reward_kind = "breach"          # breach: -1 at a breached end; R: the episode's resilience index
         self.pt = sorted(c for c in pred if c.startswith("pt_"))
         self.ps = sorted(c for c in pred if c.startswith("ps_"))
         self.pn = sorted(c for c in pred if c.startswith("pn_"))
@@ -181,6 +182,12 @@ class TraceEnv:
         if m in MOVING and self.h is not None:
             p *= 1 - math.exp(-self.h / period(l))
         return p
+
+    def mean_stop(self, i, j):
+        """mean stop probability of mechanism i at level index j over the techniques of the current kill chain"""
+        if j <= 0:
+            return 0.0
+        return float(np.mean([self.stop_p(MECHS[i], LEVELS[j], t) for t in self.path]))
 
     def mask(self, flight):
         """allowed levels per mechanism: in flight, no Wi-Fi mechanism and no level whose C2 gap, measured in
@@ -258,6 +265,24 @@ class TraceEnv:
                         self.alive[k] = False
         # kill chain: the objective is reached only if every step succeeded
         breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
+        if self.reward_kind == "R":
+            # reward = the resilience index R of the episode (same definition as evaluate()), paid at the end:
+            # mean over the attack horizon of Q(t) = (1 - legit unavailable) x [objective not yet reached]
+            if self.t == 1:
+                self._q, self._t_att, self._t_last = [], None, None
+            if tech != "benign" and self._t_att is None:
+                self._t_att = self.t
+            if self._t_last is None and k == len(self.path) - 1:
+                self._t_last = self.t
+            if self._t_att is not None:
+                self._q.append(1.0 - min(1.0, float(use[RESOURCES.index("legit_unavail")])))
+            rew = 0.0
+            if done:
+                q = np.array(self._q) if self._q else np.ones(1)
+                if breach and self._t_last is not None and self._t_att is not None:
+                    q[max(0, self._t_last - self._t_att):] = 0.0
+                rew = float(q.mean())
+            return (None if done else self._obs()), rew, use, done, {"breach": breach}
         return (None if done else self._obs()), -breach, use, done, {"breach": breach}
 
 
@@ -284,7 +309,7 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
 
 
 def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, warm=None, warm_bias=3.0,
-          use_price=0.0):
+          use_price=0.0, dual_det_every=0):
     """Returns the net, the per-iteration history and the shadow prices averaged over the last `avg_last`
     iterations (the last iterate of a dual ascent oscillates).  warm: level indices per mechanism (the best
     budget-feasible static vector); the policy head's bias then starts at +warm_bias on those levels, so the
@@ -332,8 +357,26 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, av
         adv_r, ret_r = gae(R, V, D)
         adv_c, ret_c = gae(C, VC, D)
         use = np.mean(use_ep, 0)
+        if dual_det_every and it % dual_det_every == 0:
+            # constraint on the DEPLOYED (decoded, deterministic) policy: measure its use on training episodes
+            # and let the dual ascent see the larger of the two uses (2026-12-17)
+            st = env.rng.getstate()
+            pol = net_policy(net, True)
+            ud = []
+            for _ in range(eps_per_iter):
+                o, done, us, nn_ = env.reset(), False, np.zeros(K), 0
+                while not done:
+                    o, _, u_, done, _ = env.step(pol(o, env, None))
+                    us += u_; nn_ += 1
+                ud.append(us / nn_)
+            env.rng.setstate(st)
+            use_det = np.mean(ud, 0)
+        if dual_det_every:
+            use_dual = np.maximum(use, use_det)
+        else:
+            use_dual = use
         # dual ascent; the step does not depend on the budget, so shadow prices are comparable across budgets
-        lam = np.maximum(0.0, lam + eta * (use - budgets))
+        lam = np.maximum(0.0, lam + eta * (use_dual - budgets))
         lam_hist.append(lam.copy())
         lam_eff = lam + use_price
         adv = (adv_r - (adv_c * lam_eff).sum(1)) / (1.0 + lam_eff.sum())
@@ -352,6 +395,7 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, av
                 nn.utils.clip_grad_norm_(net.parameters(), 0.5)
                 opt.step()
         hist.append({"it": it, "breach": float(np.mean(br)), **{f"use_{k}": float(x) for k, x in zip(RESOURCES, use)},
+                     **({f"use_det_{k}": float(x) for k, x in zip(RESOURCES, use_det)} if dual_det_every else {}),
                      **{f"lambda_{k}": float(x) for k, x in zip(RESOURCES, lam)}})
     return net, hist, np.mean(lam_hist[-avg_last:], 0)
 
@@ -468,6 +512,35 @@ def decode_levels(probs, rule):
     return np.where(on, 1 + probs[:, 1:].argmax(-1), 0)
 
 
+def project_budget(env, lv):
+    """Deploy-time budget projection (2026-12-17): while the decoded action's use exceeds the budget of some
+    resource, lower one mechanism by one level - the one with the smallest loss of mean stop probability per unit of
+    that resource saved.  Per-window use <= budget implies time-averaged use <= budget (the budget's quantity)."""
+    B = getattr(env, "budgets", None)
+    if B is None:
+        return lv
+    lv = np.array(lv)
+    for _ in range(M * L):
+        use = env.U[env.ctx][np.arange(M), lv].sum(0) / env.scale
+        over = np.flatnonzero(use > B + 1e-9)
+        if not len(over):
+            break
+        k = over[np.argmax(use[over] - B[over])]
+        best, arg = None, None
+        for i in np.flatnonzero(lv > 0):
+            save = (env.U[env.ctx][i, lv[i], k] - env.U[env.ctx][i, lv[i] - 1, k]) / env.scale[k]
+            if save <= 1e-12:
+                continue
+            loss = env.mean_stop(i, lv[i]) - (env.mean_stop(i, lv[i] - 1) if lv[i] > 1 else 0.0)
+            ratio = loss / save
+            if best is None or ratio < best:
+                best, arg = ratio, i
+        if arg is None:
+            break
+        lv[arg] -= 1
+    return lv
+
+
 def net_policy(net, greedy):
     """greedy: deterministic decoding per mechanism (DECODE; what the closed loop deploys); else sample the learned
     distribution (the randomised policy the Lagrangian optimises: its constraint guarantee holds in expectation only)"""
@@ -476,7 +549,10 @@ def net_policy(net, greedy):
             logit = net(torch.as_tensor(o))[0]
         logit = logit.masked_fill(~torch.as_tensor(env._mk), -1e9)
         if greedy:
-            return decode_levels(torch.softmax(logit, -1).numpy(), DECODE)
+            lv = decode_levels(torch.softmax(logit, -1).numpy(), DECODE.replace("_proj", ""))
+            if DECODE.endswith("_proj"):
+                lv = project_budget(env, lv)
+            return lv
         return torch.distributions.Categorical(logits=logit).sample().numpy()
     return pol
 
@@ -518,7 +594,12 @@ def main():
     ap.add_argument("--static-check", default="",
                     help="evaluate static vectors 'mech=level,...;...' and/or 'search' (wider static search), then exit")
     ap.add_argument("--static-samples", type=int, default=400)
-    ap.add_argument("--decode", default="argmax", choices=["argmax", "on_mass"],
+    ap.add_argument("--reward", default="breach", choices=["breach", "R"],
+                    help="breach: -1 at a breached end; R: the episode's resilience index (legit availability x not "
+                         "reached), so wasted legit availability costs reward")
+    ap.add_argument("--dual-det-every", type=int, default=0,
+                    help="every N iterations measure the decoded policy's use; dual ascent on max(stochastic, decoded)")
+    ap.add_argument("--decode", default="argmax", choices=["argmax", "on_mass", "on_mass_proj"],
                     help="deterministic decoding of the deployed policy (see decode_levels)")
     ap.add_argument("--warm-start", default="none", choices=["none", "static"],
                     help="start PPO from the best budget-feasible static vector (policy-head bias)")
@@ -573,6 +654,7 @@ def main():
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
+    env.reward_kind = x.reward
     global DECODE
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
@@ -602,6 +684,7 @@ def main():
                         "stop_prob": {f"{m}@{l}|{t}": v for (m, l, t), v in S.items()}, "achieve_no_mtd": base},
            "rediscover_s": x.rediscover_s, "attacker_model": h_src, "levels": LEVELS, "resources": RESOURCES,
            "decode": x.decode, "warm_start": x.warm_start, "stop_rule": x.stop_rule, "use_price": x.use_price,
+           "reward": x.reward, "dual_det_every": x.dual_det_every,
            "runs": {"train": [str(g["run_id"].iloc[0]) for g in env.train_runs],
                     "test": [str(g["run_id"].iloc[0]) for g in env.test_runs],
                     "val": [str(g["run_id"].iloc[0]) for g in env.val_runs],
@@ -669,6 +752,7 @@ def main():
     rep["ppo"] = {}
     for frac in [float(v) for v in x.budgets.split(",")]:
         B = np.full(len(RESOURCES), frac)
+        env.budgets = B                       # used only by the on_mass_proj decoding of the PPO policy
         lv_s, _ = best_static(env, B)
         best = {"levels": dict(zip(MECHS, np.array(LEVELS)[lv_s].tolist()))}
         best["static"] = evaluate(env, static_policy(lv_s), budgets=B)
@@ -682,7 +766,8 @@ def main():
         for s in range(x.seeds):
             env.rng.seed(s)
             net, hist, lam = train(env, B, iters=x.iters, seed=s,
-                                   warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price)
+                                   warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price,
+                                   dual_det_every=x.dual_det_every)
             ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
                   "greedy": evaluate(env, net_policy(net, True), budgets=B),
                   "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),

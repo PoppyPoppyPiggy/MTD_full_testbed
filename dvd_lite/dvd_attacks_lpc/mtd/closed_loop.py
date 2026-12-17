@@ -205,6 +205,8 @@ def run(a):
     mask = level_mask(bool(flight), report)
     decode = (json.loads(report.read_text()).get("decode", "argmax") if report.exists() else "argmax")
     meta["ppo_decode"] = decode if a.policy == "ppo" else None
+    if a.policy == "ppo" and decode not in ("argmax", "on_mass"):
+        raise SystemExit(f"decode {decode} is not implemented in the closed loop yet")
     meta["level_mask"] = {m: [l for j, l in enumerate(LEVELS) if mask[i, j]] for i, m in enumerate(MECHS)}
     # the level vector static_all and threshold switch on: every mechanism at 1.0 (default), or a budget-feasible
     # vector from the simulator ("mech=level,..." via --on-levels); levels the drone may not afford are dropped
