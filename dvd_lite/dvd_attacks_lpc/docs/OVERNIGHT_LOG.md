@@ -97,3 +97,23 @@ Owner 06:05Z: compare no MTD / ordinary MTD policy / PPO / CTI + PPO per attacke
 - Moved: bus_backup_*, mtd_old, modules/attacks_wiki_backup(2), modules/attacks/*.bak, eval_results, figures, runs, wandb, checkpoints, evaluation_results_L4.json, cti/_superseded, six one-off tools (evaluatoe_attack_success, calculate_des_score, summarize_v10fix, verify_v11, attack_codes_refactor, debug_scan_inputs), and the v05-v10 era scripts, checkpoints, results and figures in mtd/.
 - Not moved: every file the running/queued experiments launch or import (mtd/multi_mtd_ppo.py, closed_loop.py, attacker_env.py, mtd_internal/, tifs/, cti/live_cti_hier.py and its imports, tools dashboard/live files, pipeline/), old mtd files still imported by kept tools/ml/ew, and tools/dashboard_template.html (queue scripts q446/q451 `git add` it). Renames of active code are listed as planned in REPO_MAP.md.
 - Tests 67/67 before and after; import smoke of the live modules unchanged.
+
+## 2026-12-17 17:52 - 12-18 07:30 Full e2e run e2e_20261217 (trimmed plan, EVAL_CRITERIA §11)
+Superseded queue items: the q454 attacker-levels grid was held (its comparison now runs inside the e2e PPO grid,
+`--attacker-levels`); q448/q450/q459 were stopped for the e2e rerun.
+Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
+- timing_fit fits on the earlier closed-loop directory (the e2e closed loop runs after PPO); h comes from
+  `--rediscover-from` the staged CTI flows.
+- §11.6 tool_error rows with a socket refusal / no route under an active MTD count as blocked (66dacd0).
+- §11.7 flight_termination effect rows from the wired in-flight matrix (Wi-Fi harness: vehicle disarmed) (97499e2).
+- PPO 23:53 restarted at 28 parallel (was 22); the 22 surviving workers of the first start were killed.
+- 00:30 A3 best response picked a flow with no held-out run in the fold (3-run F flows) -> KeyError in 4 jobs; A3 now
+  chooses among the scenarios the fold holds out (1bc01e1). Finished reports kept (same choice there).
+- 04:26 PPO grid 1 done but PPO worse than the best static vector by +0.17-0.22 breach: resource scale bug (legit_unavail
+  > 0 only at web_port_hop 0.75 -> scale 1e-9, lambda 1.35e7). Scale = largest measured use per mechanism (5c63ce3,
+  §11.8). Closed loop stopped, MTD reverted; grid 1 and the 7 policy-dependent closed-loop runs in `_superseded/*scale_bug*`;
+  the 2 finished none-arm runs kept. Closed loop skips the PPO arm when no seed is feasible (9c36db8).
+- 05:00-06:48 the n = 1 member hop cost (1 failed probe of 50) re-measured 5 times: did not replicate (0 in 5/5).
+  Hop legit_unavail = mean of 6 (e31b9bb, §11.9). PPO grid 2 (40/130 done) set aside in `_superseded/ppo_n1_costs_*`;
+  grid 3 started 06:48. On that restart the grid-2 xargs session survived (56 workers) and was killed at once; no
+  grid-2 report reached the new results/ppo.
