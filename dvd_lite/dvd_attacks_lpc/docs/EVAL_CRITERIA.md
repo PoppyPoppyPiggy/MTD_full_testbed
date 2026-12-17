@@ -270,3 +270,8 @@ multi_mtd_ppo.py에 넣은 것 (EXPERIMENT_AUDIT 결함 1, 2, 4, 6, 8):
 ### 11.5 폐루프
 - 정책 4개(MTD 없음, 최선 고정, 최선 임계값, PPO) × 시나리오 4개 × 3회 = 48 run.
 - 시나리오: SC2, SC4, SC6, SC7. 대표 흐름 중 비행체를 잃는 목표(flight_termination: SC3, F13)와 링크를 끊는 목표(link_flood: SC5, F02)는 비행 폐루프에서 뺀다(다음 run의 비행이 성립하지 않음). 남은 것 중 이전 폐루프와 같은 4개를 써서 비교할 수 있게 한다.
+
+### 11.6 효과 행의 tool_error 규칙 고침 (2026-12-17 17:10 KST, 본 실행 전, 시험 실행에서 발견)
+- 오전에 tool_error 행을 전부 빼도록 바꿨는데(§4 규칙 3), 기존 파일의 tool_error 48행(유선 r5 38, Wi-Fi v3 10)을 열어 보니 전부 MTD가 켜진 칸에서 난 소켓 오류였다: ip_shuffle·mav_port_hop에서 "Connection refused", wifi_psk_rot에서 "No route to host". 공격자가 알던 포트·주소·키가 바뀌어 접속이 거절된 것이므로 메커니즘의 효과다. 다 빼면 가장 잘 막는 칸의 증거만 사라져 효과를 낮게 잡는다.
+- 새 규칙(mtd/multi_mtd_ppo.py effect_row_use): MTD가 켜진 칸의 tool_error 중 오류가 소켓 거절·경로 없음·네트워크 도달 불가·연결 시간 초과이면 "막힘"(달성 안 됨)으로 쓴다. 그 밖의 tool_error와, MTD 없음 칸의 소켓 오류는 뺀다(도구나 환경 문제).
+- 이 규칙으로 기존 두 파일의 tool_error 48행은 모두 "막힘"으로 들어가고, 빠지는 행은 없다. 보고서에는 상태별 행 수(ok / attack_timeout / 막힘으로 쓴 tool_error / 뺀 행)를 표로 남긴다.

@@ -54,6 +54,7 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -108,13 +109,37 @@ def load_resources(path):
     return U, gap, measured_in
 
 
+# socket errors that mean "the target the attacker knew is gone": under an active mechanism this is the
+# mechanism's effect (moved port -> refused, moved address / rotated key -> no route), not a broken tool
+NET_BLOCK = re.compile(r"Connection refused|No route to host|Network is unreachable|Errno 11[013]\b|\(11[013],|"
+                       r"\(101,|Connection timed out", re.I)
+
+
+def effect_row_use(r):
+    """'use' | 'blocked' | 'drop' for one effect row (EVAL_CRITERIA §4 rule 3, as amended 2026-12-17 §11.6).
+    env errors never ran -> drop.  tool_error whose error is a socket refusal / no-route under an active
+    mechanism -> blocked (the technique did not achieve because the mechanism moved its target).  Any other
+    tool_error, and a socket error under no MTD, says nothing about the mechanism -> drop."""
+    if r.get("superseded") or r.get("achieved") is None:
+        return "drop"
+    st = r.get("status", "ok")
+    if st in ("ok", "attack_timeout"):
+        return "use"
+    if st == "tool_error" and r.get("mech") != "none":
+        lg = r.get("attacker_log") if isinstance(r.get("attacker_log"), dict) else {}
+        if NET_BLOCK.search(str(lg.get("error", ""))) or NET_BLOCK.search(str(r.get("err") or "")):
+            return "blocked"
+    return "drop"
+
+
 def load_effect(path):
-    # env errors never ran; a tool_error row (the attack tool itself failed) says nothing about the mechanism and was
-    # counted as 'stopped' before 2026-12-17 (EXPERIMENT_AUDIT finding 4): only ok / attack_timeout rows are used
-    # (EVAL_CRITERIA §4 rule 3, same as the dashboard)
-    rows = [r for r in json.loads(Path(path).read_text())["rows"]
-            if not r.get("superseded") and r.get("achieved") is not None
-            and r.get("status", "ok") in ("ok", "attack_timeout")]
+    rows = []
+    for r in json.loads(Path(path).read_text())["rows"]:
+        u = effect_row_use(r)
+        if u == "blocked":
+            r = {**r, "achieved": False}
+        if u != "drop":
+            rows.append(r)
     df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
     S = {}
