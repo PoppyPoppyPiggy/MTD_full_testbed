@@ -91,3 +91,9 @@ Owner 06:05Z: compare no MTD / ordinary MTD policy / PPO / CTI + PPO per attacke
 - **Metrics**: flight breach (main), ground breach, resource use vs budget, legit GCS unavailability, R; Wilson 95 % CI; paired exact McNemar (CRN episodes) arm (3) vs (2), (4) vs (2), and (4) vs (3) = the CTI effect; A3 comparisons are unpaired when arms pick different scenarios.
 - **Budget** 0.5 main; 0.25 and 1.0 sensitivity. Simulator with `--move-model slot`, price 0.05, first_contact, same files as v3c. Output `results/attacker_levels_v1/{standing}/{cti_ppo|ppo_nocti}/b{B}` (q454, starts after v3c wave 2).
 - Then a closed-loop check (n >= 3 per cell): L1, member and outsider, arms (1) (2) (4).
+
+## 15:41 Repo cleanup
+- Moved 122 old items (58 directories, 64 files; 1065 tracked files) with `git mv` into `archive/<original path>`. Nothing was deleted. List and reasons: `archive/README.md`; map of what is kept: `docs/REPO_MAP.md`.
+- Moved: bus_backup_*, mtd_old, modules/attacks_wiki_backup(2), modules/attacks/*.bak, eval_results, figures, runs, wandb, checkpoints, evaluation_results_L4.json, cti/_superseded, six one-off tools (evaluatoe_attack_success, calculate_des_score, summarize_v10fix, verify_v11, attack_codes_refactor, debug_scan_inputs), and the v05-v10 era scripts, checkpoints, results and figures in mtd/.
+- Not moved: every file the running/queued experiments launch or import (mtd/multi_mtd_ppo.py, closed_loop.py, attacker_env.py, mtd_internal/, tifs/, cti/live_cti_hier.py and its imports, tools dashboard/live files, pipeline/), old mtd files still imported by kept tools/ml/ew, and tools/dashboard_template.html (queue scripts q446/q451 `git add` it). Renames of active code are listed as planned in REPO_MAP.md.
+- Tests 67/67 before and after; import smoke of the live modules unchanged.
