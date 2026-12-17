@@ -149,10 +149,10 @@ def sec_budget():
         rows = [[r["budget"], E(r["policy"]), E(r["scenario"]), E(r["reached"]), _f(r["R"], 2),
                  _f(r["use_legit_unavail"], 2), _f(r["use_cc_cpu_s"])] for r in csv.DictReader(open(p))]
         out += ("<h3>Flight closed loop, rep 97-100 (Wi-Fi member attacker, n = 1 per cell)"
-                "<span class='tag'>exploratory</span></h3><p class='n'>The budget-0.5 PPO (seed 6) was chosen by the "
-                "pre-registered rule but deployed with argmax decoding, later found to drop port hopping; the "
-                "kill-chain recon also never finds a hopped port (top-ports scan). Re-run with the v3 policy and a "
-                "full-scan attacker is queued.</p>"
+                "<span class='tag'>defended arms invalid</span></h3><p class='n'>Attacker artefacts: under ip_shuffle "
+                "the attacker took the moving alias by scan order although, allow-listed, it keeps reaching the "
+                "published address; port hopping won only because the top-ports recon never finds a hopped port. "
+                "The undefended arm stays valid. Re-run with the corrected attacker and the v3b policies follows.</p>"
                 + _table(["budget", "policy", "scenario", "objective reached", "R", "legit loss", "CC CPU s/s"], rows, 3))
     return out
 
@@ -184,11 +184,21 @@ def sec_hop():
 
 
 def sec_v3():
-    base = RES / "budget_sweep_v3"
+    out = ""
+    for base, atts, title, tag in (
+            (RES / "budget_sweep_v3b", ("member", "member_obs1", "member_obs5", "member_obs10", "outsider"),
+             "PPO sweep v3b - member attacker standing", "pre-registered, primary = flight"),
+            (RES / "budget_sweep_v3", ("fullscan", "topports"),
+             "PPO sweep v3 - ip_shuffle timed against an allow-listed member", "invalid (attacker artefact)")):
+        out += _sweep_table(base, atts, title, tag)
+    return out
+
+
+def _sweep_table(base, atts, title, tag):
     if not base.exists():
         return ""
     rows = []
-    for att in ("fullscan", "topports"):
+    for att in atts:
         for var in sorted(p.name for p in (base / att).glob("*")) if (base / att).exists() else []:
             run = []
             for b in ("0.25", "0.5", "0.75", "1.0"):
@@ -204,14 +214,17 @@ def sec_v3():
                 st = r["baselines"][f"best_feasible_static_f{frac}"]
                 use = (h.get("resource_use") or {}).get("legit_unavail")
                 vec = ", ".join(f"{k} {v}" for k, v in st.get("levels", {}).items() if v) or "none"
-                rows.append([E(att), E(var), b, f"seed {s.get('seed')}" if s else "no feasible seed", _f(h.get("breach")),
-                             _f(h.get("R")), _f(use), f"{_f(st['static'].get('breach'))} / {_f(st['static'].get('R'))} ({E(vec)})"])
+                fl = lambda e: (e.get("by_context") or {}).get("flight", {})  # noqa: E731
+                rows.append([E(att), E(var), b, f"seed {s.get('seed')}" if s else "no feasible seed",
+                             _f(fl(h).get("breach")), _f(h.get("breach")), _f(h.get("R")), _f(use),
+                             f"{_f(fl(st['static']).get('breach'))} / {_f(st['static'].get('breach'))} ({E(vec)})"])
             if run:
-                rows.append([E(att), E(var), "-", "training, seeds done: " + E(", ".join(run)), "", "", "", ""])
-    return ("<h3>PPO sweep v3 - corrected simulator (timing model, member hop costs)<span class='tag'>pre-registered</span>"
-            "</h3><p class='n'>Primary: full-scan attacker, price 0.05. on_mass decoding, warm start, median-validation "
-            "seed. Held-out episodes.</p>"
-            + _table(["attacker", "variant", "budget", "selected", "breach", "R", "legit loss", "best static breach / R (vector)"], rows, 4))
+                rows.append([E(att), E(var), "-", "training, seeds done: " + E(", ".join(run)), "", "", "", "", ""])
+    return (f"<h3>{E(title)}<span class='tag'>{E(tag)}</span></h3><p class='n'>Timing model, member hop costs, "
+            "full-scan recon, price 0.05 unless named; on_mass decoding, warm start, median-validation seed; held-out "
+            "episodes (120 flight, 40 ground; Wi-Fi mechanisms masked in flight).</p>"
+            + _table(["attacker", "variant", "budget", "selected", "PPO breach flight", "PPO breach all", "R", "legit loss",
+                      "best static breach flight / all (vector)"], rows, 4))
 
 
 def sec_log(n=None):
