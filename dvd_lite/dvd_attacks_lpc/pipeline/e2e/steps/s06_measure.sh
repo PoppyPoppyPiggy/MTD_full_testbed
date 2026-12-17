@@ -13,7 +13,8 @@ if [ "$SMOKE" = 1 ]; then
 else
   RES="--window 60 --levels 0.5,0.75,1.0"
   HOP="--levels 0.5,0.75,1.0 --window 150"
-  WMECH=""; WTECH=recon_scan,mavlink_fingerprint,param_extract,mission_extract,mode_inject,battery_spoof,cc_bruteforce; PASSES=3
+  # trimmed plan §11.3: all 10 techniques of the subset, 2 new passes + the earlier v3 pass (7 techniques)
+  WMECH=""; WTECH=recon_scan,mavlink_fingerprint,param_extract,mission_extract,mode_inject,battery_spoof,cc_bruteforce,waypoint_inject,flight_termination,link_flood; PASSES=2
   RECON="--n-v1 5 --n-v2 10"; TIM="--n 6"; OBS="1.0:600,0.75:300,0.5:300"
 fi
 case $1 in
@@ -34,6 +35,7 @@ case $1 in
                   $WMECH --techs $WTECH --tag _pass$k
                 touch $R/mtd_wifi_path/wifi_path_v3_allowdev_pass$k.done
               done
+              [ "$SMOKE" = 1 ] || F=(/home/user/tifs/results/mtd_wifi_path/wifi_path_v3_allowdev.json "${F[@]}")
               $VPY $E/merge_rows.py $R/mtd_wifi_path/wifi_path_v3_allowdev_3pass.json "${F[@]}" ;;
   recon)      v3; nice -n 5 $GPY measure_recon_versions.py $RECON --out $R/recon_versions ;;
   timing)     v3; nice -n 5 $VPY measure_timing.py $TIM --out $R/mtd_timing/timing_recon2.json ;;

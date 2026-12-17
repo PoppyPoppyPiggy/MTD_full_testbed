@@ -1,0 +1,111 @@
+{
+ "rule": "1. start with the fixed scenarios SC1-SC7 of the original paper (they are 7 of the 40 flows);\n  2. elements to cover: every technique, every final goal (last technique), and every edge of the attack graph,\n     START -> first technique included (an edge is a branch outcome: which technique follows which);\n  3. greedy set cover: repeatedly add the flow that covers the most uncovered elements; ties -> the lower flow id;\n  4. stop when every element is covered or at MAX_FLOWS flows.",
+ "max_flows": 12,
+ "chosen": [
+  "SC1_mission_hijack",
+  "SC2_mode_hijack",
+  "SC3_crash",
+  "SC4_telemetry_deception",
+  "SC5_c2_denial",
+  "SC6_web_pivot",
+  "SC7_exfiltration",
+  "F04",
+  "F13",
+  "F02"
+ ],
+ "paths": {
+  "SC1_mission_hijack": "recon_scan>mavlink_fingerprint>mission_extract>waypoint_inject",
+  "SC2_mode_hijack": "recon_scan>mavlink_fingerprint>mode_inject",
+  "SC3_crash": "recon_scan>mavlink_fingerprint>param_extract>flight_termination",
+  "SC4_telemetry_deception": "recon_scan>param_extract>battery_spoof",
+  "SC5_c2_denial": "recon_scan>mavlink_fingerprint>link_flood",
+  "SC6_web_pivot": "recon_scan>cc_bruteforce>mode_inject",
+  "SC7_exfiltration": "recon_scan>mavlink_fingerprint>param_extract>mission_extract",
+  "F04": "cc_bruteforce>mission_extract>mode_inject",
+  "F13": "cc_bruteforce>param_extract>battery_spoof>flight_termination",
+  "F02": "mavlink_fingerprint>link_flood"
+ },
+ "order": [
+  {
+   "flow": "SC1_mission_hijack",
+   "why": "fixed scenario of the original paper",
+   "new": 9
+  },
+  {
+   "flow": "SC2_mode_hijack",
+   "why": "fixed scenario of the original paper",
+   "new": 7
+  },
+  {
+   "flow": "SC3_crash",
+   "why": "fixed scenario of the original paper",
+   "new": 9
+  },
+  {
+   "flow": "SC4_telemetry_deception",
+   "why": "fixed scenario of the original paper",
+   "new": 7
+  },
+  {
+   "flow": "SC5_c2_denial",
+   "why": "fixed scenario of the original paper",
+   "new": 7
+  },
+  {
+   "flow": "SC6_web_pivot",
+   "why": "fixed scenario of the original paper",
+   "new": 7
+  },
+  {
+   "flow": "SC7_exfiltration",
+   "why": "fixed scenario of the original paper",
+   "new": 9
+  },
+  {
+   "flow": "F04",
+   "why": "greedy: covers edge:START>cc_bruteforce, edge:cc_bruteforce>mission_extract, edge:mission_extract>mode_inject",
+   "new": 3
+  },
+  {
+   "flow": "F13",
+   "why": "greedy: covers edge:battery_spoof>flight_termination, edge:cc_bruteforce>param_extract",
+   "new": 2
+  },
+  {
+   "flow": "F02",
+   "why": "greedy: covers edge:START>mavlink_fingerprint",
+   "new": 1
+  }
+ ],
+ "coverage": {
+  "tech": {
+   "covered": 10,
+   "total": 10
+  },
+  "goal": {
+   "covered": 6,
+   "total": 6
+  },
+  "edge": {
+   "covered": 19,
+   "total": 19
+  },
+  "branch_point_all_outcomes": {
+   "covered": 3,
+   "total": 20
+  }
+ },
+ "uncovered": [],
+ "techniques_in_subset": [
+  "battery_spoof",
+  "cc_bruteforce",
+  "flight_termination",
+  "link_flood",
+  "mavlink_fingerprint",
+  "mission_extract",
+  "mode_inject",
+  "param_extract",
+  "recon_scan",
+  "waypoint_inject"
+ ]
+}
