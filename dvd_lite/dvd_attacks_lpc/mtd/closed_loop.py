@@ -168,7 +168,9 @@ def run(a):
             wa.leave()
             raise SystemExit("wifi attacker could not join")
         wifi = {"endpoints": wa.endpoints(),
-                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}"}
+                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}" +
+                             (f" -e ATT_SCAN=full -e ATT_SCAN_HOST={CC_WIFI_IP}" if a.attacker_full_scan else "")}
+        meta["attacker_full_scan"] = bool(a.attacker_full_scan)
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True)
     mm.revert_all()
     if a.cti == "hier":                  # 40-flow hierarchical TCN (cti/live_cti_hier.py); needs torch (.venv_gpu)
@@ -323,6 +325,8 @@ def main():
     ap.add_argument("--scenario", required=True, choices=list(SCENARIOS))
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
     ap.add_argument("--policy", default="ppo", choices=["ppo", "none", "static_all", "static_network", "threshold"])
+    ap.add_argument("--attacker-full-scan", action="store_true",
+                    help="Wi-Fi attacker's recon also sweeps all TCP ports of the CC (finds a hopped MAVLink port)")
     ap.add_argument("--on-levels", default="",
                     help="'mech=level,...': the vector static_all / threshold switch on (default: every mechanism 1.0)")
     ap.add_argument("--model", default=str(CTI_EVAL_DIR / "cti_model.pkl"))

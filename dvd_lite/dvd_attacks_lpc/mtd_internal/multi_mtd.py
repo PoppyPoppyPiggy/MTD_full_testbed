@@ -72,6 +72,7 @@ class MultiMTD:
         self.cc_dev = None
         self._hop_prev: Dict[str, float] = {}
         self._slot_next: Dict[str, float] = {}
+        self._last_move: Dict[str, float] = {}
         self._chains()
 
     # ------------------------------------------------------------------ plumbing
@@ -284,10 +285,17 @@ class MultiMTD:
                     if not on or abs(ai - self.active[mech]) >= 0.1:
                         if self._apply(mech, ai)["what"] == "refused":
                             continue
-                elif not on or now >= self.next_move.get(mech, 0):
-                    if self._apply(mech, ai)["what"] == "refused":
-                        continue
-                    self.next_move[mech] = self._slot_next.pop(mech, now + period(ai))
+                else:
+                    # 2026-12-17: a changed intensity takes effect from the last move (before, the next move stayed
+                    # one period of the OLD level away: raising ip_shuffle from 0.5 to 1.0 kept a 120 s wait)
+                    if on and abs(ai - self.active[mech]) >= 0.1 and mech in self._last_move and \
+                            not (HOP_SCHEDULE and mech in ("mav_port_hop", "web_port_hop")):
+                        self.next_move[mech] = min(self.next_move.get(mech, 0), self._last_move[mech] + period(ai))
+                    if not on or now >= self.next_move.get(mech, 0):
+                        if self._apply(mech, ai)["what"] == "refused":
+                            continue
+                        self._last_move[mech] = now
+                        self.next_move[mech] = self._slot_next.pop(mech, now + period(ai))
                 self.active[mech] = ai
             elif on:
                 self._revert(mech)

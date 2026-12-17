@@ -4,6 +4,7 @@ Previously duplicated across collect_dvd_dataset.py, collect_campaigns.py and dv
 now import from here.  (mtd_internal/measure_internal_mtd.py is a first-round script and keeps its own copies.)
 """
 import json
+import os
 import signal
 import subprocess
 import time
@@ -169,9 +170,26 @@ def learned_endpoints(log: Dict, known: Dict) -> Dict:
             continue
         if MAV_PORT in ports:
             known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"
+        elif ATTACKER_PORT_RULE:
+            moved = unknown_mav_port(ports)
+            if moved:
+                known["ATT_ROUTER"] = f"tcp:{host}:{moved}"
         if WEB_PORT in ports:
             known["ATT_WEB"] = f"http://{host}:{WEB_PORT}/login"
     return known
+
+
+# 2026-12-17: the kill-chain attacker takes an unknown open high port of the CC as the moved MAVLink endpoint (the
+# rule the timing-race attacker, measure_timing.learn, already used).  Before this the kill-chain attacker could not
+# find MAVLink on a hopped port at all, so port hopping switched on before the recon defeated it whatever the period.
+# On by default from this date; TIFS_WEAK_PORT_LEARNING=1 restores the old attacker for comparisons.
+KNOWN_SERVICES = {22, 554, 3000, 5762, 5763, 8000, 8554, 5770}
+ATTACKER_PORT_RULE = os.environ.get("TIFS_WEAK_PORT_LEARNING") != "1"
+
+
+def unknown_mav_port(ports):
+    cand = sorted(p for p in ports if p not in KNOWN_SERVICES and p != MAV_PORT and p >= 1024)
+    return cand[0] if cand else None
 
 
 def env_flags(known: Dict) -> str:

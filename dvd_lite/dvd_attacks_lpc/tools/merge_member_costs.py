@@ -17,7 +17,24 @@ base, member, out = (Path(p) for p in sys.argv[1:4])
 B = json.loads(base.read_text())
 N = json.loads(member.read_text())
 hop = {"mav_port_hop", "web_port_hop"}
-new = [dict(r, legit_unavail=r["legit_unavail_member"]) for r in N["rows"] if r["mech"] in hop and "legit_unavail_member" in r]
+# CPU is re-based: the re-measurement ran while the host was loaded (its own no-MTD reference was ~2x the base
+# file's), so each new row keeps its difference to its own reference, added to the base file's reference
+def ref(rows, ctx, k):
+    v = [r[k] for r in rows if r["mech"] == "none" and r.get("context") == ctx and r.get(k) is not None]
+    return sum(v) / len(v) if v else None
+
+
+new = []
+for r in N["rows"]:
+    if r["mech"] not in hop or "legit_unavail_member" not in r:
+        continue
+    q = dict(r, legit_unavail=r["legit_unavail_member"])
+    for k in ("cc_cpu_s", "fc_cpu_s"):
+        rn, rb = ref(N["rows"], r.get("context"), k), ref(B["rows"], r.get("context"), k)
+        if r.get(k) is not None and rn is not None and rb is not None:
+            q[k + "_raw"] = r[k]
+            q[k] = rb + (r[k] - rn)
+    new.append(q)
 replaced = {(r["mech"], float(r["level"]), r.get("context")) for r in new}
 rows = [r for r in B["rows"] if (r["mech"], float(r["level"]), r.get("context")) not in replaced] + new
 res = dict(B, rows=rows, member_sync={"source": str(member), "replaced": sorted(map(list, replaced)),

@@ -66,7 +66,9 @@ def recon_scan(a, dur, rate):
             ["nmap", "-n", "-sS", "-sV", "--version-light", "-T4", "-p", "22,554,3000,5760,5762,5763,8000",
              "-oG", "-", hosts]]
     if os.environ.get("ATT_SCAN") == "full":
-        cmds.append(["nmap", "-n", "-sS", "-T5", "--min-rate", "5000", "-p", "1-65535", "-oG", "-", "10.13.0.3"])
+        # ATT_SCAN_HOST (2026-12-17): the CC address on the attacker's segment (Wi-Fi attacker: 192.168.13.1)
+        cmds.append(["nmap", "-n", "-sS", "-T5", "--min-rate", "5000", "-p", "1-65535", "-oG", "-",
+                     os.environ.get("ATT_SCAN_HOST", "10.13.0.3")])
     open_ports = {}
     for i, cmd in enumerate(cmds):
         if i == 1:

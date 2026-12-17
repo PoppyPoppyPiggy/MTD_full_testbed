@@ -19,6 +19,7 @@ from .probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
 from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, sh, state_changed  # noqa
+from .testbed import ATTACKER_PORT_RULE, unknown_mav_port  # noqa: E402
 
 
 def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = False) -> bool:
@@ -49,6 +50,10 @@ def learned_wifi_endpoints(log: Dict, known: Dict) -> Dict:
             continue
         if MAV_PORT in ports:
             known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"
+        elif ATTACKER_PORT_RULE:                       # 2026-12-17: hopped MAVLink port (see testbed.py)
+            moved = unknown_mav_port(ports)
+            if moved:
+                known["ATT_ROUTER"] = f"tcp:{host}:{moved}"
         if WEB_PORT in ports:
             known["ATT_WEB"] = f"http://{host}:{WEB_PORT}/login"
     return known

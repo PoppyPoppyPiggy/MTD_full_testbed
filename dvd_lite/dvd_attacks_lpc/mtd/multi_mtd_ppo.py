@@ -173,6 +173,39 @@ class TraceEnv:
         self.scale = np.maximum(np.maximum(U["flight"][:, -1].sum(0), U["ground"][:, -1].sum(0)), 1e-9)
         self._cache = {}
         self._masks = {"flight": self.mask(True), "ground": self.mask(False)}
+        self.timing = None                   # timing-race model of the endpoint-moving mechanisms (load_timing)
+
+    # --------------------------------------------------------------- timing race (2026-12-17)
+    # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
+    # and ports once, in recon, and uses them in every later step (scenario_runner.run_steps).  A step's connection
+    # fails iff the mechanism moved the endpoint between the attacker's sight of it and the connection.  Moves happen
+    # at switch-on (apply) and every T = period(level) after; with a uniform phase, the time from the sight to the
+    # next move is u*T, u ~ U(0, 1), drawn once per episode (staleness only grows, so the later steps are nested).
+    # Sight time = recon start + a * recon duration, a fitted on the measured timing race (fit_timing.py):
+    # address (ip_shuffle) early in the recon, port (port hops) at its end.
+    ENDPOINT_MOVING = {"ip_shuffle": ("router", "web"), "mav_port_hop": ("router",), "web_port_hop": ("web",)}
+    WEB_TECHS = {"cc_bruteforce"}
+
+    def endpoint(self, tech):
+        return None if tech == "recon_scan" else ("web" if tech in self.WEB_TECHS else "router")
+
+    def timing_stale(self, i, k, tech):
+        """deterministic given the episode's phase draw: True if mechanism i (in force now, at step k's first
+        window) has made the attacker's endpoint knowledge for this technique stale"""
+        m = MECHS[i]
+        rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+        if rt is None or self.endpoint(tech) not in self.ENDPOINT_MOVING[m]:
+            return False
+        a = self.timing["a"]["address" if m == "ip_shuffle" else "port"]
+        sight = rt[0] + a * (rt[1] - rt[0])
+        if self.on_since[i] is None:
+            return False
+        if self.on_since[i] > sight:                     # switched on after the sight: the apply itself moved it
+            return True
+        if not self.learned[i]:                          # in force through the recon, which missed the moved endpoint
+            return True
+        T = period(LEVELS[self.lv[i]])
+        return (self._w[self.t] - sight) >= self.phase[i] * T
 
     def stop_p(self, m, l, t):
         if (m, l, t) in self.S:
@@ -213,13 +246,19 @@ class TraceEnv:
         key = id(self.g)
         if key not in self._cache:                        # numpy views of the run (pandas row access is slow)
             self._cache[key] = (self.g[self.pt + self.ps + self.pn].to_numpy(np.float32),
-                                self.g["label"].to_numpy(), self.g["latest_step"].astype(int).to_numpy())
-        self._X, self._lab, self._ks = self._cache[key]
+                                self.g["label"].to_numpy(), self.g["latest_step"].astype(int).to_numpy(),
+                                self.g["w"].to_numpy(float))
+        self._X, self._lab, self._ks, self._w = self._cache[key]
         self._mk = self._masks[self.ctx]
         # alive[k]: step k of the kill chain still succeeds; drawn[k][i]: stop probability of mechanism i already
         # applied to step k (one draw per mechanism per step, at the highest level it was used at)
         self.alive, self.drawn = {}, {}
         self.run, self.tech_k = {}, {}       # until_end: level each mechanism has held without a break, per step
+        self.on_since = [None] * M           # window from which each mechanism has been on without a break
+        self.phase = [self.rng.random() for _ in range(M)] if self.timing else None
+        if self.timing:
+            pl = self.timing["p_learn_used"]
+            self.learned = [self.rng.random() < pl.get(m, 1.0) for m in MECHS]
         return self._obs()
 
     def _obs(self):
@@ -230,6 +269,11 @@ class TraceEnv:
         self.lv = lv
         use = self.U[self.ctx][np.arange(M), lv].sum(0) / self.scale    # resource use, fraction of the maximum
         self.t += 1                                        # the action acts on the NEXT window
+        for i in range(M):
+            if lv[i] == 0:
+                self.on_since[i] = None
+            elif self.on_since[i] is None:
+                self.on_since[i] = self._w[self.t]
         tech, k = self._lab[self.t], int(self._ks[self.t])
         if tech != "benign" and k >= 0:
             first = k not in self.alive
@@ -250,6 +294,11 @@ class TraceEnv:
                 self.run[k] = np.where(lv > 0, np.where(r > 0, np.minimum(r, lv), lv), 0)
             for i in (np.flatnonzero(lv > 0) if self.stop_rule == "any_window" or
                       (first and self.stop_rule == "first_contact") else []):
+                if self.timing and MECHS[i] in self.ENDPOINT_MOVING and tech != "recon_scan":
+                    # timing-race model replaces the effect-matrix draw for this mechanism (first contact only)
+                    if first and self.alive[k] and self.timing_stale(i, k, tech):
+                        self.alive[k] = False
+                    continue
                 p = self.stop_p(MECHS[i], LEVELS[lv[i]], tech)
                 p0 = self.drawn[k][i]
                 if p > p0:
@@ -594,6 +643,10 @@ def main():
     ap.add_argument("--static-check", default="",
                     help="evaluate static vectors 'mech=level,...;...' and/or 'search' (wider static search), then exit")
     ap.add_argument("--static-samples", type=int, default=400)
+    ap.add_argument("--timing-model", default="",
+                    help="tools/fit_timing.py output: endpoint-moving mechanisms by the timing race, not the matrix")
+    ap.add_argument("--recon-capability", default="topports", choices=["topports", "fullscan"],
+                    help="recon capability used for P(recon learns a moved endpoint) (timing model only)")
     ap.add_argument("--reward", default="breach", choices=["breach", "R"],
                     help="breach: -1 at a breached end; R: the episode's resilience index (legit availability x not "
                          "reached), so wasted legit availability costs reward")
@@ -655,6 +708,14 @@ def main():
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
     env.reward_kind = x.reward
+    if x.timing_model:
+        tm = json.loads(Path(x.timing_model).read_text())
+        pl = {m: v["p"] for m, v in tm["p_learn"]["topports"].items()}
+        if x.recon_capability == "fullscan":
+            pl.update({m: v["p"] for m, v in tm["p_learn"]["fullscan"].items()})
+        env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl}
+        h_src["timing_model"] = {"file": x.timing_model, "a": tm["a"], "recon_capability": x.recon_capability,
+                                 "p_learn": pl}
     global DECODE
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
