@@ -35,9 +35,10 @@ preflight() {
   docker exec ${SP}attacker test -e /sys/class/net/wlan3 || { echo "attacker wlan3 missing"; return 1; }
   docker exec ${SP}ground-control-station-lite wpa_cli -i wlan2 status 2>/dev/null | grep -q wpa_state=COMPLETED \
     || { echo "GCS not associated"; return 1; }
-  timeout 40 docker exec ${SP}ground-control-station-lite python3 -c "from pymavlink import mavutil as m
-c=m.mavlink_connection('tcp:192.168.13.1:5760',source_system=254)
-print(c.wait_heartbeat(timeout=20) is not None)" 2>/dev/null | grep -q True || { echo "no GCS heartbeat"; return 1; }
+  # the C2 Wi-Fi carries traffic GCS -> CC. Between runs the vehicle stack is down (mavlink-router starts with
+  # stage1), so the heartbeat itself is checked inside every run by prepare(); a run without it writes no meta.json
+  docker exec ${SP}ground-control-station-lite ping -c 3 -W 2 -I wlan2 192.168.13.1 > /dev/null 2>&1 \
+    || { echo "GCS cannot reach the CC over Wi-Fi"; return 1; }
 }
 wait_testbed() {
   local why
