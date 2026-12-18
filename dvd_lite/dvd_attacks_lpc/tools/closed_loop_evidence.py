@@ -140,7 +140,9 @@ def one_run(rd, cmds):
         p = rd / f
         if p.exists():
             files[f] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha256(p)}
-    win = [c for c in cmds if t0 and t1 and t0 - 5 <= c.get("t", 0) <= t1 + 5]
+    # with parallel stacks (closed loop 2) only this run's stack: commands carry "stack" (absent = original stack 0)
+    win = [c for c in cmds if t0 and t1 and t0 - 5 <= c.get("t", 0) <= t1 + 5
+           and c.get("stack", 0) == m.get("stack", 0)]
     att = []
     for c in win:
         if c.get("who") != "attacker":
