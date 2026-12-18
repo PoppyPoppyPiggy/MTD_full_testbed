@@ -36,6 +36,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal")]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, HARNESS_VERSION, LEVELS, MECHS  # noqa: E402
 from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
+from tifs.config import ATTACKER, STACK  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
@@ -160,7 +161,7 @@ def run(a):
             "context": a.context, "policy": a.policy, "ppo_file": a.ppo, "path": path,
             "path_str": ">".join(path), "attack": "campaign", "steps": [], "mtd_log": [],
             "attacker_profile": a.attacker_profile, "retries": a.retries if a.attacker_profile == "A2" else 0,
-            "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S}
+            "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S, "stack": STACK}
     meta["prepare"] = prepare(a.context)
     wifi = None
     if a.wifi_attacker_ip:
@@ -366,7 +367,7 @@ def main():
     while HOLD.exists():                                   # e.g. harness fixes / re-measurements in progress
         print(f"{time.strftime('%H:%M:%S')} waiting: {HOLD} exists", flush=True)
         time.sleep(60)
-    sh(f"docker cp {ROOT / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
+    sh(f"docker cp {ROOT / 'cti' / 'attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py")
     m = run(a)
     on = sum(len(e["applied"]) for e in m["mtd_log"]) / max(1, len(m["mtd_log"]))
     print(json.dumps({"run": m["run_id"], "objective_reached": m["objective_reached"],

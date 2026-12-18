@@ -40,7 +40,7 @@ from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV
 from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
 from tifs.testbed import ns, sh  # noqa: E402
 
-from tifs.config import CC_WIFI_IP, HARNESS_V3, SSH_PORT  # noqa: E402
+from tifs.config import CC_WIFI_IP, HARNESS_V3, NET3, SSH_PORT  # noqa: E402
 from tifs.hop import HOP_KEY, HOP_OVERLAP_S, HOP_SCHEDULE, hop_port  # noqa: E402
 
 CC_WIFI_DEV = "wlan1"                               # hostapd interface of the CC (infra: start.sh --wifi)
@@ -138,7 +138,7 @@ class MultiMTD:
         t0 = time.time()
         if mech == "ip_shuffle":
             old = self.param.get(mech)
-            new = f"10.13.0.{random.choice([x for x in range(100, 200) if f'10.13.0.{x}' != old])}"
+            new = f"{NET3}.{random.choice([x for x in range(100, 200) if f'{NET3}.{x}' != old])}"
             ns(CC, f"ip addr add {new}/24 dev {self.cc_dev}")
             self._flush(mech)
             # match the ORIGINAL destination: REDIRECT (port hop) rewrites the destination to the primary address
@@ -317,7 +317,7 @@ class MultiMTD:
         dev = ns(CC, "ip -o -4 addr show", check=False).stdout
         for line in dev.splitlines():                          # stale alias IPs from an aborted run
             addr = line.split()[3]
-            if addr.startswith("10.13.0.") and addr.split("/")[0] != CC_IP:
+            if addr.startswith(NET3 + ".") and addr.split("/")[0] != CC_IP:
                 ns(CC, f"ip addr del {addr} dev {line.split()[1]}", check=False)
             if addr.startswith("192.168.13.") and addr.split("/")[0] != CC_WIFI_IP:
                 ns(CC, f"ip addr del {addr} dev {line.split()[1]}", check=False)

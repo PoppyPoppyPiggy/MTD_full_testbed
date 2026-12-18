@@ -12,8 +12,8 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .config import (ATTACKER, ATTACKER_IP, CC, CC_WIFI_IP, FC_IP, GCS, GCS_IP, INFRA, MAV_PORT, SIM_API, SIM_IP,
-                     WEB_PORT)
+from .config import (ATTACKER, ATTACKER_IP, CC, CC_WIFI_IP, FC_IP, GCS, GCS_IP, INFRA, MAV_PORT, NET3, SIM_API,
+                     SIM_BRIDGE, SIM_IP, SIM_NETWORK, STACK, WEB_PORT)
 
 
 # ----------------------------------------------------------------------------- shell / containers
@@ -41,7 +41,8 @@ def _cmdlog(cmd: str, r: subprocess.CompletedProcess, t0: float) -> None:
         return                                       # docker inspect, curl to the SIM API ...: not logged
     try:
         with open(path, "a") as f:
-            f.write(json.dumps({"t": round(t0, 3), "who": who, "cmd": cmd, "rc": r.returncode,
+            f.write(json.dumps({"t": round(t0, 3), "who": who, **({"stack": STACK} if STACK else {}),
+                                "cmd": cmd, "rc": r.returncode,
                                 "dur_s": round(time.time() - t0, 3), "out": (r.stdout or "")[-400:],
                                 "err": (r.stderr or "")[-200:]}) + "\n")
     except OSError:
@@ -62,8 +63,8 @@ def cc_pid() -> str:
 
 
 def bridge_iface() -> str:
-    nid = sh("docker network inspect simulator -f '{{.Id}}'").stdout.strip()[:12]
-    for cand in ("br-simulator", f"br-{nid}"):
+    nid = sh(f"docker network inspect {SIM_NETWORK} -f '{{{{.Id}}}}'").stdout.strip()[:12]
+    for cand in (SIM_BRIDGE, f"br-{nid}"):
         if sh(f"ip link show {cand}").returncode == 0:
             return cand
     raise RuntimeError("simulator bridge not found")
@@ -90,6 +91,9 @@ def wait_heartbeat(timeout: int = 90) -> bool:
 
 def reattach_wifi() -> str:
     """A CC container restart drops its hwsim radio back to the host; re-attach it (idempotent)."""
+    if STACK:                                       # extra stack: same steps, its own names / SSID (infra_stacks/)
+        script = Path(__file__).resolve().parents[1] / "infra_stacks" / "reattach_wifi.sh"
+        return sh(f"bash {script} {STACK}", timeout=90).stdout.strip()[-60:]
     return sh(f"bash {INFRA / 'reattach_cc_wifi.sh'}", timeout=90).stdout.strip()[-60:]
 
 
@@ -189,7 +193,7 @@ def learned_endpoints(log: Dict, known: Dict) -> Dict:
     if recon finds nothing new (e.g. the port moved) the last known endpoint is kept."""
     known = dict(known)
     for host, ports in (log.get("open_ports") or {}).items():
-        if not host.startswith("10.13.0.") or host in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+        if not host.startswith(NET3 + ".") or host in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
             continue
         if MAV_PORT in ports:
             known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"

@@ -24,11 +24,22 @@ POLICY_DIR = RESULTS / "multi_mtd"             # 07
 VENV_PY = "/home/user/tifs/.venv/bin/python"   # scapy / sklearn / pymavlink (torch lives in /usr/bin/python3)
 
 # ----------------------------------------------------------------------------- testbed (DVD-lite)
-FC, CC, GCS, SIM, ATTACKER = ("flight-controller-lite", "companion-computer-lite", "ground-control-station-lite",
-                              "simulator-lite", "attacker")
-FC_IP, CC_IP, GCS_IP, SIM_IP, ATTACKER_IP = "10.13.0.2", "10.13.0.3", "10.13.0.4", "10.13.0.5", "10.13.0.240"
-WIFI_SUBNET, CC_WIFI_IP, GCS_WIFI_IP = "192.168.13.0/24", "192.168.13.1", "192.168.13.14"
-SIM_API = "http://127.0.0.1:8000"              # /reset, /stage1..5
+# TIFS_STACK=k (k >= 1) addresses one of the extra, identical DVD-lite stacks used to run closed-loop blocks in
+# parallel (infra_stacks/): containers tifs-s{k}-<name>, bridge network tifs-s{k}-simulator on 10.(13+k).0.0/24, SIM
+# API on the simulator's bridge address (no host port), its own hwsim radios, SSID Drone_Wifi_s{k} on its own
+# channel. Unset or 0 = the original stack, every value below unchanged.
+STACK = int(os.environ.get("TIFS_STACK", "0") or 0)
+_PFX = f"tifs-s{STACK}-" if STACK else ""
+NET3 = f"10.{13 + STACK}.0"                    # first three octets of the stack's wired subnet
+FC, CC, GCS, SIM, ATTACKER = (_PFX + "flight-controller-lite", _PFX + "companion-computer-lite",
+                              _PFX + "ground-control-station-lite", _PFX + "simulator-lite", _PFX + "attacker")
+FC_IP, CC_IP, GCS_IP, SIM_IP, ATTACKER_IP = (f"{NET3}.2", f"{NET3}.3", f"{NET3}.4", f"{NET3}.5", f"{NET3}.240")
+WIFI_SUBNET, CC_WIFI_IP, GCS_WIFI_IP = "192.168.13.0/24", "192.168.13.1", "192.168.13.14"   # inside the stack's netns
+SIM_API = f"http://{SIM_IP}:8000" if STACK else "http://127.0.0.1:8000"   # /reset, /stage1..5
+SIM_NETWORK = f"{_PFX}simulator"               # docker network; its bridge is br-simulator / br-tifs-s{k}
+SIM_BRIDGE = f"br-tifs-s{STACK}" if STACK else "br-simulator"
+WIFI_SSID = f"Drone_Wifi_s{STACK}" if STACK else "Drone_Wifi"
+WIFI_CHANNEL = {0: 6, 1: 1, 2: 11}.get(STACK, 6)
 MAV_PORT, WEB_PORT, DECOY_PORT = 5760, 3000, 5770
 GCS_UDP_PORT = 14550                           # router -> GCS (MAVProxy) telemetry
 ALLOW_LIST = [FC_IP, GCS_IP, SIM_IP, WIFI_SUBNET, "127.0.0.0/8"]   # legitimate system members

@@ -12,11 +12,11 @@ import subprocess
 import time
 from typing import Dict
 
-from .config import ATTACKER, CC_WIFI_IP, MAV_PORT, WEB_PORT
+from .config import ATTACKER, CC_WIFI_IP, MAV_PORT, WEB_PORT, WIFI_SSID
 from .testbed import sh
 
 DEV, IP = "wlan3", "192.168.13.200"
-SSID = "Drone_Wifi"
+SSID = WIFI_SSID
 DEFAULT_PSK = "1234567890"
 
 
