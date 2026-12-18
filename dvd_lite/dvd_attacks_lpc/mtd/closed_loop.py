@@ -153,7 +153,9 @@ def run(a):
     rng = random.Random(a.seed)
     prof = "" if a.attacker_profile == "A1" else "_" + a.attacker_profile
     tag = f"{a.scenario}_{a.context}_{a.policy}{'_wifi' if a.wifi_attacker_ip else ''}{prof}_r{a.rep}"
-    rid = f"{time.strftime('%Y%m%dT%H%M%S')}_{tag}"
+    # extra stacks (TIFS_STACK >= 1) carry _sK after the time: two stacks starting the same arm in the same second
+    # (validation blocks) must not share a run directory; stack 0 run ids are unchanged
+    rid = f"{time.strftime('%Y%m%dT%H%M%S')}{f'_s{STACK}' if STACK else ''}_{tag}"
     rdir = OUT / rid
     rdir.mkdir(parents=True, exist_ok=True)
     path, objective = flow_path(a.scenario)
