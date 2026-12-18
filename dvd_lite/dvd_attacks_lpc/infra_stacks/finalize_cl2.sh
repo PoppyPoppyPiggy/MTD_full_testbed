@@ -14,7 +14,7 @@ echo "$(date +%T) re-runs done: $(cat $O/invalid.txt 2>/dev/null | wc -l) invali
 for K in 2 1; do bash $L/infra_stacks/stack_down.sh $K > /home/user/tifs/stacks/down_s$K.log 2>&1; echo "stack $K down: $(tail -n 1 /home/user/tifs/stacks/down_s$K.log)"; done
 /home/user/tifs/.venv/bin/python tools/closed_loop_a2_stats.py $RUN $O/closed_loop_a2_stats > $O/closed_loop_a2_stats.out 2>&1
 echo "$(date +%T) stats done"
-/home/user/tifs/.venv/bin/python tools/closed_loop_evidence.py --run-root $RUN --glob '*_wifi_A2_r3[0-9][0-9]' --out $RUN/results/closed_loop_evidence_a2 > $O/evidence.out 2>&1
+/home/user/tifs/.venv/bin/python tools/closed_loop_evidence.py --run-root $RUN --glob '*_wifi_A2_r[34][0-9][0-9]' --out $RUN/results/closed_loop_evidence_a2 > $O/evidence.out 2>&1
 echo "$(date +%T) evidence done"
 chown -R user:user $RUN/results $RUN/data $RUN/console $RUN/logs 2>/dev/null
 echo "$(date +%T) finalize complete"

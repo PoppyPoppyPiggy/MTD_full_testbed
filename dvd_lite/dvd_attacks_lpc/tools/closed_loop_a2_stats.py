@@ -40,7 +40,7 @@ def mcnemar(a, b):
 
 
 rows = []
-for m in sorted((ROOT / "data" / "mtd_closed_loop").glob("*_wifi_A2_r3[0-9][0-9]/meta.json")):
+for m in sorted((ROOT / "data" / "mtd_closed_loop").glob("*_wifi_A2_r[34][0-9][0-9]/meta.json")):
     j = json.loads(m.read_text())
     rep = int(re.search(r"_r(\d+)$", j["run_id"]).group(1))
     if rep <= 300:

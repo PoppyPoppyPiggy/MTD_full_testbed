@@ -74,7 +74,7 @@ def plan(x):
 def invalid(x):
     """Invalid A2 main runs (valid_run false), one line each: dir flow arm seed (for the one re-run, §12.3)."""
     arm = {"ppo": "ppo", "static_all": "static", "threshold": "threshold"}
-    for m in runs(x.data, "*_wifi_A2_r3[0-9][0-9]"):
+    for m in runs(x.data, "*_wifi_A2_r[34][0-9][0-9]"):
         if not m.get("valid_run") and int(re.search(r"_r(\d+)$", m["run_id"]).group(1)) > 300:
             print(Path(x.data) / m["run_id"], m["scenario"], arm.get(m["policy"], m["policy"]),
                   re.search(r"_r(\d+)$", m["run_id"]).group(1))
