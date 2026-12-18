@@ -139,3 +139,5 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
      17:35 (runner killed first), one directory per stack (486e434), one runner per stack checked by process list.
   Stack 0 (campaign) was not touched; its runs 17:21-17:35 overlap extra-stack load and are judged as s0_conc.
 - 17:35 validation restarted: stacks 1, 2, blocks 1-3, data_validation/sK.
+- 18:28 validation (18 runs, stacks 1, 2, blocks 1-3) passed under rule v2 (v1 failed only on skipped windows, which the single stack also shows); stacks 1 and 2 gave the same outcome in 9/9 arms, stack 0 in 6/9 (hop schedule follows the wall clock; 1 and 2 started in the same second). Files: results/closed_loop_a2/stack_validation_v1/v2.json.
+- 18:33-18:37 switch (infra_stacks/switch_to_shards.sh): HOLD, s11 stopped at a run boundary (its next run had not started), blocks 1-10 marked done, s12 runners for stacks 0, 1, 2; stack 0 took the half-done block 11.
