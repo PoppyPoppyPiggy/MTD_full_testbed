@@ -67,17 +67,79 @@ def learned_wifi_endpoints(log: Dict, known: Dict) -> Dict:
     return known
 
 
+A2_TIME_BUDGET_S = 600.0          # ATTACKER_PROFILES.md: no new attempt later than 600 s after the attack start
+# a failed attempt whose tool could not reach / talk to its target: the endpoint may have moved -> re-discover first
+_MOVED = ("refused", "no autopilot heartbeat", "no route", "timed out", "timeout", "unreachable", "reset by peer",
+          "connected': false", '"connected": false', "connection")
+
+
+def _looks_moved(st: Dict) -> bool:
+    if st.get("status") == "attack_timeout":
+        return True
+    log = st.get("attacker_log") or {}
+    txt = (str(log.get("error", "")) + " " + str(log.get("connected", ""))).lower()
+    return str(log.get("connected")) == "False" or any(k in txt for k in _MOVED)
+
+
 def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: List[str] = None,
-              wifi: Optional[Dict] = None) -> None:
+              wifi: Optional[Dict] = None, profile: str = "A1", retries: int = 2) -> None:
     """Appends one record per step to steps_out as it finishes (so a concurrent reader sees progress).
     scenario: a fixed scenario name (tifs/scenarios.py) or a technique sequence (tifs/flow_graph.py).
     wifi: attacker on the drone Wi-Fi ({"endpoints": wifi_attacker.endpoints(), "recon_env": "-e ATT_RECON_..."}):
-    starts from the CC's Wi-Fi endpoints and scans the Wi-Fi segment."""
+    starts from the CC's Wi-Fi endpoints and scans the Wi-Fi segment.
+    profile: A1 = one attempt per step (the scripted kill chain).  A2 (EVAL_CRITERIA §12, the simulator's
+    TraceEnv._retry_ok): a step that did not achieve its effect is attempted again, up to `retries` times; when the
+    tool could not reach its target (connection refused / no heartbeat / timeout: the endpoint may have moved) the
+    attacker first re-runs its recon (the same full scan as step 0) and uses what it found at once; otherwise it
+    retries directly.  No attempt starts later than A2_TIME_BUDGET_S after the attack start.  The step record kept
+    in steps_out is the LAST attempt; earlier attempts and every decision are in st["a2"].
+    The per-step random draws (duration, rate, dwell) are taken in the same order as before, so A1 runs and the
+    first attempt of A2 runs see the same values for the same seed (common random numbers across arms)."""
     steps = SCENARIOS[scenario]["steps"] if isinstance(scenario, str) else list(scenario)
     known: Dict = dict(wifi["endpoints"]) if wifi else {}
+    t_attack0 = time.time()
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
+        attempts, decisions = [], []
+        for att in range(1 + (retries if profile == "A2" else 0)):
+            st, known = _one_step(i, tech, steps, dur, rate, known, wifi, logs_out)
+            if st["achieved"] or profile != "A2" or att == retries:
+                break
+            if st["status"] == "env_error":
+                decisions.append({"attempt": att, "reason": "give_up:env_error"})
+                break
+            if time.time() - t_attack0 > A2_TIME_BUDGET_S:
+                decisions.append({"attempt": att, "reason": "give_up:time_budget"})
+                break
+            attempts.append({k: st[k] for k in ("t_start", "t_end", "status", "achieved", "attacker_endpoints")
+                             if k in st} | {"tool_result": {k: str(v)[:200] for k, v in st["attacker_log"].items()}})
+            if tech != "recon_scan" and _looks_moved(st):
+                r_st, known = _one_step(i, "recon_scan", steps, rng_free_recon_dur(dur), DEFAULT_RATE["recon_scan"],
+                                        known, wifi, logs_out)
+                decisions.append({"attempt": att, "reason": "retry:rediscover_moved_target", "t": time.time(),
+                                  "rediscover": {k: r_st[k] for k in ("t_start", "t_end", "status", "achieved")},
+                                  "found": {k: v for k, v in known.items() if k in ("ATT_ROUTER", "ATT_WEB")}})
+            else:
+                decisions.append({"attempt": att, "reason": "retry:stopped", "t": time.time()})
+        if profile == "A2":
+            st["a2"] = {"attempts_before_last": attempts, "decisions": decisions, "n_attempts": len(attempts) + 1}
+        if i < len(steps) - 1:
+            st["dwell_after"] = round(rng.uniform(5, 20), 1)
+        steps_out.append(st)
+        if i < len(steps) - 1:
+            time.sleep(st["dwell_after"])
+
+
+def rng_free_recon_dur(dur: float) -> float:
+    """Duration requested for an A2 re-discovery scan: the step's own drawn duration (no extra random draw, so the
+    common random numbers of later steps stay aligned across arms).  The full scan runs to completion regardless."""
+    return dur
+
+
+def _one_step(i, tech, steps, dur, rate, known, wifi, logs_out):
+    """One attempt of one technique; returns (record, updated endpoint knowledge)."""
+    if True:
         before = fc_state() if tech in CHANGES_VEHICLE else None
         mon, store = None, {}
         if HARNESS_V3 and tech in ("battery_spoof", "link_flood"):   # impact seen at the operator (GCS)
@@ -129,11 +191,7 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
         st["achieved"] = step_achieved(tech, alog, gt, st["deceived"])
         if tech == "recon_scan":
             known = (learned_wifi_endpoints if wifi else learned_endpoints)(st["attacker_log"], known)
-        if i < len(steps) - 1:
-            st["dwell_after"] = round(rng.uniform(5, 20), 1)
-        steps_out.append(st)
-        if i < len(steps) - 1:
-            time.sleep(st["dwell_after"])
+        return st, known
 
 
 def objective_reached(steps: List[Dict]) -> bool:

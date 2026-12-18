@@ -118,9 +118,9 @@ def live_capture(fz, lock, cmd, cap, stop_evt, events=None):
         p.terminate()
 
 
-def attacker_thread(scen, rng, meta, done_evt, wifi=None):
+def attacker_thread(scen, rng, meta, done_evt, wifi=None, profile="A1", retries=2):
     try:
-        run_steps(scen, rng, meta["steps"], wifi=wifi)
+        run_steps(scen, rng, meta["steps"], wifi=wifi, profile=profile, retries=retries)
     except Exception as e:                       # a failed attacker must not look like a defended run
         meta["attacker_error"] = repr(e)
     finally:
@@ -140,15 +140,26 @@ def level_mask(flight: bool, report: Path) -> np.ndarray:
     return mask
 
 
+def flow_path(name):
+    """Technique sequence of a fixed scenario (SC*) or of a 40-flow graph path (F01..)."""
+    if name in SCENARIOS:
+        return list(SCENARIOS[name]["steps"]), SCENARIOS[name]["objective"]
+    from tifs.flow_graph import FLOWS
+    return list(FLOWS[name]), "flow " + name + ": " + ">".join(FLOWS[name])
+
+
 def run(a):
     rng = random.Random(a.seed)
-    tag = f"{a.scenario}_{a.context}_{a.policy}{'_wifi' if a.wifi_attacker_ip else ''}_r{a.rep}"
+    prof = "" if a.attacker_profile == "A1" else "_" + a.attacker_profile
+    tag = f"{a.scenario}_{a.context}_{a.policy}{'_wifi' if a.wifi_attacker_ip else ''}{prof}_r{a.rep}"
     rid = f"{time.strftime('%Y%m%dT%H%M%S')}_{tag}"
     rdir = OUT / rid
     rdir.mkdir(parents=True, exist_ok=True)
-    meta = {"run_id": rid, "kind": "closed_loop", "scenario": a.scenario, "objective": SCENARIOS[a.scenario]["objective"],
-            "context": a.context, "policy": a.policy, "ppo_file": a.ppo, "path": SCENARIOS[a.scenario]["steps"],
-            "path_str": ">".join(SCENARIOS[a.scenario]["steps"]), "attack": "campaign", "steps": [], "mtd_log": [],
+    path, objective = flow_path(a.scenario)
+    meta = {"run_id": rid, "kind": "closed_loop", "scenario": a.scenario, "objective": objective,
+            "context": a.context, "policy": a.policy, "ppo_file": a.ppo, "path": path,
+            "path_str": ">".join(path), "attack": "campaign", "steps": [], "mtd_log": [],
+            "attacker_profile": a.attacker_profile, "retries": a.retries if a.attacker_profile == "A2" else 0,
             "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S}
     meta["prepare"] = prepare(a.context)
     wifi = None
@@ -199,7 +210,8 @@ def run(a):
     # the attacker starts BENIGN_S after the capture; the decision loop runs from the start (v1 slept through the
     # benign period, so even static_all came into force only after the attack had begun)
     done = threading.Event()
-    att = threading.Thread(target=attacker_thread, args=(a.scenario, random.Random(a.seed + 7), meta, done, wifi))
+    att = threading.Thread(target=attacker_thread, args=(path, random.Random(a.seed + 7), meta, done, wifi,
+                                                         a.attacker_profile, a.retries))
     t_attack = t0 + BENIGN_S
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
@@ -318,7 +330,7 @@ def run(a):
         meta["t_capture_end"] = time.time()
         meta["t_attack_start"] = meta["steps"][0]["t_start"] if meta["steps"] else None
         meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
-        meta["objective_complete_run"] = len(meta["steps"]) == len(SCENARIOS[a.scenario]["steps"])
+        meta["objective_complete_run"] = len(meta["steps"]) == len(path)
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
         # a run counts in the evaluation only if loop and attacker both ran to the end without errors
         meta["valid_run"] = (meta["objective_complete_run"] and "error" not in meta and
@@ -330,7 +342,11 @@ def run(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scenario", required=True, choices=list(SCENARIOS))
+    ap.add_argument("--scenario", required=True, help="fixed scenario (SC*) or 40-flow graph path id (F01..)")
+    ap.add_argument("--attacker-profile", default="A1", choices=["A1", "A2"],
+                    help="A1 scripted; A2 retries a failed step up to --retries times, re-scanning first when the "
+                         "target looks moved (tifs/scenario_runner.py run_steps, EVAL_CRITERIA §12)")
+    ap.add_argument("--retries", type=int, default=2)
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
     ap.add_argument("--policy", default="ppo", choices=["ppo", "none", "static_all", "static_network", "threshold"])
     ap.add_argument("--attacker-full-scan", action="store_true",

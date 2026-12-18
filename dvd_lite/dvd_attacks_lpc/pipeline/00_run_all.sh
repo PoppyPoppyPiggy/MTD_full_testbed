@@ -30,9 +30,18 @@ chain_ppo() {
   step ppo "PPO-Lagrangian grid: 130 jobs on the 10-flow subset (cross-fitted, CRN, p=0 main)" bash $S/s07_ppo.sh
 }
 
+chain_cl2() {   # second closed-loop campaign, A2 attacker (EVAL_CRITERIA §12); started by hand after the main chain
+  CHAIN=cl2
+  step cl2_smoke "closed loop A2: no-MTD check of the subset flows + one A2 run"   bash $S/s11_closed_loop_a2.sh smoke
+  step cl2_plan  "closed loop A2: fixed block plan (flows, seeds, arm order)"      bash $S/s11_closed_loop_a2.sh plan
+  [ -f $RUN/closed_loop_a2.go ] || { status hold cl2_plan "waiting for the go file after the power/ETA report"; exit 0; }
+  step cl2_main  "closed loop A2: CTI+PPO vs static vs threshold, CRN blocks"      bash $S/s11_closed_loop_a2.sh main
+}
+
 case "${1:-main}" in
   cti) chain_cti; exit ;;
   ppo) chain_ppo; exit ;;
+  cl2) chain_cl2; exit ;;
 esac
 
 CHAIN=main
