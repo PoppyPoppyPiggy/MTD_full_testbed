@@ -27,7 +27,21 @@ def goal_count(e):
         return c.get("MISSION_ITEM_INT", 0) + c.get("MISSION_ITEM", 0), "기체→공격자 임무 항목"
     if t == "param_extract":
         return c.get("PARAM_VALUE", 0), "기체→공격자 PARAM_VALUE"
+    if t == "waypoint_inject":
+        return a.get("MISSION_ITEM_INT", 0) + a.get("MISSION_ITEM", 0), "공격자→기체 임무 항목"
     return None, t
+
+
+def pcap_says(e):
+    """Outcome from the raw files alone (pcap goal messages + vehicle / GCS facts), independent of the harness."""
+    n, _ = goal_count(e)
+    gt = e["steps"][-1].get("ground_truth") or {}
+    t = e["steps"][-1]["technique"]
+    if t == "battery_spoof":
+        return bool(gt.get("forged_at_gcs"))
+    if t in ("mode_inject", "waypoint_inject"):
+        return bool(n) and bool(gt.get("vehicle_changed"))
+    return bool(n)
 
 
 def truth(e):
@@ -40,6 +54,9 @@ def truth(e):
         return f"GCS가 위조 배터리 값을 받은 횟수 {gt.get('forged_at_gcs')}"
     if t == "mission_extract":
         return "공격 도구가 받은 임무 항목 " + str(e["steps"][-1]["tool_result"].get("items", "–"))
+    if t == "waypoint_inject":
+        b, a = gt.get("fc_before", {}), gt.get("fc_after", {})
+        return f"FC 임무 항목 수 {b.get('mission_count')}→{a.get('mission_count')}"
     return "–"
 
 
@@ -92,24 +109,26 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("evdir"); ap.add_argument("root"); ap.add_argument("out")
     ap.add_argument("--walk", nargs=2, default=None)
+    ap.add_argument("--cl2", default=None, help="closed loop 2: closed_loop_a2_stats.json (page for that campaign)")
     x = ap.parse_args()
     ev = Path(x.evdir)
     E = json.loads((ev / "evidence.json").read_text())
+    if x.cl2:                                       # the registered campaign only (r300 = the smoke run before it)
+        E = [e for e in E if int(e["rep"]) > 300]
     cont = [json.loads(ln) for ln in (ev / "containers.jsonl").read_text().splitlines() if ln.strip()] \
         if (ev / "containers.jsonl").exists() else []
     agree = 0
     rows = []
+    stacks = {}
     for e in E:
         n, what = goal_count(e)
-        gt = e["steps"][-1].get("ground_truth") or {}
-        if e["steps"][-1]["technique"] == "battery_spoof":
-            pc = bool(gt.get("forged_at_gcs"))
-        elif e["steps"][-1]["technique"] == "mode_inject":
-            pc = bool(n) and bool(gt.get("vehicle_changed"))
-        else:
-            pc = bool(n)
+        pc = pcap_says(e)
         agree += pc == bool(e["objective_reached"])
-        rows.append([esc(e["scenario"]), ARM.get(e["policy"], e["policy"]), e["rep"], e["start"][5:],
+        if x.cl2:
+            mp = Path(e["dir"]) / "meta.json"
+            stacks[e["run_id"]] = json.loads(mp.read_text()).get("stack", 0) if mp.exists() else "?"
+        rows.append([esc(e["scenario"]), ARM.get(e["policy"], e["policy"]), e["rep"]]
+                    + ([stacks[e["run_id"]]] if x.cl2 else []) + [e["start"][5:],
                      "<span class=bad>도달</span>" if e["objective_reached"] else "<span class=ok>막힘</span>",
                      f"{n} ({esc(what)})", esc(truth(e)), len(e["attacker_commands"]), e["mtd_commands_changing"],
                      f"{e['files'].get('wifi.pcap', {}).get('bytes', 0):,}",
@@ -120,13 +139,41 @@ def main():
         walk = WALK.format(**{k: v for k, v in zip(("br", "bl"), x.walk)})
         walk += "".join(run_detail(W[r], x.root).replace("<details>", "<details open>", 1) for r in x.walk if r in W)
     man = ev / "manifest.sha256"
+    head = ["시나리오", "정책", "반복"] + (["테스트베드"] if x.cl2 else []) + [
+        "캡처 시작", "결과(하네스)", "pcap의 목표 메시지 수", "기체·GCS 쪽 사실", "공격 명령", "MTD 규칙 변경",
+        "wifi.pcap 바이트", "sha256 앞 12자"]
+    if x.cl2:
+        S = json.loads(Path(x.cl2).read_text())
+        S = S.get("summary", S)
+        pa, cp = S["per_arm"], S["comparisons"]
+        arm_rows = tbl([[ARM.get(k, k), f"{v['k']}/{v['n']}", f"{v['rate']:.3f}",
+                         f"[{v['wilson'][0]:.3f}, {v['wilson'][1]:.3f}]", f"{v['mean_rescans']:.2f}",
+                         f"{v['mean_mtd_actions']:.1f}"] for k, v in pa.items()],
+                       ["정책", "목표 도달", "비율", "95% Wilson", "run당 재스캔", "run당 MTD 행동"])
+        cmp_rows = tbl([[esc(k), v["role"], v["blocks"], v["ppo_only"], v["ref_only"], f"{v['diff']:+.3f}",
+                         f"[{v['ci95_block_bootstrap'][0]:+.3f}, {v['ci95_block_bootstrap'][1]:+.3f}]",
+                         f"{v['p_exact_mcnemar']:.3f}", f"{v['p_holm']:.3f}"] for k, v in cp.items()],
+                       ["비교", "역할", "블록", "PPO만 도달", "상대만 도달", "도달률 차이(PPO−상대)", "95% 블록 부트스트랩",
+                        "정확 McNemar p", "Holm p"])
+        flow_rows = tbl([[esc(f)] + [v.get(a, "–") for a in ("CTI+PPO", "best static", "threshold")]
+                         for f, v in S["per_flow"].items()], ["흐름", "CTI+PPO", "최선 고정", "임계값 규칙"])
+        from collections import Counter
+        st = Counter(stacks.values())
+        doc = TEMPLATE_CL2.format(
+            css=CSS, n=len(E), agree=agree, nfiles=len(man.read_text().splitlines()) if man.exists() else 0,
+            man=esc(str(man)), root=esc(x.root), code=CODE, py=PY, arms=arm_rows, cmp=cmp_rows, flows=flow_rows,
+            stacks=", ".join(f"테스트베드 {k}: {v}" for k, v in sorted(st.items(), key=lambda kv: str(kv[0]))),
+            power=f"{S['power']['registered (fold 0)']['exact_power']:.2f}",
+            table=tbl(rows, head), runs="".join(run_detail(e, x.root) for e in E))
+        Path(x.out).write_text(doc)
+        print("wrote", x.out, f"{len(doc) / 1e6:.2f} MB; agreement {agree}/{len(E)}; stacks {dict(st)}")
+        return
     doc = TEMPLATE.format(
         css=CSS, n=len(E), agree=agree, nfiles=len(man.read_text().splitlines()) if man.exists() else 0,
         man=esc(str(man)), root=esc(x.root), code=CODE, py=PY,
         cont=tbl([[esc(c["name"]), f"<code>{c['id'][:12]}</code>", esc(c["image"]), esc(c["started"][:19]) + " UTC",
                    c["restarts"]] for c in cont], ["컨테이너", "ID", "이미지", "시작", "재시작"]),
-        table=tbl(rows, ["시나리오", "정책", "반복", "캡처 시작", "결과(하네스)", "pcap의 목표 메시지 수",
-                         "기체·GCS 쪽 사실", "공격 명령", "MTD 규칙 변경", "wifi.pcap 바이트", "sha256 앞 12자"]),
+        table=tbl(rows, head),
         walk=walk, runs="".join(run_detail(e, x.root) for e in E))
     Path(x.out).write_text(doc)
     print("wrote", x.out, f"{len(doc) / 1e6:.2f} MB; agreement {agree}/{len(E)}")
@@ -201,6 +248,44 @@ cd {root} &amp;&amp; scriptreplay -t console/closed_loop.timing console/closed_l
 pcap은 패킷마다 앞 512바이트만 저장해서, 긴 TCP 묶음 뒤쪽의 메시지 일부는 해독되지 않을 수 있어요(개수가 실제보다 적게 나올 수 있음).</p>
 {walk}
 <h2>4. 48 run 전부</h2>
+{table}
+{runs}
+</body></html>"""
+
+
+TEMPLATE_CL2 = """<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,
+initial-scale=1"><title>Closed loop 2 evidence</title><style>{css}</style></head><body>
+<h1>폐루프 2차(A2 공격자) {n} run: 원 기록으로 확인하기</h1>
+<p>사전 등록(EVAL_CRITERIA §12)한 130블록 계획을 실제 테스트베드에서 돌린 run 전부예요. 이 페이지의 결과 판정 대조는
+run 폴더의 원 파일(pcap, meta.json, mtd_actions.jsonl)과 명령 기록(logs/commands.jsonl)만 다시 읽어서 했어요.
+시뮬레이터 출력은 쓰지 않았어요.</p>
+<h2>1. 한눈에</h2>
+<ul>
+<li>run {n}개 모두 폴더에 원 파일이 있어요(등록 전 시험 run r300 제외). 파일 {nfiles}개의 sha256을 <code>{man}</code>에 적었어요.</li>
+<li>하네스가 매긴 결과(목표 도달/막힘)와, pcap에서 따로 해독한 MAVLink 메시지 + 기체·GCS 쪽 사실이 <b>{agree}/{n}</b> run에서 일치해요.
+판정 규칙: 모드 바꾸기·임무 바꿔치기는 공격자의 해당 메시지가 pcap에 있고 기체 상태가 실제로 바뀌었을 때, 배터리 위조는 GCS가
+위조 값을 받았을 때, 임무 유출은 기체가 공격자에게 임무 항목을 보냈을 때 "도달"이에요.</li>
+<li>실행한 테스트베드: {stacks}. 테스트베드 1·2는 같은 이미지로 만든 독립 사본이에요(내부망만, 각자 hwsim 무선). 병행 사용 전
+블록 1–3을 다시 돌려 준비·스캔·추론 시간과 heartbeat가 원래 테스트베드와 같은지 검증했어요(§12.4).</li>
+<li>01:41:53에 다른 사람의 hwsim 실험이 무선을 모두 지운 장애가 있었어요. 캡처가 그 시각에 걸린 run 10개와 실행기 점검이
+따로 뺀 run 3개는 결과와 상관없이 이 표에서 빠지고 <code>data/_superseded_*</code> 폴더에 있어요. 같은 seed로 다시 돌린 run이 들어 있어요.</li>
+</ul>
+<h2>2. 사전 등록 결과</h2>
+<p>"목표 도달"은 공격자가 이긴 run이에요. 낮을수록 방어가 잘 된 거예요.</p>
+{arms}
+{cmp}
+<p>주 비교(CTI+PPO 대 최선 고정)는 130블록에서 차이가 없어요. 등록한 가정에서 이 블록 수의 검정력은 {power}였어요.
+두 정책 모두 시뮬레이터 예측(PPO 0.523, 고정 0.635)보다 공격자가 훨씬 자주 이겼어요.</p>
+<h3>흐름별</h3>
+{flows}
+<h2>직접 확인하는 법 (WSL에서)</h2>
+<pre class=term>sha256sum -c {man} | grep -c ': OK'        # 파일이 바뀌지 않았는지
+cd {code}
+{py} tools/closed_loop_evidence.py --one &lt;run 폴더&gt;      # pcap을 다시 해독해 목표 메시지·프레임 번호 출력
+tcpdump -nn -tttt -r &lt;run 폴더&gt;/wifi.pcap -c &lt;프레임 번호&gt; -X 2&gt;/dev/null | tail -12   # 그 프레임 원 바이트
+{py} tools/closed_loop_a2_stats.py {root} /tmp/cl2_check   # 사전 등록 분석 다시 계산</pre>
+<p class=note>pcap은 패킷마다 앞 512바이트만 저장해서, 긴 TCP 묶음 뒤쪽의 메시지 일부는 해독되지 않을 수 있어요(개수가 실제보다 적게 나올 수 있음).</p>
+<h2>3. {n} run 전부</h2>
 {table}
 {runs}
 </body></html>"""
