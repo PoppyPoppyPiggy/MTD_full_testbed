@@ -24,15 +24,51 @@ if [ "$K" = 0 ]; then
 fi
 T0=$(cat $OUT2/t0)
 CAP=$(( T0 + ${CL2_CAP_H:-14} * 3600 ))
+# Testbed guard (added 19 Dec 02:00 after the hwsim outage, OVERNIGHT_LOG): before and after every run, this
+# stack's radios (CC wlan1, GCS wlan2, attacker wlan3), the GCS association and a GCS heartbeat over the Wi-Fi.
+# Failed before a run: the runner pauses (re-checks every 60 s) and starts nothing. Failed after a run, or a run
+# that wrote no meta.json: the run directory is moved to _superseded_testbed_fault/ (not a result) and the same arm,
+# same seed, runs again once the testbed passes. Decided on the testbed state only, never on the run's outcome.
+if [ "$K" = 0 ]; then SP=""; else SP="tifs-s$K-"; fi
+preflight() {
+  docker exec ${SP}companion-computer-lite test -e /sys/class/net/wlan1 || { echo "CC wlan1 missing"; return 1; }
+  docker exec ${SP}attacker test -e /sys/class/net/wlan3 || { echo "attacker wlan3 missing"; return 1; }
+  docker exec ${SP}ground-control-station-lite wpa_cli -i wlan2 status 2>/dev/null | grep -q wpa_state=COMPLETED \
+    || { echo "GCS not associated"; return 1; }
+  timeout 40 docker exec ${SP}ground-control-station-lite python3 -c "from pymavlink import mavutil as m
+c=m.mavlink_connection('tcp:192.168.13.1:5760',source_system=254)
+print(c.wait_heartbeat(timeout=20) is not None)" 2>/dev/null | grep -q True || { echo "no GCS heartbeat"; return 1; }
+}
+wait_testbed() {
+  local why
+  while ! why=$(preflight); do
+    echo "$(date +%T) [s$K] testbed check failed ($why): paused"
+    [ -f $OUT2/stop.s$K ] && return 1
+    sleep 60
+  done
+}
 cl() {
   local SC=$1 POL=$2 REP=$3 PROF=$4; shift 4
   local suf=""; [ $PROF = A2 ] && suf=_A2
-  ls -d $D/mtd_closed_loop/*_${SC}_flight_${POL}_wifi${suf}_r${REP} >/dev/null 2>&1 && return
-  echo "$(date +%T) [s$K] >>> $SC $POL $PROF r$REP"
-  TIFS_HOP_SCHEDULE=1 TIFS_EXTRA_ALLOW=$WIFI_ATT nice -n 5 $GPY mtd/closed_loop.py --scenario $SC --context flight \
-    --policy $POL --cti hier --cti-dir $R/cti_live_pooled --wifi-attacker-ip $WIFI_ATT --attacker-full-scan \
-    --attacker-profile $PROF --retries 2 --rep $REP --seed $REP "$@"
-  echo "$(date +%T) [s$K] <<< $SC $POL $PROF r$REP rc=$?"
+  local pat="$D/mtd_closed_loop/*_${SC}_flight_${POL}_wifi${suf}_r${REP}" rc dir why
+  ls -d $pat >/dev/null 2>&1 && return
+  for try in 1 2 3; do
+    wait_testbed || return 1
+    echo "$(date +%T) [s$K] >>> $SC $POL $PROF r$REP"
+    TIFS_HOP_SCHEDULE=1 TIFS_EXTRA_ALLOW=$WIFI_ATT nice -n 5 $GPY mtd/closed_loop.py --scenario $SC --context flight \
+      --policy $POL --cti hier --cti-dir $R/cti_live_pooled --wifi-attacker-ip $WIFI_ATT --attacker-full-scan \
+      --attacker-profile $PROF --retries 2 --rep $REP --seed $REP "$@"
+    rc=$?; why=""
+    echo "$(date +%T) [s$K] <<< $SC $POL $PROF r$REP rc=$rc"
+    dir=$(ls -d $pat 2>/dev/null | head -1)
+    if [ -n "$dir" ] && [ -f "$dir/meta.json" ] && why=$(preflight); then return 0; fi
+    [ -z "${why:-}" ] && why="no meta.json"
+    echo "$(date +%T) [s$K] testbed fault ($why): run set aside, same arm again"
+    mkdir -p $D/_superseded_testbed_fault
+    [ -n "$dir" ] && mv "$dir" $D/_superseded_testbed_fault/
+    $VPY mtd_internal/multi_mtd.py revert_all > /dev/null 2>&1
+  done
+  echo "$(date +%T) [s$K] three testbed faults on one arm: stopping this runner"; touch $OUT2/stop.s$K; return 1
 }
 arm() {
   case $1 in
@@ -61,8 +97,10 @@ tail -n +2 $OUT2/plan.tsv | while IFS=$'\t' read B F REP ORDER; do
   mkdir $OUT2/claims/$B 2>/dev/null || continue
   echo "$K $(date +%s)" > $OUT2/claims/$B/by
   echo "$(date +%T) [s$K] === block $B $F r$REP order $ORDER"
-  for A in ${ORDER//,/ }; do arm $A $F $REP A2 < /dev/null; done
-  touch $OUT2/claims/$B/done
+  ok=1
+  for A in ${ORDER//,/ }; do arm $A $F $REP A2 < /dev/null || { ok=0; break; }; done
+  # a block is done only with every arm's run present; otherwise its claim is released (finished arms are kept)
+  [ $ok = 1 ] && touch $OUT2/claims/$B/done || { rm -rf $OUT2/claims/$B; echo "$(date +%T) [s$K] block $B released"; break; }
 done
 $VPY mtd_internal/multi_mtd.py revert_all
 rm -f $OUT2/runners/s$K
