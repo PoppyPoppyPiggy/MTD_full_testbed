@@ -44,7 +44,8 @@ arm() {
 if [ "${2:-}" = validate ]; then
   # §12.4 validation: blocks 1-3 of the plan (already run on stack 0) on this stack, written to data_validation/
   # (never pooled with the campaign); then tools/stack_validation.py applies the fixed acceptance rule
-  export TIFS_DATA=$RUN/data_validation; D=$TIFS_DATA
+  # one directory per stack: cl() skips an arm whose run directory exists, and every stack runs the same blocks
+  export TIFS_DATA=$RUN/data_validation/s$K; D=$TIFS_DATA
   mkdir -p $D/mtd_closed_loop
   sed -n '2,4p' $OUT2/plan.tsv | while IFS=$'\t' read B F REP ORDER; do
     echo "$(date +%T) [s$K] === validation block $B $F r$REP order $ORDER"
