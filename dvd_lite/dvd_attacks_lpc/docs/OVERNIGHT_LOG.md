@@ -127,3 +127,15 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
   waiting SC3 process (not started) and the step killed by session id; smoke skips SC3/F13/SC5/F02 (d211314). SC3 never ran.
 - 15:39-15:49 smoke: SC1 and F04 reach their objective without MTD; A2 smoke (SC2, static, seed 300) valid, 4 re-scan retries.
 - 15:50 EVAL_CRITERIA 12 registered (1a46c57); 15:51 closed loop 2 main started, cap 14 h (05:51 on 12-19).
+- 17:17 owner chose parallel stacks (B). 17:19-17:20 extra stacks 1, 2 up (infra_stacks/stack_up.sh): others'
+  containers / networks / radios unchanged (stacks/sK/diff_up.txt). 17:25 EVAL_CRITERIA 12.4 registered (b1e65d5).
+- Validation start-up errors (all validation data moved to data_validation/_superseded_*, never pooled):
+  1. 17:21 both stacks started the same arm in the same second and shared one run directory -> run ids of extra
+     stacks carry _sK (6572aec).
+  2. Killing those runs left the MTD port-hop rule in the extra CCs (revert_all runs after prepare), so the next
+     validation runs found no heartbeat over Wi-Fi and were invalid -> revert_all on stacks 1, 2 after every stop.
+  3. The stop at 17:30 did not reach the runners (a PowerShell pipe error kept the command from running), and the
+     17:31 relaunch put a second runner on each extra stack; both shared data_validation/ too -> all stopped at
+     17:35 (runner killed first), one directory per stack (486e434), one runner per stack checked by process list.
+  Stack 0 (campaign) was not touched; its runs 17:21-17:35 overlap extra-stack load and are judged as s0_conc.
+- 17:35 validation restarted: stacks 1, 2, blocks 1-3, data_validation/sK.
