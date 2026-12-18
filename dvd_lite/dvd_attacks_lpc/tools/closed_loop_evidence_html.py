@@ -105,11 +105,120 @@ def run_detail(e, root):
             f"<p>직접 확인:</p><pre class=term>{esc(check)}</pre></details>")
 
 
+def gap_section(path):
+    """one-page exploratory section from tools/sim_real_gap_a2.py output (docs/SIM_REAL_GAP_A2.md has the full text)"""
+    GJ = json.loads(Path(path).read_text())
+    G, RUNS = GJ["summary"], GJ["runs"]
+    R, Sm = G["real"], G["sim"]
+    A = ("ppo", "static_all", "threshold")
+    f3 = lambda v: f"{v:.3f}"  # noqa: E731
+    reg = {a: Sm[a]["registered_fold0_test"] for a in ("ppo", "static_all")}
+    fl = {a: Sm[a]["all_recorded_flight_runs_cl2_flows"] for a in ("ppo", "static_all")}
+    bridge = tbl([
+        ["등록 예측(fold 0 시험 에피소드: 9개 흐름, 비행+지상, 모든 단계 성공 규칙)", f3(reg["ppo"]["breach"]), f3(reg["static_all"]["breach"])],
+        [" └ 그중 지상 에피소드", f3(reg["ppo"]["by_context"]["ground"]["all_steps_rule"]["rate"]),
+         f3(reg["static_all"]["by_context"]["ground"]["all_steps_rule"]["rate"])],
+        [" └ 그중 비행 에피소드", f3(reg["ppo"]["by_context"]["flight"]["all_steps_rule"]["rate"]),
+         f3(reg["static_all"]["by_context"]["flight"]["all_steps_rule"]["rate"])],
+        ["시뮬레이터, 폐루프 6개 흐름의 비행 run만", f3(fl["ppo"]["breach"]), f3(fl["static_all"]["breach"])],
+        ["실측, 시뮬레이터 규칙(모든 단계 성공)으로 다시 센 값", f3(R["ppo"]["reached_all_steps_rule"]["rate"]),
+         f3(R["static_all"]["reached_all_steps_rule"]["rate"])],
+        ["<b>실측, 등록 규칙(마지막 단계의 효과)</b>", f"<b>{f3(R['ppo']['reached_last_step_rule']['rate'])}</b>",
+         f"<b>{f3(R['static_all']['reached_last_step_rule']['rate'])}</b>"]],
+        ["", "CTI+PPO", "최선 고정"])
+    names = {"port_mistaken_web_hop": "웹 호핑 포트를 MAVLink로 오인(모르는 상위 포트 2개 중 낮은 것을 고름)",
+             "web_port_moved": "웹 포트 이동(공격자는 3000번만 앎)",
+             "stale_mav_port": "옮겨 간 MAVLink 포트(스캔과 사용 사이 이동: 타이밍 경쟁)",
+             "default_port_while_hopping": "호핑 중 기본 포트 5760 사용(F04는 정찰 없음)",
+             "fail_endpoint_correct": "끝점은 맞는데 실패(격리·속도 제한 등)"}
+    causes = tbl([[v] + [R[a]["failed_attempt_causes"].get(k, 0) for a in A] for k, v in names.items()]
+                 + [["<b>실패한 시도 전체</b>"] + [f"<b>{sum(R[a]['failed_attempt_causes'].values())}</b>" for a in A]],
+                 ["실패 원인(정찰 제외 시도)", "CTI+PPO", "최선 고정", "임계값"])
+    resc = tbl([[ARM.get(a, a), R[a]["rescans"]["duration_s"]["n"], R[a]["rescans"]["duration_s"]["median"],
+                 R[a]["rescans"]["found"].get("web_hop_port_taken_as_mav", 0),
+                 f"{R[a]['stale_port_failures']['relearned']}/{R[a]['stale_port_failures']['n']}",
+                 R[a]["stale_port_failures"]["t_move_to_relearn_s"].get("median", "–")] for a in A],
+               ["정책", "재스캔", "재스캔 중앙값(초)", "웹 포트를 오인한 재스캔", "옮겨 간 포트 실패 중 재학습", "이동→재학습 중앙값(초)"])
+
+    def grp(arm):
+        from collections import Counter
+        c = Counter()
+        rr = [r for r in RUNS if r["arm"] == arm]
+        tot = Counter()
+        for r in rr:
+            tot.update(r["actions"])
+        for k, v in ((k, v / len(rr)) for k, v in tot.items()):
+            ph, key = k.split("|", 1)
+            if ph != "attack":
+                c[ph] += v
+            elif key.startswith("mav_port_hop:move:invalidated"):
+                c["mav_" + key.rsplit(":", 1)[1]] += v
+            elif key.startswith("mav_port_hop:move"):
+                c["mav_none"] += v
+            elif key.endswith("overlap_end"):
+                c["overlap"] += v
+            else:
+                c[key.split(":")[0]] += v
+        return c
+    C = {a: grp(a) for a in A}
+    lab = [("setup", "준비(공격 전)"), ("teardown", "정리(공격 후)"), ("src_quarantine", "src_quarantine 설정·해제"),
+           ("ip_shuffle", "ip_shuffle 이동(Wi-Fi 구성원은 예외)"), ("fc_stream_div", "fc_stream_div 이동"),
+           ("web_port_hop", "web_port_hop 이동"), ("overlap", "호핑 겹침 종료(기록용, 새 포트 없음)"),
+           ("mav_none", "MAVLink 포트 이동: 공격자 접점 없음"),
+           ("mav_relearned", "MAVLink 포트 이동: 공격자가 쓰던 포트를 무효화, 재시도 안에 재학습"),
+           ("mav_held", "MAVLink 포트 이동: 공격자가 쓰던 포트를 무효화, 그 단계 실패")]
+    acts = tbl([[v] + [f"{C[a].get(k, 0):.2f}" for a in A] for k, v in lab]
+               + [["<b>합계</b>"] + [f"<b>{R[a]['mean_actions_per_run']:.1f}</b>" for a in A]],
+               ["run당 MTD 행동", "CTI+PPO", "최선 고정", "임계값"])
+    rows = []
+    for f in ("SC1_mission_hijack", "SC2_mode_hijack", "SC4_telemetry_deception", "SC6_web_pivot", "SC7_exfiltration", "F04"):
+        def real(a):
+            p = R[a]["per_flow"].get(f)
+            return f"{p['last_step']}/{p['n']} ({p['all_steps']})" if p else "–"
+        sim = lambda a, src: Sm[a][src]["by_scenario_context"]  # noqa: E731
+        rr = []
+        for a in ("ppo", "static_all"):
+            bs = [v for k, v in sim(a, "registered_fold0_test").items() if k.split("|")[0] == f]
+            n = sum(v["n"] for v in bs)
+            rr += [f"{sum(v['rate'] * v['n'] for v in bs) / n:.2f}" if n else "–",
+                   f"{sim(a, 'all_recorded_flight_runs_cl2_flows').get(f + '|flight', {}).get('rate', float('nan')):.2f}",
+                   f"<b>{real(a)}</b>"]
+        rows.append([esc(f), esc(R["ppo"]["per_flow"][f]["path"].replace("recon_scan", "recon"))] + rr + [real("threshold")])
+    flows = tbl(rows, ["흐름", "경로", "시뮬 PPO 등록", "시뮬 PPO 비행", "실측 PPO", "시뮬 고정 등록", "시뮬 고정 비행",
+                       "실측 고정", "실측 임계값"])
+    return f"""<h2>2b. 시뮬레이터 예측과 왜 다른가 (탐색적 분석, 사전 등록 아님)</h2>
+<p class=note>등록 결과가 나온 뒤 한 분석이에요. 재학습도 새 run도 없어요. 위의 등록 숫자는 하나도 바뀌지 않아요. 전체 글과 표는
+<code>docs/SIM_REAL_GAP_A2.md</code>에 있어요. 시뮬레이터 쪽은 등록된 fold-0 A2 평가를 그대로 다시 돌려 0.523과 0.635가 정확히 나오는 것을
+확인한 뒤, 단계마다 무엇이 막았는지를 기록했어요.</p>
+<ul>
+<li><b>예측과 실험의 조건이 달랐어요.</b> 예측은 9개 흐름의 비행·지상 에피소드 평균이고, 지상에서는 비행 중엔 꺼지는 Wi-Fi 메커니즘
+(wifi_psk_rot)이 거의 모든 차단을 했어요. 실험은 6개 흐름, 전부 비행이에요. 같은 조건으로 좁히면 시뮬레이터는 고정 1.000, PPO 0.815를 예측해요.</li>
+<li><b>비행 중 시뮬레이터에서는 포트 호핑이 A2를 못 막아요.</b> 재스캔하면 늘 새 포트를 찾는다고 보기 때문이에요(타이밍 a = 1). PPO의 이점은
+미끼가 waypoint_inject를 막는 것뿐인데, 실측에서 미끼에 속은 run은 280개 중 0개예요(공격자가 5770번을 아는 서비스로 보고 건너뜀).</li>
+<li><b>실측에서 포트 호핑은 공격자를 막았지만 다른 방식이었어요.</b> 실패한 시도의 절반 이상이 웹 호핑 포트를 MAVLink로 오인한 것이에요.
+두 호핑이 함께 켜지면 모르는 상위 포트가 두 개 보이고, 공격자 규칙은 낮은 쪽을 골라요. 진짜 타이밍 경쟁(옮겨 간 포트)은 적었고 대부분
+재시도 안에 다시 찾았어요. MAVLink 호핑만 켠 임계값 정책에서는 오인이 0이었고, 공격자가 20/20 이겼어요.</li>
+<li><b>판정 규칙이 달라요.</b> 시뮬레이터는 모든 단계가 성공해야 침해예요. 테스트베드는 마지막 단계의 효과로 판정하고, 공격자는 앞 단계가
+실패해도 계속 가요. 실측 침해의 절반은 앞 단계가 실패한 뒤에 났어요(SC6·F04는 웹 로그인 단계가 매번 막혔는데도 도달).</li>
+<li><b>PPO와 고정이 같게 나온 이유:</b> 두 정책 모두 두 포트 호핑을 공격 내내 켜 뒀고, 관찰된 실패는 사실상 전부 이 둘 때문이에요.
+PPO가 더 한 행동(격리 재설정, ip_shuffle, 스트림 변경, 미끼)은 이 공격자와 접점이 보이지 않았어요. 공격자가 쓰던 포트를 무효화한 이동은
+두 정책 모두 run당 0.63회였어요.</li>
+</ul>
+<h3>예측에서 실측까지</h3>{bridge}
+<h3>실패한 시도의 원인</h3>{causes}
+<h3>재스캔과 재학습</h3>{resc}
+<p class=note>시뮬레이터의 재시도 수(2), 재스캔 시간(모델 43초, 실측 중앙값 37초), 타이밍 a(실측 재스캔 298개 중 296개가 스캔 끝의 포트)는
+실측과 맞아요. 맞지 않는 것은 재시도에 시간이 들지 않는다는 가정, 호핑 포트를 늘 다시 찾는다는 가정, 미끼 효과, 모든 단계 성공 규칙이에요.</p>
+<h3>PPO의 run당 48.6개 행동은 무엇이었나</h3>{acts}
+<h3>흐름별 (실측 칸: 등록 규칙 k/n, 괄호는 모든 단계 성공)</h3>{flows}"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("evdir"); ap.add_argument("root"); ap.add_argument("out")
     ap.add_argument("--walk", nargs=2, default=None)
     ap.add_argument("--cl2", default=None, help="closed loop 2: closed_loop_a2_stats.json (page for that campaign)")
+    ap.add_argument("--gap", default=None, help="with --cl2: sim_real_gap_a2.json (exploratory section)")
     x = ap.parse_args()
     ev = Path(x.evdir)
     E = json.loads((ev / "evidence.json").read_text())
@@ -163,7 +272,7 @@ def main():
             css=CSS, n=len(E), agree=agree, nfiles=len(man.read_text().splitlines()) if man.exists() else 0,
             man=esc(str(man)), root=esc(x.root), code=CODE, py=PY, arms=arm_rows, cmp=cmp_rows, flows=flow_rows,
             stacks=", ".join(f"테스트베드 {k}: {v}" for k, v in sorted(st.items(), key=lambda kv: str(kv[0]))),
-            power=f"{S['power']['registered (fold 0)']['exact_power']:.2f}",
+            power=f"{S['power']['registered (fold 0)']['exact_power']:.2f}", gap=gap_section(x.gap) if x.gap else "",
             table=tbl(rows, head), runs="".join(run_detail(e, x.root) for e in E))
         Path(x.out).write_text(doc)
         print("wrote", x.out, f"{len(doc) / 1e6:.2f} MB; agreement {agree}/{len(E)}; stacks {dict(st)}")
@@ -278,6 +387,7 @@ run 폴더의 원 파일(pcap, meta.json, mtd_actions.jsonl)과 명령 기록(lo
 두 정책 모두 시뮬레이터 예측(PPO 0.523, 고정 0.635)보다 공격자가 훨씬 자주 이겼어요.</p>
 <h3>흐름별</h3>
 {flows}
+{gap}
 <h2>직접 확인하는 법 (WSL에서)</h2>
 <pre class=term>sha256sum -c {man} | grep -c ': OK'        # 파일이 바뀌지 않았는지
 cd {code}
