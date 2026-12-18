@@ -65,6 +65,17 @@ main)
     echo "$(date +%T) === block $B $F r$REP order $ORDER"
     for A in ${ORDER//,/ }; do arm $A $F $REP A2 < /dev/null; done
   done
+  # §12.3: an invalid run is run once more with the same seed (the invalid one is moved aside, not deleted)
+  if [ ! -f $OUT2/rerun.done ]; then
+    mkdir -p $D/mtd_closed_loop_invalid
+    $VPY $L/tools/closed_loop_a2_plan.py invalid --data $D/mtd_closed_loop > $OUT2/invalid.txt
+    while read DIR F A REP; do
+      [ "$(date +%s)" -ge "$CAP" ] && { echo "time cap: no re-run of $DIR"; continue; }
+      mv "$DIR" $D/mtd_closed_loop_invalid/ && echo "re-run $F $A r$REP (invalid: $(basename $DIR))"
+      arm $A $F $REP A2 < /dev/null
+    done < $OUT2/invalid.txt
+    touch $OUT2/rerun.done
+  fi
   ;;
 esac
 $VPY mtd_internal/multi_mtd.py revert_all

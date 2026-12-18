@@ -71,12 +71,21 @@ def plan(x):
     print(f"{x.blocks} blocks over {len(flows)} flows ({', '.join(flows)}); threshold in blocks 1-{x.threshold_blocks}")
 
 
+def invalid(x):
+    """Invalid A2 main runs (valid_run false), one line each: dir flow arm seed (for the one re-run, §12.3)."""
+    arm = {"ppo": "ppo", "static_all": "static", "threshold": "threshold"}
+    for m in runs(x.data, "*_wifi_A2_r3[0-9][0-9]"):
+        if not m.get("valid_run") and int(re.search(r"_r(\d+)$", m["run_id"]).group(1)) > 300:
+            print(Path(x.data) / m["run_id"], m["scenario"], arm.get(m["policy"], m["policy"]),
+                  re.search(r"_r(\d+)$", m["run_id"]).group(1))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["smoke", "plan"])
+    ap.add_argument("mode", choices=["smoke", "plan", "invalid"])
     ap.add_argument("--data"); ap.add_argument("--subset"); ap.add_argument("--scen"); ap.add_argument("--smoke"); ap.add_argument("--exclude")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default="")
     ap.add_argument("--seed", type=int, default=2026); ap.add_argument("--first-seed", type=int, default=301)
     ap.add_argument("--blocks", type=int, default=130); ap.add_argument("--threshold-blocks", type=int, default=20)
     x = ap.parse_args()
-    smoke(x) if x.mode == "smoke" else plan(x)
+    {"smoke": smoke, "plan": plan, "invalid": invalid}[x.mode](x)
