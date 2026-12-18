@@ -41,6 +41,19 @@ arm() {
     threshold) cl $2 threshold $3 $4 --on-levels $TV ;;
   esac
 }
+if [ "${2:-}" = validate ]; then
+  # §12.4 validation: blocks 1-3 of the plan (already run on stack 0) on this stack, written to data_validation/
+  # (never pooled with the campaign); then tools/stack_validation.py applies the fixed acceptance rule
+  export TIFS_DATA=$RUN/data_validation; D=$TIFS_DATA
+  mkdir -p $D/mtd_closed_loop
+  sed -n '2,4p' $OUT2/plan.tsv | while IFS=$'\t' read B F REP ORDER; do
+    echo "$(date +%T) [s$K] === validation block $B $F r$REP order $ORDER"
+    for A in ${ORDER//,/ }; do arm $A $F $REP A2 < /dev/null; done
+  done
+  $VPY mtd_internal/multi_mtd.py revert_all
+  rm -f $OUT2/runners/s$K
+  exit 0
+fi
 tail -n +2 $OUT2/plan.tsv | while IFS=$'\t' read B F REP ORDER; do
   [ "$(date +%s)" -ge "$CAP" ] && { echo "$(date +%T) [s$K] time cap reached before block $B"; break; }
   [ -f $OUT2/stop.s$K ] && { echo "$(date +%T) [s$K] stop file"; break; }
