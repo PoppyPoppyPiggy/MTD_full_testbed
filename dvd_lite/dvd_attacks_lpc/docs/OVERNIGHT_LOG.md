@@ -122,3 +122,8 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
 - 10:55-13:31 closed loop 48/48 valid (46 new + the 2 kept none runs), rc 0 for every run. Reached: none 12/12,
   CTI+PPO 2/12, static 1/12, threshold 0/12; Cochran Q p = 2.8e-6; MTD arms not separable (Holm p = 1.0).
 - 13:31 report step ok; results section added to the report (89ee578 and the follow-up commit). Run complete.
+- 15:35 closed loop 2 smoke: the first version looped over every subset flow and would have run SC3 (flight_termination)
+  without MTD, which EVAL_CRITERIA 11.5 keeps out of the flight closed loop. Caught after SC1: closed_loop.hold set, the
+  waiting SC3 process (not started) and the step killed by session id; smoke skips SC3/F13/SC5/F02 (d211314). SC3 never ran.
+- 15:39-15:49 smoke: SC1 and F04 reach their objective without MTD; A2 smoke (SC2, static, seed 300) valid, 4 re-scan retries.
+- 15:50 EVAL_CRITERIA 12 registered (1a46c57); 15:51 closed loop 2 main started, cap 14 h (05:51 on 12-19).
