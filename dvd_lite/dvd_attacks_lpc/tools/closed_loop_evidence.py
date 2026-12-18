@@ -176,6 +176,13 @@ def one_run(rd, cmds):
             "steps": steps, "pcap": pe}
 
 
+_CMDS = []
+
+
+def _one(rd):
+    return one_run(rd, _CMDS)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-root")
@@ -183,6 +190,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--one")
     ap.add_argument("--cmdlog")
+    ap.add_argument("--jobs", type=int, default=1)
     x = ap.parse_args()
     if x.one:
         rd = Path(x.one)
@@ -210,9 +218,19 @@ def main():
     cmds = load_cmds(root / "logs" / "commands.jsonl")
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
-    runs = []
-    for rd in sorted((root / "data" / "mtd_closed_loop").glob(x.glob)):
-        if (rd / "meta.json").exists():
+    rds = [rd for rd in sorted((root / "data" / "mtd_closed_loop").glob(x.glob)) if (rd / "meta.json").exists()]
+    global _CMDS
+    _CMDS = cmds
+    if x.jobs > 1:                                  # one run per worker (fork: the command log is shared, not copied)
+        import multiprocessing as mp
+        with mp.get_context("fork").Pool(x.jobs) as pool:
+            runs = []
+            for r in pool.imap(_one, rds):
+                runs.append(r)
+                print(r["run_id"], r["objective_reached"], flush=True)
+    else:
+        runs = []
+        for rd in rds:
             runs.append(one_run(rd, cmds))
             print(runs[-1]["run_id"], runs[-1]["objective_reached"], flush=True)
     man = [f"{f['sha256']}  {f['path']}" for r in runs for f in r["files"].values()]
