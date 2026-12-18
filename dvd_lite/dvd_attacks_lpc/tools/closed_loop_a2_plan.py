@@ -26,6 +26,9 @@ def smoke(x):
     subset, scen = x.subset.split(","), set(x.scen.split(","))
     ok, excluded = [], {}
     for f in subset:
+        if f in (x.exclude or "").split(","):
+            excluded[f] = "EVAL_CRITERIA 11.5: loses the vehicle or cuts the link (next flight cannot be set up)"
+            continue
         if f in scen:
             ms = [m for m in runs(x.data, f"*_{f}_flight_none_wifi_r20[123]") if m.get("valid_run")]
             reached = sum(bool(m["objective_reached"]) for m in ms)
@@ -71,7 +74,7 @@ def plan(x):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["smoke", "plan"])
-    ap.add_argument("--data"); ap.add_argument("--subset"); ap.add_argument("--scen"); ap.add_argument("--smoke")
+    ap.add_argument("--data"); ap.add_argument("--subset"); ap.add_argument("--scen"); ap.add_argument("--smoke"); ap.add_argument("--exclude")
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=2026); ap.add_argument("--first-seed", type=int, default=301)
     ap.add_argument("--blocks", type=int, default=130); ap.add_argument("--threshold-blocks", type=int, default=20)

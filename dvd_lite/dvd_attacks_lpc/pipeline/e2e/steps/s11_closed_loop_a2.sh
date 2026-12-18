@@ -13,6 +13,7 @@ set -uo pipefail
 RD=$R/ppo/main/member/cti/p0/b0.5/f0
 IFS='|' read PP SV TV <<< "$($VPY $E/pick_policies.py $RD)"
 OUT2=$R/closed_loop_a2
+CL_EXCLUDE=SC3_crash,F13,SC5_c2_denial,F02
 mkdir -p $OUT2
 touch /home/user/tifs/harness_v3.enabled /home/user/tifs/round5b.skip
 # docker events of the campaign, for the evidence page (the daemon keeps no history)
@@ -41,10 +42,14 @@ case "${1:-main}" in
 smoke)
   for F in ${SUBSET//,/ }; do
     case ",$SCEN," in *",$F,"*) continue ;; esac          # already run over Wi-Fi in s09 (12/12 reached)
+    # §11.5: flows that lose the vehicle (flight_termination: SC3, F13) or cut the link (link_flood: SC5, F02) are
+    # not run in the flight closed loop - the next run's flight could not be set up
+    case ",$CL_EXCLUDE," in *",$F,"*) echo "skip $F (EVAL_CRITERIA 11.5)"; continue ;; esac
     arm none $F 300 A1
   done
   arm static SC2_mode_hijack 300 A2
-  $VPY $L/tools/closed_loop_a2_plan.py smoke --data $D/mtd_closed_loop --subset $SUBSET --scen $SCEN --out $OUT2/smoke.json
+  $VPY $L/tools/closed_loop_a2_plan.py smoke --data $D/mtd_closed_loop --subset $SUBSET --scen $SCEN \
+    --exclude $CL_EXCLUDE --out $OUT2/smoke.json
   ;;
 plan)
   $VPY $L/tools/closed_loop_a2_plan.py plan --smoke $OUT2/smoke.json --out $OUT2/plan.tsv --seed 2026 \
