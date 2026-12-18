@@ -317,6 +317,85 @@ def sec_training(run):
     return "\n".join(out)
 
 
+# ----------------------------------------------------------------------------------------- 6 results
+ARM_NAMES = {"no_mtd": "no MTD", "best_static": "best static", "best_threshold": "threshold",
+             "ppo_nocti": "PPO (no CTI)", "ppo_cti": "CTI+PPO"}
+
+
+def sec_results(run):
+    R, D = run / "results", run / "data"
+    out = []
+    g = jload(R / "ppo_grid_stats.json")
+    if g:
+        cells = g["cells"]
+        lv_names = {"A1": "A1 scripted", "A2": "A2 retries", "A3": "A3 best response"}
+        fig, axs = plt.subplots(1, 3, figsize=(7.0, 1.9), sharey=True)
+        for ax, lv in zip(axs, ("A1", "A2", "A3")):
+            c = cells.get(f"member|0.5|{lv}", {}).get("arms", {})
+            arms = [a for a in ARM_NAMES if a in c]
+            for y, a in enumerate(arms):
+                v, (lo, hi) = c[a]["breach"], c[a]["ci95_cluster"]
+                col = ACC if a == "ppo_cti" else SEC
+                ax.plot([lo, hi], [y, y], color=col, lw=1.2, solid_capstyle="round")
+                ax.plot([v], [y], "o", color=col, ms=4.5, mec="white", mew=0.8)
+            ax.set_yticks(range(len(arms)), [ARM_NAMES[a] for a in arms])
+            ax.set_xlim(-0.02, 1.02); ax.set_xlabel("breach rate"); ax.invert_yaxis()
+            n = c.get("ppo_cti", {})
+            ax.set_title(f"{lv_names[lv]} ({n.get('n_trajectories', '?')} traj.)", fontsize=7)
+        out += ["<h3>공격자 수준별 침해율 (멤버·예산 0.5·p=0, 5겹 합침, 점 = 침해율, 선 = 궤적 클러스터 부트스트랩 95% CI)</h3>",
+                fig_png(fig)]
+        rows = []
+        for k, c in cells.items():
+            s_, b_, lv = k.split("|")
+            for nm, t in c["comparisons"].items():
+                rows.append({"standing": s_, "budget": float(b_), "attacker": lv,
+                             "CTI+PPO vs": ARM_NAMES[nm.replace("cti_ppo_vs_", "")], "diff": t["diff"],
+                             "95% CI (cluster)": f"[{t['ci95_cluster'][0]:.3f}, {t['ci95_cluster'][1]:.3f}]",
+                             "test": t["test"].split(" (")[0], "p": t["p"], "p (Holm)": t.get("p_holm"),
+                             "traj. Wilcoxon p": t.get("wilcoxon_traj_p"), "folds": len(t["folds"])})
+        df = pd.DataFrame(rows)
+        main = df[(df["standing"] == "member") & (df["budget"] == 0.5)]
+        out += ["<h3>주 비교 (Holm 보정 9개 검정: 멤버·예산 0.5 × A1/A2/A3 × 기준 3개)</h3>", table(main),
+                note("차이 = CTI+PPO − 기준, 음수면 CTI+PPO가 덜 뚫렸어요. A1·A2는 같은 궤적·같은 난수 표의 짝 비교(정확 McNemar), "
+                     "A3는 정책마다 다른 시나리오를 평가해서 짝이 없어 Fisher 정확 검정이에요. Holm은 사전 등록에 없던 것을 "
+                     "더한 거예요(더 보수적인 쪽). 클러스터 CI가 0을 포함하면 순위를 주장하지 않아요."),
+                "<details><summary>나머지 칸 전부 (보정 안 한 보조 결과)</summary>",
+                table(df[~df.index.isin(main.index)], 200), "</details>"]
+        sd = pd.DataFrame([{"standing": k.split("|")[0], "arm": "CTI+PPO" if k.split("|")[1] == "cti" else "PPO (no CTI)",
+                            "budget": k.split("|")[2], "seeds": v["n_seeds"], "median": v["median"],
+                            "IQR": f"[{v['iqr'][0]:.3f}, {v['iqr'][1]:.3f}]",
+                            "feasible (val.)": v["feasible_share_validation"],
+                            "folds without policy": ", ".join(v["folds_no_selected_policy"]) or "–"}
+                           for k, v in g["seeds"].items()])
+        out += ["<h3>시드 분산 (held-out 결정적 정책, A1, 모든 겹의 모든 시드)</h3>", table(sd, 40)]
+    else:
+        out.append(note("PPO 통계 파일(results/ppo_grid_stats.json)이 아직 없어요."))
+    rows = []
+    for m in sorted((D / "mtd_closed_loop").glob("*/meta.json")):
+        j = jload(m) or {}
+        if not j.get("valid_run", True):
+            continue
+        rep = re.search(r"_r(\d+)$", m.parent.name)
+        rows.append({"scenario": j.get("scenario"), "arm": j.get("policy"), "rep": int(rep.group(1)) if rep else 0,
+                     "breached": bool(j.get("objective_reached")), "MTD actions": len(j.get("mtd_actions", []))})
+    if rows:
+        cl = pd.DataFrame(rows)
+        piv = cl.groupby(["scenario", "arm"]).agg(breached=("breached", "sum"), runs=("breached", "size"),
+                                                  mtd_actions=("MTD actions", "mean")).reset_index()
+        piv["breached / runs"] = piv["breached"].astype(str) + " / " + piv["runs"].astype(str)
+        tot = cl.groupby("arm").agg(breached=("breached", "sum"), runs=("breached", "size")).reset_index()
+        tot["breached / runs"] = tot["breached"].astype(str) + " / " + tot["runs"].astype(str)
+        out += ["<h3>폐루프 결과 (실제 테스트베드, 시나리오 × 정책 팔 × 반복)</h3>",
+                table(piv[["scenario", "arm", "breached / runs", "mtd_actions"]], 40), "<p>팔별 합계:</p>",
+                table(tot[["arm", "breached / runs"]]),
+                note("반복이 팔마다 3회라서 등록한 유의성 검정(팔마다 5회 이상)은 하지 않았어요. 수치는 기술 통계예요. "
+                     "PPO 팔은 멤버·예산 0.5·fold 0에서 등록 규칙으로 고른 정책 하나를 써요.")]
+    st = jload(R / "closed_loop_stats.json")
+    if st:
+        out += [f"<p>closed_loop_stats.json: 완전한 블록 {st.get('n_blocks_complete')}개, 팔별 반복 {esc(str(st.get('reps_per_policy')))}.</p>"]
+    return "\n".join(out)
+
+
 # ----------------------------------------------------------------------------------------- 5 console
 def sec_console(run):
     out = []
@@ -385,7 +464,8 @@ def build(run):
               "MTD가 실제로 실행한 명령(iptables/nsenter), 그리고 결과가 시간순으로 나와요. ▶로 한 줄씩 넘기거나 재생하세요.", runs_html),
              ("s3", "3. 데이터 둘러보기", "원시 패킷 → 공격 도구 기록 → 1초 창 특징 → 라벨 → 분할 순서로 데이터가 어떻게 생겼는지 보여줘요.", sec_data(run)),
              ("s4", "4. 학습 과정", "CTI 모델과 PPO 정책이 어떻게 학습되었고, 배포할 시드를 어떤 규칙으로 골랐는지예요.", sec_training(run)),
-             ("s5", "5. 콘솔 기록", "각 단계의 터미널 출력 끝부분이에요. 전체는 녹화 파일로 다시 볼 수 있어요.", sec_console(run))]
+             ("s6", "5. 결과", "시뮬레이터 PPO 격자의 통계(클러스터 CI, McNemar, Holm)와 실제 테스트베드 폐루프 결과예요.", sec_results(run)),
+             ("s5", "6. 콘솔 기록", "각 단계의 터미널 출력 끝부분이에요. 전체는 녹화 파일로 다시 볼 수 있어요.", sec_console(run))]
     nav = "".join(f'<a href="#{i}">{esc(t)}</a>' for i, t, _, _ in parts)
     body = "".join(f'<h2 id="{i}">{esc(t)}</h2><p class="lead">{esc(lead)}</p>{h}' for i, t, lead, h in parts)
     doc = (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
