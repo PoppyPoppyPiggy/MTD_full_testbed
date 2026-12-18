@@ -117,3 +117,8 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
   Hop legit_unavail = mean of 6 (e31b9bb, §11.9). PPO grid 2 (40/130 done) set aside in `_superseded/ppo_n1_costs_*`;
   grid 3 started 06:48. On that restart the grid-2 xargs session survived (56 workers) and was killed at once; no
   grid-2 report reached the new results/ppo.
+- 10:54 PPO grid 3 done, 130/130, 0 failed. Statistics: tools/ppo_grid_stats.py (06d1ea1). Holm over the main family
+  (member, b0.5, A1-A3 x 3 references, 9 tests) is an addition to the registration, labelled as such.
+- 10:55-13:31 closed loop 48/48 valid (46 new + the 2 kept none runs), rc 0 for every run. Reached: none 12/12,
+  CTI+PPO 2/12, static 1/12, threshold 0/12; Cochran Q p = 2.8e-6; MTD arms not separable (Holm p = 1.0).
+- 13:31 report step ok; results section added to the report (89ee578 and the follow-up commit). Run complete.

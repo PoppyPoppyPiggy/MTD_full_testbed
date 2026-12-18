@@ -388,11 +388,18 @@ def sec_results(run):
         out += ["<h3>폐루프 결과 (실제 테스트베드, 시나리오 × 정책 팔 × 반복)</h3>",
                 table(piv[["scenario", "arm", "breached / runs", "mtd_actions"]], 40), "<p>팔별 합계:</p>",
                 table(tot[["arm", "breached / runs"]]),
-                note("반복이 팔마다 3회라서 등록한 유의성 검정(팔마다 5회 이상)은 하지 않았어요. 수치는 기술 통계예요. "
-                     "PPO 팔은 멤버·예산 0.5·fold 0에서 등록 규칙으로 고른 정책 하나를 써요.")]
+                note("PPO 팔은 멤버·예산 0.5·fold 0에서 등록 규칙으로 고른 정책 하나, 고정·임계값 팔은 같은 fold에서 고른 "
+                     "예산 내 벡터예요(고정: MAVLink 포트 호핑 0.75 + 웹 포트 호핑 0.5, 임계값: MAVLink 포트 호핑 1.0, CTI 경보 2창 뒤 켜고 유지).")]
     st = jload(R / "closed_loop_stats.json")
-    if st:
-        out += [f"<p>closed_loop_stats.json: 완전한 블록 {st.get('n_blocks_complete')}개, 팔별 반복 {esc(str(st.get('reps_per_policy')))}.</p>"]
+    if st and st.get("pairwise", {}).get("reached"):
+        pw = pd.DataFrame([{"pair": k.replace("|", " vs "), "diff (first − second)": v["diff_mean"], "test": v["test"],
+                            "p": v["p"], "p (Holm)": v.get("p_holm"), "blocks": v["n"]}
+                           for k, v in st["pairwise"]["reached"].items()])
+        om = st.get("omnibus", {}).get("reached", {})
+        out += [f"<h3>폐루프 짝 검정 (블록 = 시나리오 × 반복, 완전한 블록 {st.get('n_blocks_complete')}개)</h3>",
+                f"<p>전체: {esc(str(om.get('test')))} Q = {om.get('Q', float('nan')):.2f}, p = {om.get('p', float('nan')):.2g}.</p>",
+                table(pw),
+                note("블록이 12개라서 MTD 팔끼리의 차이(0–2건)는 검정력이 없어요. MTD 대 무방어 차이만 유의해요.")]
     return "\n".join(out)
 
 
