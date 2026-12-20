@@ -177,3 +177,43 @@ def test_urs_projection_ignores_the_attack_path():
         o = env.reset(env.all_runs[0])
         acts.append(tuple(mm.urs_policy(1)(o, env, np.random.default_rng(7))))
     assert acts[0] == acts[1]
+
+
+def test_identification_persists_between_steps_without_a_rescan():
+    """A1 (no re-scan): one identification from the recon decides every MAVLink step, so with timing staleness off
+    fingerprint and mode_inject succeed or fail together"""
+    env = make_env(SC2)
+    env.timing, env.profile = timing_for(env), "A1"
+    env.ambiguity = {"q_misid": 0.5, "p_web_relearn": 0.0}
+    env.timing_stale = lambda i, k, tech: False
+    env.breach_rule = "last_step"
+    for seed in range(20):
+        env.crn, env._draw = (seed, 1, 0), {}
+        env.reset(env.all_runs[0])
+        lv, done = on("mav_port_hop", "web_port_hop"), False
+        while not done:
+            _, _, _, done, _ = env.step(lv)
+        assert env.alive[1] == env.alive[2]
+    env.crn = None
+
+
+def test_web_retry_needs_relearn_and_timing():
+    path = ["cc_bruteforce", "mission_extract"]
+    env = make_env(path)
+    env.timing, env.profile, env.retries = timing_for(env), "A2", 2
+    env.reset(env.all_runs[0])
+    env.lv = on("web_port_hop")
+    iw = IX["web_port_hop"]
+    env.ambiguity = {"q_misid": 0.0, "p_web_relearn": 1.0}
+    assert env._retry_ok(i=iw, k=0, tech="cc_bruteforce") is True
+    env._timing_retry_fail_p = lambda i: 1.0
+    env._draw = {}
+    assert env._retry_ok(i=iw, k=0, tech="cc_bruteforce") is False
+
+
+def test_cli_rejects_ambiguity_with_until_end(tmp_path):
+    import subprocess
+    r = subprocess.run([sys.executable, str(ROOT / "mtd/multi_mtd_ppo.py"), "--pred", "x", "--effect", "x",
+                        "--resources", "x", "--out", str(tmp_path), "--timing-model", "x",
+                        "--endpoint-ambiguity", "x"], capture_output=True, text=True)
+    assert r.returncode != 0 and "first_contact" in r.stderr

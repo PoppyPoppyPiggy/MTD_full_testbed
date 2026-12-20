@@ -250,7 +250,7 @@ class TraceEnv:
     # phases and the same retries, whatever order they consume them in (EXPERIMENT_AUDIT finding 2).  One draw per
     # name per episode: a mechanism raised from p0 to p stops the step iff u < p, the same law as the old
     # conditional redraw.  In training (crn None) the names are drawn from self.rng.
-    U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB = 1, 2, 3, 4, 5, 6, 7
+    U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB, U_WEB, U_AMB_RECON = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -272,8 +272,11 @@ class TraceEnv:
             return False
         if p is None and self.ambiguity is not None and MECHS[i] == "web_port_hop":
             # the attacker's endpoint rule accepts the web UI only on its published port (tifs/testbed.py
-            # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn
-            p = 1.0 - float(self.ambiguity["p_web_relearn"])
+            # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn (per scan),
+            # and the retry must still win the timing race
+            pw, p_t = float(self.ambiguity["p_web_relearn"]), self._timing_retry_fail_p(i)
+            return any(self._u(self.U_WEB, k, r) < pw and self._u(self.U_RETRY, k, i, r) >= p_t
+                       for r in range(self.retries))
         if p is None:
             p = self._timing_retry_fail_p(i)
         return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
@@ -350,28 +353,34 @@ class TraceEnv:
     def _ambiguity_stop(self, k, tech, lv):
         """endpoint ambiguity (closed loop 2, docs/SIM_REAL_GAP_A2.md §1.3): with both port hops on, the attacker
         sees two unknown high ports and its rule (tifs/testbed.py unknown_mav_port: the lowest) takes the web hop
-        port for MAVLink with probability q per scan.  The first attempt uses the scan before the step; each A2
-        retry re-scans and draws again.  Not used without the timing model (the effect matrix has no such cell)."""
+        port for MAVLink with probability q per SCAN.  As in the testbed (scenario_runner.run_steps carries `known`
+        across steps and changes it only after a recon), the identification is drawn only at a scan and persists
+        until the next one: the episode's recon (first MAVLink step with both hops on) and every A2 re-scan.
+        Attempt j (0 = first, j >= 1 = retry after a re-scan) reaches the real endpoint iff the identification in
+        force is right AND the port is not stale (first attempt: timing_stale; retry j: the same U_RETRY(k, i, j-1)
+        draw as _retry_ok), decided jointly per attempt; the timing branch of step() then skips mav_port_hop for
+        this step (amb_done).  Only with the timing model and stop_rule first_contact (checked in main): the
+        timing race is a first-contact model, and an until_end step would need the decision deferred."""
         if self.ambiguity is None or self.timing is None or self.endpoint(tech) != "router":
             return
         if not (lv[MECHS.index("mav_port_hop")] > 0 and lv[MECHS.index("web_port_hop")] > 0):
+            self.amb_ident = None            # one unknown high port at most: the next scan identifies it
             return
-        # attempt j (0 = first, j >= 1 = A2 retry after a re-scan) reaches the real endpoint iff its scan picked the
-        # MAVLink port (draw U_AMB(k, j) >= q) AND that port is not stale (timing race: first attempt timing_stale,
-        # retry j the same U_RETRY(k, i, j - 1) draw as _retry_ok).  Timing and identification are decided jointly
-        # per attempt here, and the timing branch of step() skips mav_port_hop for this step (amb_done).
         q = float(self.ambiguity["q_misid"])
         ih = MECHS.index("mav_port_hop")
         n_retry = 0 if self.profile == "A1" else self.retries
-        timed = ih in [MECHS.index(m) for m in self.timing.get("moving", self.ENDPOINT_MOVING)]
+        timed = "mav_port_hop" in self.timing.get("moving", self.ENDPOINT_MOVING)
         p_t = self._timing_retry_fail_p(ih) if timed else 0.0
+        if self.amb_ident is None:            # the scan before the step: the episode's recon
+            self.amb_ident = self._u(self.U_AMB_RECON) >= q
         ok = False
         for j in range(n_retry + 1):
             if j == 0:
                 stale = timed and self.timing_stale(ih, k, tech)
             else:
+                self.amb_ident = self._u(self.U_AMB, k, j) >= q          # re-scan: new identification
                 stale = timed and self._u(self.U_RETRY, k, ih, j - 1) < p_t
-            if self._u(self.U_AMB, k, j) >= q and not stale:
+            if self.amb_ident and not stale:
                 ok = True
                 break
         self.amb_done.add(k)
@@ -448,6 +457,7 @@ class TraceEnv:
             self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
         self.hop_seen = {}                   # step k -> mav_port_hop was on in some window of the step
         self.amb_done = set()                # steps whose port-hop outcome _ambiguity_stop decided
+        self.amb_ident = None                # last scan's MAVLink identification: None (no scan yet), True, False
         return self._obs()
 
     def _obs(self):
@@ -991,6 +1001,9 @@ def main():
                          "(--attacker A1 with --attacker-levels), not for the branch-switching ProfileEnv")
     if x.endpoint_ambiguity and not x.timing_model:
         raise SystemExit("--endpoint-ambiguity needs --timing-model (it refines the timing race of the port hops)")
+    if x.endpoint_ambiguity and x.stop_rule != "first_contact":
+        raise SystemExit("--endpoint-ambiguity needs --stop-rule first_contact (the timing race it refines is a "
+                         "first-contact model; the registered A2 evaluation used first_contact)")
     torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
