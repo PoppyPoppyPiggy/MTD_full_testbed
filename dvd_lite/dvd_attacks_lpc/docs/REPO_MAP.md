@@ -97,7 +97,7 @@
 | make_figures.py, make_flow40_view.py, plot_timing_model.py, make_notebook.py, build_notebook.py, build_report_html.py | 그림, 갤러리, 노트북, HTML 보고서(10단계). |
 | analyze_runs.py, net_metrics.py | 09단계 네트워크·회복력 지표. |
 | effect_analysis.py, effect_matrix_ci.py, closed_loop_stats.py, attacker_compare.py, budget_sweep_report.py, mini_loop_report.py, wifi_path_report.py, verify_summary.py | 결과 분석·통계 보고. |
-| fit_timing.py, fit_calibration.py, h_recon_v2.py, merge_member_costs.py, merge_ppo_reports.py, cti_path_eval.py, cti_wifi_calib.py, weight_validity.py, check_stage.py | 모델 적합, 병합, 보정, 단계 점검. |
+| fit_timing.py, fit_endpoint_ambiguity.py, fit_calibration.py, h_recon_v2.py, merge_member_costs.py, merge_ppo_reports.py, cti_path_eval.py, cti_wifi_calib.py, weight_validity.py, check_stage.py | 모델 적합, 병합, 보정, 단계 점검. |
 | network_consistency.py, diag_training.py, reward_sweep.py, reward_decomposition.py | 옛 v10~v12 시뮬레이터 진단. |
 | analyze_bus.py, events_to_timeline.py, gen_*.py, extract_mav_metrics.py, export_to_ns3.py, packet_monitor.py, generate_attack_profiles.py, integrate_mtd_interface.py, run_all_attacks.py, wiki_parse_attacks.py, compute_mtd_metrics.py | 옛 bus 로그·공격 스크립트 도구. |
 | attack_visualizer/, matlab/, ns3/, mavlink/ | 옛 시각화 도구. |

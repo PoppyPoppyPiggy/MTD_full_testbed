@@ -1,0 +1,156 @@
+"""Simulator-testbed fidelity options of mtd/multi_mtd_ppo.py TraceEnv (docs/SIM_FIDELITY_FIXES.md) and the URS
+baseline.  Synthetic one-run traces; no testbed, no training."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("torch")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "mtd")]
+
+import multi_mtd_ppo as mm  # noqa: E402
+
+M, L, K = len(mm.MECHS), len(mm.LEVELS), len(mm.RESOURCES)
+IX = {m: i for i, m in enumerate(mm.MECHS)}
+
+
+def make_pred(path, run_id="r1", context="flight", pre=3, per_step=5):
+    rows, w = [], 0
+    for _ in range(pre):
+        rows.append({"label": "benign", "latest_step": -1})
+    for k, t in enumerate(path):
+        for _ in range(per_step):
+            rows.append({"label": t, "latest_step": k})
+    rows.append({"label": "benign", "latest_step": -1})
+    df = pd.DataFrame(rows)
+    df["w"] = np.arange(len(df), dtype=float)
+    df["run_id"], df["path"], df["context"], df["scenario"] = run_id, ">".join(path), context, "SCX"
+    df["pt_benign"] = (df["label"] == "benign").astype(float)
+    df["pt_attack"] = 1.0 - df["pt_benign"]
+    return df
+
+
+def make_env(path, S=None, use=0.0):
+    pred = make_pred(path)
+    U = {c: np.full((M, L, K), use) for c in mm.CONTEXTS}
+    for c in mm.CONTEXTS:
+        U[c][:, 0, :] = 0.0
+    gap = {c: np.zeros((M, L)) for c in mm.CONTEXTS}
+    base = {t: 1.0 for t in path}
+    env = mm.TraceEnv(pred, S or {}, base, U, gap)
+    env.stop_rule = "first_contact"
+    return env
+
+
+def on(*mechs, level=3):
+    lv = np.zeros(M, dtype=int)
+    for m in mechs:
+        lv[IX[m]] = level
+    return lv
+
+
+def breach(env, lv):
+    return mm.evaluate(env, mm.static_policy(lv), reps=3)["breach"]
+
+
+SC2 = ["recon_scan", "mavlink_fingerprint", "mode_inject"]
+
+
+def test_defaults_are_the_registered_model():
+    env = make_env(SC2)
+    assert (env.breach_rule, env.decoy_model, env.ambiguity) == ("all_steps", "independent", None)
+
+
+def test_breach_rule_last_step_lets_the_attacker_go_on_after_a_failed_step():
+    env = make_env(SC2, S={("rate_limit", 1.0, "mavlink_fingerprint"): 1.0})
+    lv = on("rate_limit")
+    assert breach(env, lv) == 0.0                    # every step must succeed
+    env.breach_rule = "last_step"
+    assert breach(env, lv) == 1.0                    # the final step (mode_inject) still succeeds
+
+
+def test_decoy_needs_the_default_port():
+    env = make_env(SC2, S={("mav_decoy", 1.0, "mode_inject"): 1.0})
+    env.breach_rule = "last_step"
+    assert breach(env, on("mav_decoy")) == 0.0                     # decoy alone: deceives
+    assert breach(env, on("mav_decoy", "mav_port_hop")) == 0.0     # independent model: still deceives
+    env.decoy_model = "needs_default_port"
+    assert breach(env, on("mav_decoy", "mav_port_hop")) == 1.0     # hop on: no contact with the decoy
+    assert breach(env, on("mav_decoy")) == 0.0                     # hop off: the decoy still works
+
+
+def timing_for(env):
+    rid = str(env.all_runs[0]["run_id"].iloc[0])
+    return {"a": {"port": 1.0, "address": 0.07}, "recon": {rid: [3.0, 8.0]},
+            "p_learn_used": {m: 1.0 for m in mm.MECHS}, "recon_extra_samples": [0.0],
+            "moving": {"mav_port_hop": ("router",), "web_port_hop": ("web",)},
+            "observe_delay_s": None, "overlap_s": 3.0, "move_model": "slot"}
+
+
+@pytest.mark.parametrize("q,both,expect", [(1.0, True, 0.0), (0.0, True, 1.0), (1.0, False, 1.0)])
+def test_endpoint_ambiguity(q, both, expect):
+    env = make_env(SC2)
+    env.timing, env.profile, env.retries, env.breach_rule = timing_for(env), "A2", 2, "last_step"
+    env.ambiguity = {"q_misid": q, "p_web_relearn": 0.0}
+    lv = on("mav_port_hop", "web_port_hop") if both else on("mav_port_hop")
+    # timing race alone never stops A2 here (a = 1: the re-scan sees the port in force); only the ambiguity can
+    assert breach(env, lv) == expect
+
+
+def test_ambiguity_off_is_timing_only():
+    env = make_env(SC2)
+    env.timing, env.profile, env.retries, env.breach_rule = timing_for(env), "A2", 2, "last_step"
+    assert breach(env, on("mav_port_hop", "web_port_hop")) == 1.0
+
+
+def test_moved_web_port_is_not_relearned_under_the_ambiguity_model():
+    path = ["cc_bruteforce", "mission_extract"]
+    env = make_env(path)
+    env.timing, env.profile, env.retries = timing_for(env), "A2", 2
+    env.reset(env.all_runs[0])
+    env.lv = on("web_port_hop")
+    iw = IX["web_port_hop"]
+    assert env._retry_ok(i=iw, k=0, tech="cc_bruteforce") is True        # timing only: re-scan always rescues
+    env.ambiguity = {"q_misid": 0.0, "p_web_relearn": 0.0}
+    env._draw = {}
+    assert env._retry_ok(i=iw, k=0, tech="cc_bruteforce") is False
+
+
+def test_urs_is_random_masked_and_budget_feasible():
+    env = make_env(SC2, use=0.2)
+    env.budgets = np.full(K, 0.3)
+    pol = mm.urs_policy(1)
+    rng = np.random.default_rng(0)
+    o = env.reset(env.all_runs[0])
+    seen = set()
+    for _ in range(env.horizon):
+        lv = pol(o, env, rng)
+        assert env._mk[np.arange(M), lv].all()                       # only allowed levels (no Wi-Fi in flight)
+        use = env.U[env.ctx][np.arange(M), lv].sum(0) / env.scale
+        assert (use <= env.budgets + 1e-9).all()
+        seen.add(tuple(lv))
+        o, _, _, done, _ = env.step(lv)
+        if done:
+            break
+    assert len(seen) > 1                                             # it does re-draw
+
+
+def test_fit_endpoint_ambiguity_pools_both_hop_arms(tmp_path):
+    import json
+    import subprocess
+    real = {"ppo": {"rescans": {"found": {"web_hop_port_taken_as_mav": 3, "mav_port_current": 1}},
+                    "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 0}}},
+            "static_all": {"rescans": {"found": {"web_hop_port_taken_as_mav": 1, "mav_port_current": 3}},
+                           "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 1}}},
+            "threshold": {"rescans": {"found": {"mav_port_current": 5}}, "per_technique": {}}}
+    gap, out = tmp_path / "gap.json", tmp_path / "amb.json"
+    gap.write_text(json.dumps({"summary": {"real": real}, "runs": []}))
+    subprocess.run([sys.executable, str(ROOT / "tools/fit_endpoint_ambiguity.py"), str(gap), str(out)],
+                   check=True, capture_output=True)
+    r = json.loads(out.read_text())
+    assert (r["q_misid"]["k"], r["q_misid"]["n"], r["q_misid"]["p"]) == (4, 8, 0.5)
+    assert (r["p_web_relearn"]["k"], r["p_web_relearn"]["n"]) == (1, 8)
+    assert r["control_mav_hop_only"]["q_misid"]["k"] == 0                # threshold arm: reported, not pooled

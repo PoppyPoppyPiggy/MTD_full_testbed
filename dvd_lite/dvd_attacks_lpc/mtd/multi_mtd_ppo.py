@@ -227,6 +227,21 @@ class TraceEnv:
         self.obs_mask = None
         self.profile, self.retries = "A1", 2
         self.crn, self._draw = None, {}
+        # simulator-testbed fidelity options (2026-12-20, docs/SIM_FIDELITY_FIXES.md).  Defaults reproduce every
+        # registered number; each option corrects one structural difference found in docs/SIM_REAL_GAP_A2.md.
+        #   breach_rule  "all_steps": breach iff every kill-chain step succeeded (registered simulator rule);
+        #                "last_step": breach iff the final step succeeded, the attacker going on after a failed step
+        #                (the testbed rule: tifs/scenario_runner.run_steps never stops the chain, EVAL_CRITERIA §12)
+        #   decoy_model  "independent": the effect-matrix stop of mav_decoy applies whatever else is on;
+        #                "needs_default_port": mav_decoy only redirects the default MAVLink port
+        #                (mtd_internal/multi_mtd.py, REDIRECT --dport MAV_PORT), so it has no contact with a MAVLink
+        #                step during which mav_port_hop was on (the attacker then uses a hopped port)
+        #   ambiguity    None, or the endpoint-identification model fitted by tools/fit_endpoint_ambiguity.py:
+        #                {"q_misid": P(a scan with both port hops on returns the web hop port as MAVLink),
+        #                 "p_web_relearn": P(a scan lets the attacker learn a moved web port)}
+        self.breach_rule = "all_steps"
+        self.decoy_model = "independent"
+        self.ambiguity = None
 
     # --------------------------------------------------------------- common random numbers (2026-12-17)
     # Every random decision of an episode is a uniform draw named by (site, step k, mechanism i, retry r).  In
@@ -235,7 +250,7 @@ class TraceEnv:
     # phases and the same retries, whatever order they consume them in (EXPERIMENT_AUDIT finding 2).  One draw per
     # name per episode: a mechanism raised from p0 to p stops the step iff u < p, the same law as the old
     # conditional redraw.  In training (crn None) the names are drawn from self.rng.
-    U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX = 1, 2, 3, 4, 5, 6
+    U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB = 1, 2, 3, 4, 5, 6, 7
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -255,6 +270,10 @@ class TraceEnv:
         retries are assumed to fit in the recorded step (the replay does not lengthen the run).  A1: no retry."""
         if self.profile == "A1":
             return False
+        if p is None and self.ambiguity is not None and MECHS[i] == "web_port_hop":
+            # the attacker's endpoint rule accepts the web UI only on its published port (tifs/testbed.py
+            # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn
+            p = 1.0 - float(self.ambiguity["p_web_relearn"])
         if p is None:
             D = self.timing.get("observe_delay_s")
             if D is not None:
@@ -317,6 +336,28 @@ class TraceEnv:
             return True
         T = period(LEVELS[self.lv[i]])
         return (self._w[self.t] - sight) >= self.phase[i] * T
+
+    def _no_decoy_contact(self, i, k, tech):
+        """decoy_model 'needs_default_port': the decoy redirects only the default MAVLink port, so it cannot stop
+        a MAVLink step during which mav_port_hop was on (closed loop 2: 0 of 280 runs deceived with both on)"""
+        return (self.decoy_model == "needs_default_port" and MECHS[i] == "mav_decoy"
+                and self.endpoint(tech) == "router" and self.hop_seen.get(k, False))
+
+    def _ambiguity_stop(self, k, tech, lv):
+        """endpoint ambiguity (closed loop 2, docs/SIM_REAL_GAP_A2.md §1.3): with both port hops on, the attacker
+        sees two unknown high ports and its rule (tifs/testbed.py unknown_mav_port: the lowest) takes the web hop
+        port for MAVLink with probability q per scan.  The first attempt uses the scan before the step; each A2
+        retry re-scans and draws again.  Not used without the timing model (the effect matrix has no such cell)."""
+        if self.ambiguity is None or self.timing is None or self.endpoint(tech) != "router":
+            return
+        if not (lv[MECHS.index("mav_port_hop")] > 0 and lv[MECHS.index("web_port_hop")] > 0):
+            return
+        q = float(self.ambiguity["q_misid"])
+        if self._u(self.U_AMB, k, 0) >= q:
+            return
+        n_retry = 0 if self.profile == "A1" else self.retries
+        if not any(self._u(self.U_AMB, k, r + 1) >= q for r in range(n_retry)):
+            self.alive[k] = False
 
     def _on_at(self, i, s):
         """was mechanism i on at trace time s (from the on/off transitions of this episode)"""
@@ -381,8 +422,12 @@ class TraceEnv:
         if self.timing:
             pl = self.timing["p_learn_used"]
             self.learned = [self._u(self.U_LEARN, i) < pl.get(m, 1.0) for i, m in enumerate(MECHS)]
+            if self.ambiguity is not None:            # same rule as the retry (see _retry_ok)
+                iw = MECHS.index("web_port_hop")
+                self.learned[iw] = self._u(self.U_LEARN, iw) < float(self.ambiguity["p_web_relearn"])
             ex = self.timing.get("recon_extra_samples") or [0.0]
             self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
+        self.hop_seen = {}                   # step k -> mav_port_hop was on in some window of the step
         return self._obs()
 
     def _obs(self):
@@ -411,6 +456,10 @@ class TraceEnv:
                 self.alive[k] = self._u(self.U_BASE, k) < self.base.get(tech, 1.0)
                 self.drawn[k] = np.zeros(M)
                 self.run[k], self.tech_k[k] = np.zeros(M, dtype=int), tech
+            i_hop = MECHS.index("mav_port_hop")
+            self.hop_seen[k] = self.hop_seen.get(k, False) or bool(lv[i_hop] > 0)
+            if first and self.alive[k]:
+                self._ambiguity_stop(k, tech, lv)
             # stop rules (2026-12-17):
             #   until_end (default): a mechanism counts if it stays on without a break from some window of the step
             #     to the step's last window, at the lowest level of that stretch; drawn when the episode ends.
@@ -424,6 +473,8 @@ class TraceEnv:
                 self.run[k] = np.where(lv > 0, np.where(r > 0, np.minimum(r, lv), lv), 0)
             for i in (np.flatnonzero(lv > 0) if self.stop_rule == "any_window" or
                       (first and self.stop_rule == "first_contact") else []):
+                if self._no_decoy_contact(i, k, tech):
+                    continue
                 if self.timing and MECHS[i] in self.timing.get("moving", self.ENDPOINT_MOVING) and tech != "recon_scan":
                     # timing-race model replaces the effect-matrix draw for this mechanism (first contact only)
                     if first and self.alive[k] and self.timing_stale(i, k, tech) and not self._retry_ok(i, k, tech):
@@ -440,10 +491,16 @@ class TraceEnv:
         if done and self.stop_rule == "until_end":
             for k in sorted(self.run):
                 for i in np.flatnonzero(self.run[k] > 0):
+                    if self._no_decoy_contact(i, k, self.tech_k[k]):
+                        continue
                     if self.alive[k] and self._u(self.U_STOP, k, i) < self.stop_p(MECHS[i], LEVELS[self.run[k][i]], self.tech_k[k]):
                         self.alive[k] = False
         # kill chain: the objective is reached only if every step succeeded
-        breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
+        if self.breach_rule == "last_step":
+            # testbed rule: the effect of the final step decides; earlier failed steps do not end the attack
+            breach = float(self.alive.get(len(self.path) - 1, False)) if done else 0.0
+        else:
+            breach = float(len(self.alive) == len(self.path) and all(self.alive.values())) if done else 0.0
         if self.reward_kind == "R":
             # reward = the resilience index R of the episode (same definition as evaluate()), paid at the end:
             # mean over the attack horizon of Q(t) = (1 - legit unavailable) x [objective not yet reached]
@@ -689,6 +746,34 @@ def threshold_policy(levels, pt_b, on_after=2):
     return pol
 
 
+def urs_policy(epoch_s=1):
+    """Uniform random strategy (URS), the state-agnostic randomised baseline of the MTD game literature (Sengupta &
+    Kambhampati 2020, BSMG, arXiv:2007.10457; Viswanathan et al. 2023, arXiv:2301.09892, Sec. 5).  Every `epoch_s`
+    decision periods each mechanism takes a level drawn uniformly from the levels the context mask allows; the
+    vector is then projected onto the budget (project_budget, as the deployed PPO with on_mass_proj), so the
+    baseline is budget-feasible in every window.  It uses neither CTI nor the attack trace.  Draws come from the
+    evaluation's per-call generator, so the attacker's common random numbers are unaffected."""
+    def pol(o, env, rng):
+        if env.t == 0 or env.t % max(1, int(epoch_s)) == 0 or getattr(env, "_urs_lv", None) is None:
+            allowed = [np.flatnonzero(env._mk[i]) for i in range(M)]
+            lv = np.array([a[int(rng.integers(len(a)))] for a in allowed])
+            lv = project_budget(env, lv)
+            B = getattr(env, "budgets", None)
+            while B is not None:
+                # project_budget lowers one level at a time and stops where a step down saves nothing (equal use
+                # at two levels); then switch off the active mechanism using most of the worst-exceeded resource
+                use = env.U[env.ctx][np.arange(M), lv].sum(0) / env.scale
+                over = np.flatnonzero(use > B + 1e-9)
+                act = np.flatnonzero(lv > 0)
+                if not len(over) or not len(act):
+                    break
+                k = over[np.argmax(use[over] - B[over])]
+                lv[act[np.argmax(env.U[env.ctx][act, lv[act], k])]] = 0
+            env._urs_lv = lv
+        return env._urs_lv
+    return pol
+
+
 def export_numpy(net, path):
     Path(path).write_text(json.dumps({k: v.detach().numpy().tolist() for k, v in net.state_dict().items()}))
 
@@ -859,7 +944,26 @@ def main():
     ap.add_argument("--fold", type=int, default=0, help="with --n-folds: the fold used as the held-out test set")
     ap.add_argument("--split-seed", type=int, default=0, help="seed of the train/test (fold) assignment")
     ap.add_argument("--eval-reps", type=int, default=20, help="held-out evaluation replays per trajectory")
+    # simulator-testbed fidelity (2026-12-20, docs/SIM_FIDELITY_FIXES.md); defaults reproduce the registered runs
+    ap.add_argument("--breach-rule", default="all_steps", choices=["all_steps", "last_step"],
+                    help="all_steps: every kill-chain step must succeed (registered simulator rule); last_step: the "
+                         "final step's effect decides and the attacker goes on after a failed step (testbed rule)")
+    ap.add_argument("--decoy-model", default="independent", choices=["independent", "needs_default_port"],
+                    help="needs_default_port: mav_decoy has no contact with a MAVLink step while mav_port_hop is on")
+    ap.add_argument("--endpoint-ambiguity", default="",
+                    help="tools/fit_endpoint_ambiguity.py output (q_misid, p_web_relearn); needs --timing-model")
+    ap.add_argument("--eval-context", default="", choices=["", "flight", "ground"],
+                    help="restrict the held-out evaluation runs to one context (the condition a campaign will run)")
+    ap.add_argument("--eval-scenarios", default="",
+                    help="comma-separated scenarios: restrict the held-out evaluation runs (training is unchanged)")
+    ap.add_argument("--urs-epoch", type=int, default=1,
+                    help="URS baseline: decision periods between re-draws of the random level vector")
     x = ap.parse_args()
+    if x.attacker == "A2" and (x.breach_rule != "all_steps" or x.decoy_model != "independent" or x.endpoint_ambiguity):
+        raise SystemExit("--breach-rule / --decoy-model / --endpoint-ambiguity are implemented for TraceEnv "
+                         "(--attacker A1 with --attacker-levels), not for the branch-switching ProfileEnv")
+    if x.endpoint_ambiguity and not x.timing_model:
+        raise SystemExit("--endpoint-ambiguity needs --timing-model (it refines the timing race of the port hops)")
     torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -928,6 +1032,22 @@ def main():
                                  "p_learn": pl, "attacker_standing": x.attacker_standing,
                                  "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
                                  "overlap_s": x.hop_overlap, "move_model": x.move_model}
+    env.breach_rule, env.decoy_model = x.breach_rule, x.decoy_model
+    h_src["fidelity"] = {"breach_rule": x.breach_rule, "decoy_model": x.decoy_model}
+    if x.endpoint_ambiguity:
+        amb = json.loads(Path(x.endpoint_ambiguity).read_text())
+        env.ambiguity = {"q_misid": float(amb["q_misid"]["p"]), "p_web_relearn": float(amb["p_web_relearn"]["p"])}
+        h_src["fidelity"]["endpoint_ambiguity"] = {"file": x.endpoint_ambiguity, **env.ambiguity,
+                                                   "fitted_on": amb.get("fitted_on")}
+    if x.eval_context or x.eval_scenarios:
+        keep_sc = set(x.eval_scenarios.split(",")) if x.eval_scenarios else None
+        sel = [g for g in env.test_runs if (not x.eval_context or str(g["context"].iloc[0]) == x.eval_context)
+               and (keep_sc is None or run_scenario(g) in keep_sc)]
+        if not sel:
+            raise SystemExit("--eval-context / --eval-scenarios leave no held-out run")
+        h_src["eval_filter"] = {"context": x.eval_context or None, "scenarios": sorted(keep_sc) if keep_sc else None,
+                                "n_test_runs_before": len(env.test_runs), "n_test_runs_after": len(sel)}
+        env.test_runs = sel
     global DECODE
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
@@ -963,7 +1083,9 @@ def main():
                     "val": [str(g["run_id"].iloc[0]) for g in env.val_runs],
                     "dropped_incomplete": env.dropped},
            "notes": ["decision after window t acts on window t+1",
-                     "breach = every kill-chain step succeeded; one stop draw per mechanism per step",
+                     ("breach = every kill-chain step succeeded" if x.breach_rule == "all_steps" else
+                      "breach = the final kill-chain step succeeded (testbed rule)")
+                     + "; one stop draw per mechanism per step",
                      "evaluation on held-out runs with common random numbers across policies",
                      "with rediscover_s = None the moving-mechanism effect does not depend on intensity "
                      "(the scripted attacker never re-discovers), so the lowest affordable level is optimal: "
@@ -1035,6 +1157,8 @@ def main():
         rep["baselines"][f"best_feasible_threshold_f{frac}"] = {
             "levels": dict(zip(MECHS, np.array(LEVELS)[lv_t].tolist())),
             "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
+        rep["baselines"][f"urs_f{frac}"] = {"epoch_s": x.urs_epoch,
+                                            "urs": evaluate(env, urs_policy(x.urs_epoch), budgets=B)}
         res, nets = [], []
         for s in range(x.seeds):
             env.rng.seed(s)
@@ -1090,14 +1214,15 @@ def main():
                           "paired_vs": {nm: paired(res[i_sel]["greedy"]["breach_ep"], ref["breach_ep"],
                                                    clusters=ref["run_ep"])
                                         for nm, ref in (("best_static", best["static"]),
-                                                        ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]))}}
+                                                        ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]),
+                                                        ("urs", rep["baselines"][f"urs_f{frac}"]["urs"]))}}
         if x.attacker_levels and cand:
             # attacker levels (pre-registered 2026-12-17 15:10): the deployed (selected-median) PPO and the baselines
             # against A1 (scripted), A2 (retries a blocked step, see TraceEnv._retry_ok) and A3 (A2 + the scenario
             # with the highest breach against that policy on the training runs, reported on its held-out runs)
             i_sel = P["selected_median"]["seed"]
             pols = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "best_static": static_policy(lv_s),
-                    "ppo": net_policy(nets[i_sel], True)}
+                    "ppo": net_policy(nets[i_sel], True), "urs": urs_policy(x.urs_epoch)}
             if env.obs_mask is None:
                 pols["best_threshold"] = threshold_policy(lv_t, pt_b)
             AL = {}
