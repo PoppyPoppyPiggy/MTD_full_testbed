@@ -272,3 +272,18 @@ def test_wrong_identification_is_kept_when_the_web_hop_goes_off():
         lv = on("mav_port_hop", "web_port_hop") if env.t < 12 else on("mav_port_hop")
         _, _, _, done, info = env.step(lv)
     assert info["breach"] == 0.0
+
+
+def test_web_rescans_update_the_mavlink_identification():
+    """SC6-like path: web retries re-scan with both hops on (q = 1) -> the later MAVLink step uses a wrong port"""
+    path = ["recon_scan", "cc_bruteforce", "mode_inject"]
+    env = make_env(path)
+    env.timing, env.profile, env.retries, env.breach_rule = timing_for(env), "A2", 2, "last_step"
+    env.ambiguity = {"q_misid": 1.0, "p_web_relearn": 0.0}
+    env.timing_stale = lambda i, k, tech: (mm.MECHS[i] == "web_port_hop")     # web stale, MAVLink never stale
+    env.reset(env.all_runs[0])
+    done = False
+    while not done:
+        lv = on("mav_port_hop") if env.t < 9 else on("mav_port_hop", "web_port_hop")   # both on after recon
+        _, _, _, done, info = env.step(lv)
+    assert info["breach"] == 0.0

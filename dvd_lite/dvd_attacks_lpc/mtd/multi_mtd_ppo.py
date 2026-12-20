@@ -274,9 +274,16 @@ class TraceEnv:
             # the attacker's endpoint rule accepts the web UI only on its published port (tifs/testbed.py
             # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn (per scan),
             # and the retry must still win the timing race
+            # Each retry is a full re-scan (scenario_runner.run_steps re-runs recon_scan), which also replaces the
+            # MAVLink identification: update amb_ident with the same rule as _ambiguity_stop.
             pw, p_t = float(self.ambiguity["p_web_relearn"]), self._timing_retry_fail_p(i)
-            return any(self._u(self.U_WEB, k, r) < pw and self._u(self.U_RETRY, k, i, r) >= p_t
-                       for r in range(self.retries))
+            q = float(self.ambiguity["q_misid"])
+            both_now = bool(self.lv[MECHS.index("mav_port_hop")] > 0 and self.lv[MECHS.index("web_port_hop")] > 0)
+            for r in range(self.retries):
+                self.amb_ident = (self._u(self.U_AMB, k, r + 1) >= q) if both_now else True
+                if self._u(self.U_WEB, k, r) < pw and self._u(self.U_RETRY, k, i, r) >= p_t:
+                    return True
+            return False
         if p is None:
             p = self._timing_retry_fail_p(i)
         return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
