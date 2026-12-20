@@ -225,3 +225,21 @@ def test_ambiguity_skipped_for_observer():
     env.timing["observe_delay_s"] = 0.0
     env.ambiguity = {"q_misid": 1.0, "p_web_relearn": 0.0}
     assert breach(env, on("mav_port_hop", "web_port_hop")) == 1.0
+
+
+def test_urs_projection_keeps_to_allowed_levels():
+    env = make_env(SC2)
+    Uc = np.zeros((M, L, K))
+    Uc[IX["rate_limit"], 1:, 0] = [0.1, 0.5, 0.9]          # level 0.75 (index 2) disallowed below
+    env.U = {c: Uc for c in mm.CONTEXTS}
+    env.scale = np.ones(K)
+    env.budgets = np.full(K, 0.6)
+    o = env.reset(env.all_runs[0])
+    env._mk = env._mk.copy()
+    env._mk[:, 1:] = False
+    env._mk[IX["rate_limit"]] = [True, True, False, True]
+    for seed in range(10):
+        env._urs_lv = None
+        lv = mm.urs_policy(1)(o, env, np.random.default_rng(seed))
+        assert env._mk[np.arange(M), lv].all()
+        assert lv[IX["rate_limit"]] in (0, 1)              # 3 is over budget; 2 is not allowed

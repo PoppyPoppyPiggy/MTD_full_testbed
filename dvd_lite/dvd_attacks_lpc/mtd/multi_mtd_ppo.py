@@ -385,6 +385,7 @@ class TraceEnv:
             if self.amb_ident and not stale:
                 ok = True
                 break
+        self.amb_first_ok = ok and j == 0    # decided without a retry (for instrumentation)
         self.amb_done.add(k)
         if not ok:
             self.alive[k] = False
@@ -806,8 +807,9 @@ def urs_policy(epoch_s=1):
                 if not act:
                     break
                 i = act[int(rng.integers(len(act)))]
-                lower = lv[i] - 1
-                lv[i] = lower if lower > 0 and Uc[i, lower, k] < Uc[i, lv[i], k] else 0
+                # next lower level the context mask allows (allowed levels need not be contiguous) that saves on k
+                lower = [j for j in range(lv[i] - 1, 0, -1) if env._mk[i, j] and Uc[i, j, k] < Uc[i, lv[i], k]]
+                lv[i] = lower[0] if lower else 0
             env._urs_lv = lv
         return env._urs_lv
     return pol

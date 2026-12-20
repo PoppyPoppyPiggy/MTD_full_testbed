@@ -324,7 +324,8 @@ def sim_analysis(root: Path, fidelity=None):
         def _ambiguity_stop(self, k, tech, lv):
             n0 = len(self.amb_done)
             super()._ambiguity_stop(k, tech, lv)
-            if len(self.amb_done) > n0:             # this step's port-hop outcome was decided here
+            # this step's port-hop outcome was decided here and its first attempt failed (as _retry_ok events)
+            if len(self.amb_done) > n0 and not self.amb_first_ok:
                 self._ev.append({"k": int(k), "mech": "mav_port_hop", "kind": "endpoint_ambiguity",
                                  "rescued": bool(self.alive[k])})
 
