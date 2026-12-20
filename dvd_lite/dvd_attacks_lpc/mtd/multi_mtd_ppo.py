@@ -363,6 +363,8 @@ class TraceEnv:
         timing race is a first-contact model, and an until_end step would need the decision deferred."""
         if self.ambiguity is None or self.timing is None or self.endpoint(tech) != "router":
             return
+        if self.timing.get("observe_delay_s") is not None:
+            return                           # an observer learns the real port from the GCS traffic: no scan rule
         if not (lv[MECHS.index("mav_port_hop")] > 0 and lv[MECHS.index("web_port_hop")] > 0):
             self.amb_ident = None            # one unknown high port at most: the next scan identifies it
             return
@@ -1001,6 +1003,9 @@ def main():
                          "(--attacker A1 with --attacker-levels), not for the branch-switching ProfileEnv")
     if x.endpoint_ambiguity and not x.timing_model:
         raise SystemExit("--endpoint-ambiguity needs --timing-model (it refines the timing race of the port hops)")
+    if x.endpoint_ambiguity and x.observe_delay is not None:
+        raise SystemExit("--endpoint-ambiguity models a scanning attacker; an observer (--observe-delay) learns the "
+                         "real port from the traffic")
     if x.endpoint_ambiguity and x.stop_rule != "first_contact":
         raise SystemExit("--endpoint-ambiguity needs --stop-rule first_contact (the timing race it refines is a "
                          "first-contact model; the registered A2 evaluation used first_contact)")

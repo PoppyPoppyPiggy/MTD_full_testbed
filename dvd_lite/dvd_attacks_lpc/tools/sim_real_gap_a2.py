@@ -321,6 +321,13 @@ def sim_analysis(root: Path, fidelity=None):
                              "rescued": bool(r)})
             return r
 
+        def _ambiguity_stop(self, k, tech, lv):
+            n0 = len(self.amb_done)
+            super()._ambiguity_stop(k, tech, lv)
+            if len(self.amb_done) > n0:             # this step's port-hop outcome was decided here
+                self._ev.append({"k": int(k), "mech": "mav_port_hop", "kind": "endpoint_ambiguity",
+                                 "rescued": bool(self.alive[k])})
+
     pred = pd.read_csv(R / "flow40_eval_v2/ppo_pred_hier_pooled.csv")
     keep = set(SUBSET.split(","))
     sc = pred.groupby("run_id").apply(mm.run_scenario)

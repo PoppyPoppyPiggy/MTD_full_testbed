@@ -217,3 +217,11 @@ def test_cli_rejects_ambiguity_with_until_end(tmp_path):
                         "--resources", "x", "--out", str(tmp_path), "--timing-model", "x",
                         "--endpoint-ambiguity", "x"], capture_output=True, text=True)
     assert r.returncode != 0 and "first_contact" in r.stderr
+
+
+def test_ambiguity_skipped_for_observer():
+    env = make_env(SC2)
+    env.timing, env.profile, env.breach_rule = timing_for(env), "A2", "last_step"
+    env.timing["observe_delay_s"] = 0.0
+    env.ambiguity = {"q_misid": 1.0, "p_web_relearn": 0.0}
+    assert breach(env, on("mav_port_hop", "web_port_hop")) == 1.0
