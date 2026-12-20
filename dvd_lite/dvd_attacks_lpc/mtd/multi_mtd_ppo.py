@@ -365,11 +365,9 @@ class TraceEnv:
             return
         if self.timing.get("observe_delay_s") is not None:
             return                           # an observer learns the real port from the GCS traffic: no scan rule
-        if not (lv[MECHS.index("mav_port_hop")] > 0 and lv[MECHS.index("web_port_hop")] > 0):
-            self.amb_ident = None            # one unknown high port at most: the next scan identifies it
-            return
         q = float(self.ambiguity["q_misid"])
         ih = MECHS.index("mav_port_hop")
+        both_now = bool(lv[ih] > 0 and lv[MECHS.index("web_port_hop")] > 0)   # what a NEW scan would see
         n_retry = 0 if self.profile == "A1" else self.retries
         timed = "mav_port_hop" in self.timing.get("moving", self.ENDPOINT_MOVING)
         p_t = self._timing_retry_fail_p(ih) if timed else 0.0
@@ -382,14 +380,20 @@ class TraceEnv:
                 sight = rt[0] + self.timing["a"]["port"] * (rt[1] + x - rt[0]) - x
                 both = self._on_at(ih, sight) and self._on_at(MECHS.index("web_port_hop"), sight)
             else:
-                both = True
+                both = both_now
+            if not both and not both_now:
+                return                       # nothing ambiguous so far: plain timing race
             self.amb_ident = (self._u(self.U_AMB_RECON) >= q) if both else True
+        if self.amb_ident and not both_now:
+            return                           # correct identification and no new ambiguity: plain timing race
+        # a wrong identification is kept until a re-scan replaces it, whatever the hops do meanwhile
         ok = False
         for j in range(n_retry + 1):
             if j == 0:
                 stale = timed and self.timing_stale(ih, k, tech)
             else:
-                self.amb_ident = self._u(self.U_AMB, k, j) >= q          # re-scan: new identification
+                # re-scan: new identification, ambiguous only if both hops are on now
+                self.amb_ident = (self._u(self.U_AMB, k, j) >= q) if both_now else True
                 stale = timed and self._u(self.U_RETRY, k, ih, j - 1) < p_t
             if self.amb_ident and not stale:
                 ok = True

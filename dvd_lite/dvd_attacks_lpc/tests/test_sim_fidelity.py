@@ -258,3 +258,17 @@ def test_web_hop_after_recon_keeps_the_recon_identification():
         lv = on("mav_port_hop") if env.t < 9 else on("mav_port_hop", "web_port_hop")   # sight at w = 8
         _, _, _, done, info = env.step(lv)
     assert info["breach"] == 1.0
+
+
+def test_wrong_identification_is_kept_when_the_web_hop_goes_off():
+    """A1, q = 1, recon with both hops on -> wrong port; web hop off later without a re-scan: still wrong"""
+    env = make_env(SC2)
+    env.timing, env.profile, env.breach_rule = timing_for(env), "A1", "last_step"
+    env.ambiguity = {"q_misid": 1.0, "p_web_relearn": 0.0}
+    env.timing_stale = lambda i, k, tech: False
+    env.reset(env.all_runs[0])
+    done = False
+    while not done:
+        lv = on("mav_port_hop", "web_port_hop") if env.t < 12 else on("mav_port_hop")
+        _, _, _, done, info = env.step(lv)
+    assert info["breach"] == 0.0
