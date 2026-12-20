@@ -374,7 +374,16 @@ class TraceEnv:
         timed = "mav_port_hop" in self.timing.get("moving", self.ENDPOINT_MOVING)
         p_t = self._timing_retry_fail_p(ih) if timed else 0.0
         if self.amb_ident is None:            # the scan before the step: the episode's recon
-            self.amb_ident = self._u(self.U_AMB_RECON) >= q
+            # the recon saw two unknown high ports only if both hops were on at its sight of the ports (same sight
+            # time as timing_stale); otherwise it identified MAVLink correctly and the later web hop changes nothing
+            rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+            if rt is not None:
+                x = self.recon_extra
+                sight = rt[0] + self.timing["a"]["port"] * (rt[1] + x - rt[0]) - x
+                both = self._on_at(ih, sight) and self._on_at(MECHS.index("web_port_hop"), sight)
+            else:
+                both = True
+            self.amb_ident = (self._u(self.U_AMB_RECON) >= q) if both else True
         ok = False
         for j in range(n_retry + 1):
             if j == 0:
