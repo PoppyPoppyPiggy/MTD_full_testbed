@@ -9,8 +9,11 @@ Input: the JSON of tools/sim_real_gap_a2.py (summary.real.<arm>.rescans.found an
                   = rescans found "web_hop_port_taken_as_mav" / all rescans, pooled over the arms that kept both
                   hops on (CTI+PPO and best static: both at ~100 % of the attack time).  The threshold arm (MAVLink hop
                   only) is the control: the model predicts q = 0 there, and it is reported, not pooled.
-  p_web_relearn   P(the attacker uses a moved web port after a scan) = final success of cc_bruteforce / its steps,
-                  pooled over the same arms (the web hop was on during every cc_bruteforce step of those arms).
+  p_web_relearn   P(one scan lets the attacker use the moved web port), per SCAN, the granularity at which the
+                  simulator draws it (once for the scan before the step in TraceEnv.reset, once per A2 re-scan in
+                  _retry_ok) = cc_bruteforce steps achieved / scans that informed a cc_bruteforce attempt
+                  (one scan before each step + its re-scans), pooled over the same arms (the web hop was on during
+                  every cc_bruteforce step of those arms).  A step-level rate would be counted again per retry.
 
 Each value comes with n and a Wilson 95 % interval, so a sensitivity sweep can use the interval ends.
 
@@ -54,7 +57,7 @@ def counts_from_runs(runs, arms, leave_out=None):
             k_mis += x["found"] == "web_hop_port_taken_as_mav"
         for s in r["steps"]:
             if s["tech"] == "cc_bruteforce":
-                n_web += 1
+                n_web += 1 + sum(d == "retry:rediscover_moved_target" for d in s["decisions"])
                 k_web += bool(s["achieved"])
     return k_mis, n_scan, k_web, n_web
 
@@ -66,7 +69,7 @@ def counts_from_summary(real, arms):
         n_scan += sum(f.values())
         k_mis += f.get("web_hop_port_taken_as_mav", 0)
         t = real[a]["per_technique"].get("cc_bruteforce", {})
-        n_web += t.get("n", 0)
+        n_web += t.get("n", 0) + t.get("rescans", 0)
         k_web += t.get("final_ok", 0)
     return k_mis, n_scan, k_web, n_web
 

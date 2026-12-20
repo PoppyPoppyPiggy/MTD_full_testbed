@@ -142,9 +142,9 @@ def test_fit_endpoint_ambiguity_pools_both_hop_arms(tmp_path):
     import json
     import subprocess
     real = {"ppo": {"rescans": {"found": {"web_hop_port_taken_as_mav": 3, "mav_port_current": 1}},
-                    "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 0}}},
+                    "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 0, "rescans": 8}}},
             "static_all": {"rescans": {"found": {"web_hop_port_taken_as_mav": 1, "mav_port_current": 3}},
-                           "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 1}}},
+                           "per_technique": {"cc_bruteforce": {"n": 4, "final_ok": 1, "rescans": 4}}},
             "threshold": {"rescans": {"found": {"mav_port_current": 5}}, "per_technique": {}}}
     gap, out = tmp_path / "gap.json", tmp_path / "amb.json"
     gap.write_text(json.dumps({"summary": {"real": real}, "runs": []}))
@@ -152,5 +152,28 @@ def test_fit_endpoint_ambiguity_pools_both_hop_arms(tmp_path):
                    check=True, capture_output=True)
     r = json.loads(out.read_text())
     assert (r["q_misid"]["k"], r["q_misid"]["n"], r["q_misid"]["p"]) == (4, 8, 0.5)
-    assert (r["p_web_relearn"]["k"], r["p_web_relearn"]["n"]) == (1, 8)
+    assert (r["p_web_relearn"]["k"], r["p_web_relearn"]["n"]) == (1, 20)     # per scan: steps + re-scans
     assert r["control_mav_hop_only"]["q_misid"]["k"] == 0                # threshold arm: reported, not pooled
+
+
+def test_ambiguity_and_timing_are_joint_per_attempt():
+    """a retry that identifies the port but meets a stale port fails too: with q = 0 the timing race alone decides,
+    and with every retry made stale (p_t = 1) the step must fail even when every scan identifies correctly"""
+    env = make_env(SC2)
+    env.timing, env.profile, env.retries, env.breach_rule = timing_for(env), "A2", 2, "last_step"
+    env.ambiguity = {"q_misid": 0.0, "p_web_relearn": 0.0}
+    env._timing_retry_fail_p = lambda i: 1.0             # every re-scan meets a moved port
+    env.timing_stale = lambda i, k, tech: True           # and the first attempt's port is stale
+    assert breach(env, on("mav_port_hop", "web_port_hop")) == 0.0
+
+
+def test_urs_projection_ignores_the_attack_path():
+    """same random draws, costs and context -> same URS action, whatever the attack path"""
+    acts = []
+    for path in (SC2, ["recon_scan", "param_extract", "battery_spoof"]):
+        S = {("mav_port_hop", 1.0, t): 1.0 for t in path}           # path-dependent stop probabilities
+        env = make_env(path, S=S, use=0.2)
+        env.budgets = np.full(K, 0.3)
+        o = env.reset(env.all_runs[0])
+        acts.append(tuple(mm.urs_policy(1)(o, env, np.random.default_rng(7))))
+    assert acts[0] == acts[1]

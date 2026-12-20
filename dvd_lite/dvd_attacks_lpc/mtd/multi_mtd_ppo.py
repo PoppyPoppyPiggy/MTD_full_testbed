@@ -275,15 +275,19 @@ class TraceEnv:
             # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn
             p = 1.0 - float(self.ambiguity["p_web_relearn"])
         if p is None:
-            D = self.timing.get("observe_delay_s")
-            if D is not None:
-                gap = D
-            else:
-                rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
-                a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
-                gap = (1 - a) * ((rt[1] - rt[0]) + self.recon_extra) if rt else 0.0
-            p = min(1.0, gap / period(LEVELS[self.lv[i]]))
+            p = self._timing_retry_fail_p(i)
         return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
+
+    def _timing_retry_fail_p(self, i):
+        """timing race: P(a retry after a re-scan meets a moved endpoint again) = min(1, gap / T)"""
+        D = self.timing.get("observe_delay_s")
+        if D is not None:
+            gap = D
+        else:
+            rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+            a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
+            gap = (1 - a) * ((rt[1] - rt[0]) + self.recon_extra) if rt else 0.0
+        return min(1.0, gap / period(LEVELS[self.lv[i]]))
 
     # --------------------------------------------------------------- timing race (2026-12-17)
     # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
@@ -352,11 +356,26 @@ class TraceEnv:
             return
         if not (lv[MECHS.index("mav_port_hop")] > 0 and lv[MECHS.index("web_port_hop")] > 0):
             return
+        # attempt j (0 = first, j >= 1 = A2 retry after a re-scan) reaches the real endpoint iff its scan picked the
+        # MAVLink port (draw U_AMB(k, j) >= q) AND that port is not stale (timing race: first attempt timing_stale,
+        # retry j the same U_RETRY(k, i, j - 1) draw as _retry_ok).  Timing and identification are decided jointly
+        # per attempt here, and the timing branch of step() skips mav_port_hop for this step (amb_done).
         q = float(self.ambiguity["q_misid"])
-        if self._u(self.U_AMB, k, 0) >= q:
-            return
+        ih = MECHS.index("mav_port_hop")
         n_retry = 0 if self.profile == "A1" else self.retries
-        if not any(self._u(self.U_AMB, k, r + 1) >= q for r in range(n_retry)):
+        timed = ih in [MECHS.index(m) for m in self.timing.get("moving", self.ENDPOINT_MOVING)]
+        p_t = self._timing_retry_fail_p(ih) if timed else 0.0
+        ok = False
+        for j in range(n_retry + 1):
+            if j == 0:
+                stale = timed and self.timing_stale(ih, k, tech)
+            else:
+                stale = timed and self._u(self.U_RETRY, k, ih, j - 1) < p_t
+            if self._u(self.U_AMB, k, j) >= q and not stale:
+                ok = True
+                break
+        self.amb_done.add(k)
+        if not ok:
             self.alive[k] = False
 
     def _on_at(self, i, s):
@@ -428,6 +447,7 @@ class TraceEnv:
             ex = self.timing.get("recon_extra_samples") or [0.0]
             self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
         self.hop_seen = {}                   # step k -> mav_port_hop was on in some window of the step
+        self.amb_done = set()                # steps whose port-hop outcome _ambiguity_stop decided
         return self._obs()
 
     def _obs(self):
@@ -477,6 +497,8 @@ class TraceEnv:
                     continue
                 if self.timing and MECHS[i] in self.timing.get("moving", self.ENDPOINT_MOVING) and tech != "recon_scan":
                     # timing-race model replaces the effect-matrix draw for this mechanism (first contact only)
+                    if k in self.amb_done and MECHS[i] == "mav_port_hop":
+                        continue
                     if first and self.alive[k] and self.timing_stale(i, k, tech) and not self._retry_ok(i, k, tech):
                         self.alive[k] = False
                     continue
@@ -749,26 +771,31 @@ def threshold_policy(levels, pt_b, on_after=2):
 def urs_policy(epoch_s=1):
     """Uniform random strategy (URS), the state-agnostic randomised baseline of the MTD game literature (Sengupta &
     Kambhampati 2020, BSMG, arXiv:2007.10457; Viswanathan et al. 2023, arXiv:2301.09892, Sec. 5).  Every `epoch_s`
-    decision periods each mechanism takes a level drawn uniformly from the levels the context mask allows; the
-    vector is then projected onto the budget (project_budget, as the deployed PPO with on_mass_proj), so the
-    baseline is budget-feasible in every window.  It uses neither CTI nor the attack trace.  Draws come from the
-    evaluation's per-call generator, so the attacker's common random numbers are unaffected."""
+    decision periods each mechanism takes a level drawn uniformly from the levels the context mask allows.  If the
+    vector exceeds the budget, it is projected using resource costs and the policy's own randomness only: while a
+    resource is over budget, one active mechanism that uses it, picked uniformly at random, is lowered one level
+    (switched off if the lower level saves nothing).  Unlike project_budget (used for the deployed PPO), this never
+    looks at the stop probabilities of the episode's attack path, so the baseline gets no information about the
+    trace.  Budget-feasible in every window.  Draws come from the evaluation's per-call generator, so the attacker's
+    common random numbers are unaffected."""
     def pol(o, env, rng):
         if env.t == 0 or env.t % max(1, int(epoch_s)) == 0 or getattr(env, "_urs_lv", None) is None:
             allowed = [np.flatnonzero(env._mk[i]) for i in range(M)]
             lv = np.array([a[int(rng.integers(len(a)))] for a in allowed])
-            lv = project_budget(env, lv)
             B = getattr(env, "budgets", None)
+            Uc = env.U[env.ctx]
             while B is not None:
-                # project_budget lowers one level at a time and stops where a step down saves nothing (equal use
-                # at two levels); then switch off the active mechanism using most of the worst-exceeded resource
-                use = env.U[env.ctx][np.arange(M), lv].sum(0) / env.scale
+                use = Uc[np.arange(M), lv].sum(0) / env.scale
                 over = np.flatnonzero(use > B + 1e-9)
-                act = np.flatnonzero(lv > 0)
-                if not len(over) or not len(act):
+                if not len(over):
                     break
                 k = over[np.argmax(use[over] - B[over])]
-                lv[act[np.argmax(env.U[env.ctx][act, lv[act], k])]] = 0
+                act = [i for i in np.flatnonzero(lv > 0) if Uc[i, lv[i], k] > 0]
+                if not act:
+                    break
+                i = act[int(rng.integers(len(act)))]
+                lower = lv[i] - 1
+                lv[i] = lower if lower > 0 and Uc[i, lower, k] < Uc[i, lv[i], k] else 0
             env._urs_lv = lv
         return env._urs_lv
     return pol
