@@ -31,10 +31,11 @@ def window_rows(run_dir: Path):
     n = int(t1 - t0) + 1
     fz = Featurizer(t0)
     for cap in ("br", "wifi"):
-        f = run_dir / f"{cap}.pcap"
-        if not f.exists() or f.stat().st_size < 30:
+        from tifs import pcapio                     # X.pcap or X.pcap.zst (tools/pcap_zstd.sh)
+        f = pcapio.resolve(run_dir / f"{cap}.pcap")
+        if not f.exists() or (f.suffix != ".zst" and f.stat().st_size < 30):
             continue
-        for pkt in PcapReader(str(f)):
+        for pkt in pcapio.packets(f):
             if float(pkt.time) - t0 < n:
                 fz.add(cap, pkt)
     attacker_pkts = fz.attacker_pkts

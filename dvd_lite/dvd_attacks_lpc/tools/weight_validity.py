@@ -26,6 +26,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs.config import CLOSED_LOOP_DIR, FS_GCS_TIMEOUT_S, HEARTBEAT_HZ, RESULTS, SCENARIO_DIR, SINGLE_DIR  # noqa: E402
 from tifs.metrics import network as nw  # noqa: E402
+from tifs.pcapio import exists as nw_exists  # noqa: E402  (X.pcap or X.pcap.zst)
 
 SERIES = RESULTS / "analysis" / "series"
 DIRS = {"single": SINGLE_DIR, "scenario": SCENARIO_DIR, "closed_loop": CLOSED_LOOP_DIR}
@@ -181,7 +182,7 @@ def network_constants(max_runs):
     runs = []
     for s, d in DIRS.items():
         for rd in sorted(d.glob("*")) if d.exists() else []:
-            if (rd / "meta.json").exists() and (rd / "wifi.pcap").exists() and "benign" not in rd.name:
+            if (rd / "meta.json").exists() and nw_exists(rd / "wifi.pcap") and "benign" not in rd.name:
                 runs.append((s, rd))
     # spread over attacks / scenarios: round-robin by name stem
     by = {}

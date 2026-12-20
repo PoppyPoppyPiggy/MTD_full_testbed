@@ -16,6 +16,15 @@ OUT2=$R/closed_loop_a2
 mkdir -p $OUT2/claims $OUT2/runners
 [ -f $OUT2/plan.tsv ] || { echo "no plan"; exit 1; }
 touch /home/user/tifs/harness_v3.enabled /home/user/tifs/round5b.skip
+# hwsim lock (infra_stacks/hwsim_lock.sh, added 20 Dec): hold a shared lock on /run/lock/hwsim.lock for the runner's
+# lifetime; wait while another project holds it exclusively to reload the module
+source "$L/infra_stacks/hwsim_lock.sh"
+hwsim_lock_shared s$K
+# disk and capture guards (infra_stacks/run_guard.sh, added 20 Dec after the disk filled): no run starts with < 50 GB
+# free; a run directory over the size cap has its captures stopped and is set aside as a testbed fault; any tcpdump
+# still writing into a run's directory after the run is stopped
+source "$L/infra_stacks/run_guard.sh"
+RUN_GUARD_STOP=$OUT2/stop.s$K
 echo $$ > $OUT2/runners/s$K
 if [ "$K" = 0 ]; then
   docker events --format '{{json .}}' >> $RUN/logs/docker_events.jsonl 2>/dev/null &
@@ -55,14 +64,19 @@ cl() {
   ls -d $pat >/dev/null 2>&1 && return
   for try in 1 2 3; do
     wait_testbed || return 1
+    disk_guard s$K || return 1
     echo "$(date +%T) [s$K] >>> $SC $POL $PROF r$REP"
+    size_watch "$pat" & local SW=$!
     TIFS_HOP_SCHEDULE=1 TIFS_EXTRA_ALLOW=$WIFI_ATT nice -n 5 $GPY mtd/closed_loop.py --scenario $SC --context flight \
       --policy $POL --cti hier --cti-dir $R/cti_live_pooled --wifi-attacker-ip $WIFI_ATT --attacker-full-scan \
       --attacker-profile $PROF --retries 2 --rep $REP --seed $REP "$@"
     rc=$?; why=""
+    kill $SW 2>/dev/null; wait $SW 2>/dev/null
+    kill_stray_captures "$pat"
     echo "$(date +%T) [s$K] <<< $SC $POL $PROF r$REP rc=$rc"
     dir=$(ls -d $pat 2>/dev/null | head -1)
-    if [ -n "$dir" ] && [ -f "$dir/meta.json" ] && why=$(preflight); then return 0; fi
+    if [ -n "$dir" ] && [ -f "$dir/SIZE_CAP_EXCEEDED" ]; then why="run directory over the size cap"
+    elif [ -n "$dir" ] && [ -f "$dir/meta.json" ] && why=$(preflight); then return 0; fi
     [ -z "${why:-}" ] && why="no meta.json"
     echo "$(date +%T) [s$K] testbed fault ($why): run set aside, same arm again"
     mkdir -p $D/_superseded_testbed_fault

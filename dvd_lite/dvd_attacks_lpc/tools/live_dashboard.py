@@ -892,7 +892,8 @@ def render(st, refresh):
             console(st), fn=None)
     return (f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
             f"<title>TIFS testbed - live</title><noscript><meta http-equiv='refresh' content='{refresh}'></noscript>"            f"<style>{CSS}</style></head><body><header><div class='bar'><b>TIFS TESTBED · LIVE</b>"
-            f"<span>updated {esc(st['t_kst'])} · refreshes every {refresh} s</span></div></header><main>"
+            f"<span>updated {esc(st['t_kst'])} · refreshes every {refresh} s · "
+            f"<a href='disk_report.html'>disk: {shutil.disk_usage('/').free / 1e9:,.0f} GB free</a></span></div></header><main>"
             f"{status}<h1>Attack flows, moving-target defence and scenario identification</h1>"
             f"<p class='standfirst'>Live view of the experiments running on the DVD testbed: collection progress, the "
             f"attack under way, MTD actions, link cost and GPU model training.</p>"

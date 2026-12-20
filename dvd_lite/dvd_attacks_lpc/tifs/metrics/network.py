@@ -40,10 +40,12 @@ def read_capture(pcap: Path, cap: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """-> (packets: t, cap, bytes), (mavlink: t, cap, dport, sys, comp, seq, msg, t_fc)"""
     pk, mv = [], []
     fp = FlowParser()
-    if not pcap.exists() or pcap.stat().st_size < 30:
+    from .. import pcapio                           # X.pcap or X.pcap.zst (tools/pcap_zstd.sh)
+    q = pcapio.resolve(pcap)
+    if not q.exists() or (q.suffix != ".zst" and q.stat().st_size < 30):
         return pd.DataFrame(columns=["t", "cap", "bytes"]), pd.DataFrame(
             columns=["t", "cap", "dport", "sys", "comp", "seq", "msg", "t_fc"])
-    for pkt in PcapReader(str(pcap)):
+    for pkt in pcapio.packets(q):
         t = float(pkt.time)
         l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
         if l4 is not None and (l4.sport in PROBE_PORTS or l4.dport in PROBE_PORTS):

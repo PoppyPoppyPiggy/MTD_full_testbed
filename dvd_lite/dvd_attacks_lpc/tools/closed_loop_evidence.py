@@ -28,7 +28,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pymavlink.dialects.v20 import ardupilotmega as mavd
-from scapy.all import IP, TCP, PcapReader
+from scapy.all import IP, TCP
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs import pcapio  # noqa: E402  (X.pcap or X.pcap.zst, tools/pcap_zstd.sh)
 
 KST = timezone(timedelta(hours=9))
 GOAL_MSGS = {"mode_inject": {"SET_MODE", "COMMAND_LONG", "COMMAND_INT"},
@@ -72,7 +76,7 @@ def pcap_evidence(pcap, att_ip, t0, t1, last_tech):
     msgs = {"attacker->cc": Counter(), "cc->attacker": Counter()}
     goal, hb_modes, first_frame = [], [], {}
     n = 0
-    with PcapReader(str(pcap)) as rd:
+    with pcapio.reader(pcap) as rd:
         for pk in rd:
             n += 1
             if IP not in pk or TCP not in pk:
@@ -137,8 +141,20 @@ def one_run(rd, cmds):
     t0, t1 = m.get("t_capture_start"), m.get("t_capture_end")
     files = {}
     for f in ("br.pcap", "wifi.pcap", "meta.json", "mtd_actions.jsonl"):
-        p = rd / f
-        if p.exists():
+        p = pcapio.resolve(rd / f) if f.endswith(".pcap") else rd / f
+        if p.exists() and p.suffix == ".zst":
+            # compressed after the run (lossless): hash the decompressed stream, i.e. the original capture's sha256
+            # (as in results/pcap_zstd/originals.sha256); the stored .zst file has its own line in compressed.sha256
+            import subprocess
+            h = hashlib.sha256()
+            n = 0
+            with subprocess.Popen(["zstd", "-dcq", str(p)], stdout=subprocess.PIPE) as z:
+                for b in iter(lambda: z.stdout.read(1 << 20), b""):
+                    h.update(b)
+                    n += len(b)
+            files[f] = {"path": str(p), "bytes": n, "sha256": h.hexdigest(), "stored_as": "zstd",
+                        "stored_bytes": p.stat().st_size, "stored_sha256": sha256(p)}
+        elif p.exists():
             files[f] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha256(p)}
     # with parallel stacks (closed loop 2) only this run's stack: commands carry "stack" (absent = original stack 0)
     win = [c for c in cmds if t0 and t1 and t0 - 5 <= c.get("t", 0) <= t1 + 5
@@ -163,7 +179,7 @@ def one_run(rd, cmds):
     last = m["steps"][-1] if m.get("steps") else None
     pe = None
     att_ip = (m.get("wifi_attacker") or {}).get("ip")
-    if last and att_ip and (rd / "wifi.pcap").exists():
+    if last and att_ip and pcapio.exists(rd / "wifi.pcap"):
         pe = pcap_evidence(rd / "wifi.pcap", att_ip, last["t_start"] - 1, last["t_end"] + 5, last["technique"])
     return {"run_id": m["run_id"], "dir": str(rd), "scenario": m["scenario"], "policy": m["policy"],
             "rep": int(re.search(r"_r(\d+)$", rd.name).group(1)), "seed": (m.get("provenance") or {}).get("argv"),

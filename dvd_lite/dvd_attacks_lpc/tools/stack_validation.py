@@ -33,7 +33,10 @@ def hb_gaps(pcap):
     ts = []
     # tcpdump keeps only the telemetry datagrams first (the full Wi-Fi capture is hundreds of MB of attack traffic)
     small = tempfile.NamedTemporaryFile(suffix=".pcap", delete=False).name
-    subprocess.run(["tcpdump", "-r", str(pcap), "-w", small, "udp dst port 14550"], capture_output=True)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tifs import pcapio                         # X.pcap or X.pcap.zst (tools/pcap_zstd.sh)
+    with pcapio.as_file(pcap) as full:
+        subprocess.run(["tcpdump", "-r", str(full), "-w", small, "udp dst port 14550"], capture_output=True)
     pcap = small
     try:
         for p in PcapReader(str(pcap)):

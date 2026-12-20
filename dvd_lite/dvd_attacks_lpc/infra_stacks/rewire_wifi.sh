@@ -10,6 +10,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 if [ "$K" = 0 ]; then P=""; else P="tifs-s$K-"; fi
 R=tifs-s$K
 if pgrep -f 'v1_hwsim.sh|wmediumd' > /dev/null; then echo "another hwsim user is running; not touching hwsim"; exit 2; fi
+source "$HERE/hwsim_lock.sh"
+hwsim_lock_shared rewire-s$K
 CC=${P}companion-computer-lite; GCS=${P}ground-control-station-lite; ATT=${P}attacker
 if docker exec $CC test -e /sys/class/net/wlan1; then echo "stack $K: CC wlan1 present, nothing to do"; exit 0; fi
 python3 "$HERE/hwsim_radio.py" new $R-cc $R-gcs $R-att || exit 1

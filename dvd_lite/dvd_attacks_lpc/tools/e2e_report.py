@@ -182,9 +182,12 @@ def sec_data(run):
     D, R = run / "data", run / "results"
     out = []
     # raw packets
-    pc = next(iter(sorted(D.glob("cti_flows40/*/br.pcap"))), None) or next(iter(sorted(D.glob("cti_campaigns/*/br.pcap"))), None)
+    pc = next(iter(sorted(D.glob("cti_flows40/*/br.pcap*"))), None) or next(iter(sorted(D.glob("cti_campaigns/*/br.pcap*"))), None)
     if pc:
-        r = subprocess.run(["tcpdump", "-nn", "-tt", "-r", str(pc), "-c", "10"], capture_output=True, text=True)
+        # a .pcap.zst (tools/pcap_zstd.sh) is decompressed as a stream into tcpdump -r -
+        r = (subprocess.run(f"zstd -dcq '{pc}' | tcpdump -nn -tt -r - -c 10", shell=True, capture_output=True, text=True)
+             if pc.suffix == ".zst" else
+             subprocess.run(["tcpdump", "-nn", "-tt", "-r", str(pc), "-c", "10"], capture_output=True, text=True))
         out += [f"<h3>원시 캡처 (유선 브리지, {esc(pc.parent.name)}, 처음 10개 패킷)</h3>",
                 f'<pre class="term small">{esc(r.stdout or r.stderr)}</pre>']
     att = next(iter(sorted(D.glob("cti_flows40/*/attack.jsonl"))), None)

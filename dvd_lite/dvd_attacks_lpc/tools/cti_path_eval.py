@@ -29,7 +29,8 @@ from tifs.features import Featurizer  # noqa: E402
 
 def packets(path, cap):
     try:
-        for p in PcapReader(str(path)):
+        from tifs import pcapio                     # X.pcap or X.pcap.zst (tools/pcap_zstd.sh)
+        for p in pcapio.packets(path):
             yield float(p.time), cap, p
     except Exception:  # noqa: BLE001  (truncated capture at stop)
         return
