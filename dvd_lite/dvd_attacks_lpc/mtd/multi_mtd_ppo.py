@@ -154,12 +154,14 @@ def load_effect(path):
 
 def missing_effect_cells(S, base, techs, masks):
     """(mechanism@level, technique) pairs a policy can choose (allowed by a context mask) whose stop probability
-    stop_p() would take as 0 without a measurement: no cell at that level or at 1.0, or no usable no-MTD rate
-    (missing, or 0: then 1 - ach/base is undefined and load_effect writes 0).  2026-12-23, §17: these must be
-    flagged, not read as 'no effect'."""
+    stop_p() would take as 0 without a measurement: no cell at that level or at 1.0, or no no-MTD rate.  A
+    technique whose measured no-MTD rate is 0 never succeeds in the replay (step draw < base), so its cells cannot
+    change any outcome and are not listed.  2026-12-23, §17: these must be flagged, not read as 'no effect'."""
     out = set()
     for t in sorted(techs):
         b = base.get(t, np.nan)
+        if b == 0:
+            continue
         for mk in masks.values():
             for i, m in enumerate(MECHS):
                 for j in range(1, L):

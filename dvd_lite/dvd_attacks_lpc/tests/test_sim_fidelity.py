@@ -321,7 +321,9 @@ def test_missing_effect_cells_are_flagged_not_zero():
     S = {(m, 1.0, "mode_inject"): 0.5 for m in mm.MECHS}
     miss = mm.missing_effect_cells(S, {"mode_inject": 1.0, "link_flood": 0.0}, {"mode_inject", "link_flood"}, masks)
     assert not [c for c in miss if c[1] == "mode_inject"]
-    assert {c[2] for c in miss if c[1] == "link_flood"} == {"no usable no-MTD rate"}
+    assert not [c for c in miss if c[1] == "link_flood"]          # base 0: never succeeds, effect irrelevant
+    miss = mm.missing_effect_cells(S, {"mode_inject": 1.0}, {"mode_inject", "gps_spoof"}, masks)
+    assert {c[2] for c in miss if c[1] == "gps_spoof"} == {"no usable no-MTD rate"}   # no-MTD rate unmeasured
     S.pop(("rate_limit", 1.0, "mode_inject"))
     miss = mm.missing_effect_cells(S, {"mode_inject": 1.0}, {"mode_inject"}, masks)
     assert {c[0].split("@")[0] for c in miss} == {"rate_limit"}
