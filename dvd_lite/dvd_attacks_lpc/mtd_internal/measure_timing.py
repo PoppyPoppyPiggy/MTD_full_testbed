@@ -101,8 +101,8 @@ def trial(spec, rng):
     mm.revert_all()
     try:
         ach = step_achieved("mavlink_fingerprint", log, None, False)
-    except KeyError:                              # the tool wrote no result: not achieved
-        ach = False
+    except KeyError:      # the tool wrote no result: unscored (None), not "not achieved" (AUTHENTICITY_AUDIT 2026-12-23)
+        ach = None
     return {"spec": spec, "level": level, "period_s": period, "phase_s": round(phase, 2), "dwell_s": round(dwell, 2),
             "t_recon_start": t_rs, "t_recon_end": t_re, "t_attack_start": t_as, "t_attack_end": t_ae,
             "learned": known, "recon_open_cc": (rlog.get("open_ports") or {}).get(CC_IP),

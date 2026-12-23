@@ -15,7 +15,10 @@ import secrets
 from pathlib import Path
 
 HOP_SCHEDULE = os.environ.get("TIFS_HOP_SCHEDULE") == "1"
-HOP_OVERLAP_S = 3.0
+# 3.0 s for every run before 2026-12-23.  From then (EVAL_CRITERIA §16 d): >= the largest measured member reconnect
+# after a hop (results/mtd_observe/observe_delay.json: 74 slot hops, median 1.92 s, p95 3.00 s, max 3.11 s, set by the
+# member's 3 s probe period) + clock skew (0: all containers share the host clock), rounded up.  Finished results keep 3.0.
+HOP_OVERLAP_S = 3.2
 KEY_FILE = Path("/home/user/tifs/hop_key.hex")
 
 # the same source runs in the member's process (tifs.probes, inside the GCS container)

@@ -83,6 +83,11 @@ def one(spec, tech, spoof=False, ip=None):
     mon.join()
     if HARNESS_V3 and gt is not None and tech == "battery_spoof":
         gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
+    if tech == "link_flood":
+        # 2026-12-23 (AUTHENTICITY_AUDIT): impact = C2 heartbeat gap at the GCS during the attack, as in
+        # measure_mtd_effect.py; without it success.py fell back to "the tool sent messages"
+        gt = {"c2_gap_attack_s": max_gap_since(store.get("gcs") or {}, t_att) if "gaps" in (store.get("gcs") or {})
+              else None}
     row["ground_truth"] = gt
     # legitimate GCS link during the cell: heartbeat count and largest gap after the mechanism step (needed to see
     # whether the spoofing attacker, or the mechanism, disturbs the real GCS)
@@ -97,10 +102,9 @@ def one(spec, tech, spoof=False, ip=None):
                                             and 150 <= int(k.rsplit(".", 1)[1]) <= 199 and v), None)
         log = dict(log, open_ports={CC_IP: found or []})
         row["recon_found_on_wifi"] = found
-    try:
-        row["achieved"] = step_achieved(tech, log, gt, row["deceived"])
-    except KeyError:
-        row["achieved"] = False
+    # a log without its result key raises (success.py): recorded as an error row (achieved None, dropped), never
+    # as "not achieved" (AUTHENTICITY_AUDIT 2026-12-23)
+    row["achieved"] = step_achieved(tech, log, gt, row["deceived"])
     mm.revert_all()
     wa.leave()
     return row
@@ -127,7 +131,9 @@ def main():
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
     cells = [(m, t) for m in x.mechs.split(",") for t in x.techs.split(",")]
     for i, (m, t) in enumerate(cells):
-        if i % 6 == 0:
+        # a technique that changes the vehicle gets a fresh SITL (and so the original mission) before every cell:
+        # without it every cell after the first saw the previous cell's injected mission (AUTHENTICITY_AUDIT)
+        if i % 6 == 0 or t in CHANGES_VEHICLE:
             res.setdefault("prepare", []).append(prepare("ground"))
         try:
             row = one(m, t, x.spoof_member, x.attacker_ip)

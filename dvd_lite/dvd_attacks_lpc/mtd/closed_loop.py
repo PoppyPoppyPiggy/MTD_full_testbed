@@ -337,7 +337,9 @@ def run(a):
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
         # a run counts in the evaluation only if loop and attacker both ran to the end without errors
         meta["valid_run"] = (meta["objective_complete_run"] and "error" not in meta and
-                             "attacker_error" not in meta and not meta["attacker_alive_at_end"])
+                             "attacker_error" not in meta and not meta["attacker_alive_at_end"]
+                             # 2026-12-23: the vehicle must have been prepared (stages ok, heartbeat; flight = AUTO)
+                             and meta["prepare"].get("ok", True) is not False)
         meta["mtd_actions"] = mm.log
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return meta
