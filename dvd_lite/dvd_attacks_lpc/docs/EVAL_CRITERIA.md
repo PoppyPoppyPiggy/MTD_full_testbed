@@ -520,3 +520,44 @@ p = 1.0)는 바뀌지 않는다.
 - 다중성 보정 없음(탐색).
 
 스크립트 `tools/cl2_resilience.py`, 출력 `results/closed_loop_a2/resilience_posthoc.json`.
+
+
+## §20 이동률 제어 PPO 재학습 (2026-12-23 KST 등록, 학습 전)
+
+계획 원문은 PR 4 브랜치 `claude/project-thread-uxtnoi`(6f01595)의 `docs/RATE_RETRAIN_PLAN.md`이고, 설계는 `PPO_RATE_CONTROL_DESIGN.md`다(같은 내용이 ef3c281의 handoff 폴더에 있었고, b0c8276에서 지웠다). 이 절은 그 계획을 그대로 등록하고 PC 경로만 채운다.
+
+**코드**
+- `claude/project-thread-uxtnoi` 6f01595(9812f72 + PR 3 병합 0beb7b3)를 로컬 브랜치 rate-retrain으로 받아, 별도 worktree `~/tifs/wt_rate`에 둔다.
+- 다음 커밋이 들어 있다.
+  - a10968a: A2 기본 실패 재시도, R의 원 차단율, gamma, 학습 프로필 플래그, 무시되는 조합 거부.
+  - 9f7b694: R로 시드 선택.
+- `tifs/hop.py` HOP_OVERLAP_S는 3.2 s다(실측 재연결 최대 3.11 s, CONSTANTS_VALIDITY). 이 worktree에서는 푸시하지 않는다.
+
+**입력 (PC 경로)**
+| 변수 | 경로 |
+|---|---|
+| PRED | `$R/flow40_eval_v2/ppo_pred_hier_pooled.csv` (e2e PPO와 같은 배치 CTI 사후확률) |
+| EFFECT | `$R/mtd_wifi_path/effect_for_ppo_v2.json` (§17 뒤 `tools/effect_corrected.py`로 만듦. 원래 `effect_for_ppo.json`은 쓰지 않음) |
+| RES | `$R/mtd_resource_costs_hop_member.json` (멤버 비용, n = 6 통합본) |
+| TM | `$R/mtd_timing/timing_model.json` |
+| OD | `$R/mtd_observe/observe_delay.json` (member_passive 확인에만) |
+
+$R = `/home/user/tifs/e2e/e2e_20261217/results`
+
+**명령, 시드, 선택, 비교군, 결정 규칙**: 계획 §1–§5를 바꾸지 않고 쓴다.
+- 주 결과: 예산 0.5, A2, 시험 run의 R이다.
+- PPO를 `constant_rate_f0.5`, `myopic_rate_f0.5`와 비교한다. 짝 평균 차이, 궤적 군집 부트스트랩, Holm 하한 > 0, 차이 ≥ 0.01이어야 한다.
+- 시험에서 예산을 지켜야 하고, 침해율 차이의 상한 ≤ +0.02(비열등)여야 한다.
+- 예산 0.25는 보조 결과다.
+- 부록 확인은 periodic, event, member_passive 세 가지다.
+
+**PC 실행**
+- 작업 폴더는 `~/tifs/wt_rate/dvd_lite/dvd_attacks_lpc`, 파이썬은 `.venv_gpu`다.
+- CPU 프로세스는 nice 10, 시드별로 최대 8개를 병렬로 돌린다. 스택 0 측정(§17, §16)과 겹치면 병렬 수를 4로 줄인다.
+- 출력은 `~/tifs/runs/rate/{calib,main,periodic,event,member}`다.
+
+**문(gate)**
+- 학습은 §17이 끝나고 `effect_for_ppo_v2.json`이 생긴 뒤 시작한다. 소유자의 "다 진행"(2026-12-23 07:01 UTC)이 학습을 승인했다.
+- 새 폐루프(§21)는 이 승인에 들어 있지 않다.
+
+**이탈**: 시작 뒤 바꾸는 것은 모두 OVERNIGHT_LOG에 이유와 함께 적는다.

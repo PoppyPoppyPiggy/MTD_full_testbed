@@ -314,7 +314,7 @@ class TraceEnv:
         retries are assumed to fit in the recorded step (the replay does not lengthen the run).  A1: no retry."""
         if self.profile == "A1":
             return False
-        if p is None and self.ambiguity is not None and MECHS[i] == "web_port_hop":
+        if p is None and self.ambiguity is not None and MECHS[i] == "web_port_hop" and self.endpoint(tech) == "web":
             # the attacker's endpoint rule accepts the web UI only on its published port (tifs/testbed.py
             # learned_endpoints): a re-scan finds the moved web port only with the fitted p_web_relearn (per scan),
             # and the retry must still win the timing race
