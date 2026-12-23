@@ -162,3 +162,18 @@ def test_constant_rate_search_meets_a_binding_budget_exactly():
     r_fine, ev, _ = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), **kw)
     assert r_grid[h] == 0.0                                       # grid: 1.0 infeasible, so off (breach 1)
     assert 0.0 < r_fine[h] < 1.0 and ev["feasible_all"] and ev["breach"] < 1.0
+
+
+def test_myopic_price_search_meets_a_binding_budget():
+    """§22 C4: the 13-point mu grid jumped to a mu that turns every mechanism off; the fine search finds the
+    smallest feasible mu, so the rates use the budget"""
+    env = rate_env(rho_max=1.0)
+    for c in env.U:
+        for j in range(len(mm.LEVELS)):
+            env.U[c][:, j, :] = 0.05 * j
+    env.scale[:] = 1.0
+    B = np.full(len(mm.RESOURCES), 0.8)
+    mu_g, ev_g = rp.best_myopic(env, B, np.zeros(M, dtype=int), reps=3, mus=[1e-3, 1e3], fine=False)
+    mu_f, ev_f = rp.best_myopic(env, B, np.zeros(M, dtype=int), reps=3, mus=[1e-3, 1e3])
+    assert mu_g == 1e3 and ev_g["breach"] == 1.0                  # grid: 1e-3 infeasible, 1e3 = everything off
+    assert ev_f["feasible_all"] and ev_f["breach"] < 1.0 and mu_f < mu_g

@@ -1209,9 +1209,10 @@ def main():
     ap.add_argument("--decision", default="tick", choices=["tick", "event"],
                     help="rate: decide every --tick-s windows, or also on a confirmed CTI change (event)")
     ap.add_argument("--const-rate-search", default="fine", choices=["fine", "grid"],
-                    help="constant-rate baseline: fine (grid + largest feasible rate by bisection + golden section, "
-                         "static levels tuned jointly; default since 2026-12-24) or grid (6-point grid, static levels "
-                         "fixed at the best static vector: EVAL_CRITERIA §20 as registered)")
+                    help="constant-rate and myopic baselines: fine (grid + largest feasible rate / smallest feasible "
+                         "price mu by bisection + golden section; constant-rate static levels tuned jointly; default since "
+                         "2026-12-24) or grid (6-point rate grid / 13-point mu grid, static levels fixed at the best "
+                         "static vector: EVAL_CRITERIA §20 as registered)")
     ap.add_argument("--tick-s", type=int, default=None,
                     help="rate: decision period in windows. Default 1 with --decision tick; with --decision event the "
                          "fallback period between CTI-triggered decisions, default 12 (mean measured inter-stage wait "
@@ -1548,9 +1549,9 @@ def main():
                 "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)), "search": x.const_rate_search,
                 "static_levels": {MECHS[i]: LEVELS[int(lv_c[i])] for i in env.stat},
                 "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
-            mu_my, _ = rp.best_myopic(env, B, lv_s)
+            mu_my, _ = rp.best_myopic(env, B, lv_s, fine=fine)
             rep["baselines"][f"myopic_rate_f{frac}"] = {
-                "mu": mu_my, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
+                "mu": mu_my, "search": x.const_rate_search, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
                                              if mu_my is not None else None)}
         res, nets = [], []
         seed_list = [int(v) for v in x.seed_list.split(",")] if x.seed_list else range(x.seeds)

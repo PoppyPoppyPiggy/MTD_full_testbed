@@ -532,13 +532,54 @@ def myopic_rate_policy(mu, stat_lv, **kw):
     return pol
 
 
-def best_myopic(env, budgets, stat_lv, reps=4, mus=None):
-    """price mu of the myopic policy: the budget-feasible one with the best training objective (ties: higher mu)"""
+def best_myopic(env, budgets, stat_lv, reps=4, mus=None, fine=True):
+    """price mu of the myopic policy: the budget-feasible one with the best training objective (ties: higher mu).
+    fine (default since 2026-12-24): the coarse grid, then the smallest feasible mu by bisection in log mu (higher mu
+    -> lower rates -> less use, so feasibility is monotone and a binding budget is met exactly), then a
+    golden-section search in log mu above it.  The 13-point grid alone could jump from an infeasible mu to one that
+    turns everything off (EVAL_CRITERIA §22 C4: mu = 1000, R 0.751)."""
     mus = mus if mus is not None else list(np.geomspace(1e-3, 1e3, 13))
     f = objective(env)
+    memo = {}
+
+    def J(mu):
+        if mu not in memo:
+            ev = mm.evaluate(env, myopic_rate_policy(mu, stat_lv), runs=env.train_runs, reps=reps, budgets=budgets)
+            memo[mu] = (f(ev) if ev["feasible_all"] else np.inf, ev)
+        return memo[mu]
+
     best = (np.inf, None, None)
+
+    def offer(mu):
+        nonlocal best
+        v, ev = J(mu)
+        if np.isfinite(v) and (v < best[0] - 1e-9 or (abs(v - best[0]) <= 1e-9 and mu > best[1])):
+            best = (v, mu, ev)
+
     for mu in sorted(mus, reverse=True):
-        ev = mm.evaluate(env, myopic_rate_policy(mu, stat_lv), runs=env.train_runs, reps=reps, budgets=budgets)
-        if ev["feasible_all"] and f(ev) < best[0] - 1e-9:
-            best = (f(ev), mu, ev)
+        offer(mu)
+    if fine:
+        lo, hi = math.log(1e-6), math.log(1e6)
+        if not np.isfinite(J(math.exp(lo))[0]):          # smallest feasible mu, unless mu -> 0 is already feasible
+            if np.isfinite(J(math.exp(hi))[0]):
+                for _b in range(30):
+                    mid = 0.5 * (lo + hi)
+                    lo, hi = (lo, mid) if np.isfinite(J(math.exp(mid))[0]) else (mid, hi)
+                lo = hi
+            else:
+                lo = None
+        if lo is not None:
+            offer(math.exp(lo))
+            a, b = lo, math.log(1e6)                      # golden section in log mu on [mu_min_feasible, 1e6]
+            gr = (math.sqrt(5) - 1) / 2
+            x1, x2 = b - gr * (b - a), a + gr * (b - a)
+            for _g in range(20):
+                if b - a < 1e-2:
+                    break
+                if J(math.exp(x1))[0] <= J(math.exp(x2))[0]:
+                    b, x2 = x2, x1; x1 = b - gr * (b - a)
+                else:
+                    a, x1 = x1, x2; x2 = a + gr * (b - a)
+            for x_ in (x1, x2):
+                offer(math.exp(x_))
     return best[1], best[2]
