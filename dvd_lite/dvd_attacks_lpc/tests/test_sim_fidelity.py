@@ -280,10 +280,17 @@ def test_web_rescans_update_the_mavlink_identification():
     env = make_env(path)
     env.timing, env.profile, env.retries, env.breach_rule = timing_for(env), "A2", 2, "last_step"
     env.ambiguity = {"q_misid": 1.0, "p_web_relearn": 0.0}
-    env.timing_stale = lambda i, k, tech: (mm.MECHS[i] == "web_port_hop")     # web stale, MAVLink never stale
+    env.timing["recon"] = {k: [3.0, 6.0] for k in env.timing["recon"]}        # recon sight at w = 6
+    # the web endpoint is stale for the web step only (as the real timing_stale: endpoint check); MAVLink never stale
+    env.timing_stale = lambda i, k, tech: mm.MECHS[i] == "web_port_hop" and tech == "cc_bruteforce"
+    calls = []
+    orig = env._retry_ok
+    env._retry_ok = lambda *a, **kw: calls.append(a[2] if len(a) > 2 else kw.get("tech")) or orig(*a, **kw)
     env.reset(env.all_runs[0])
     done = False
     while not done:
-        lv = on("mav_port_hop") if env.t < 9 else on("mav_port_hop", "web_port_hop")   # both on after recon
+        # MAVLink hop only at the recon's sight (w <= 7), both from cc_bruteforce's first window (w = 8)
+        lv = on("mav_port_hop") if env.t < 7 else on("mav_port_hop", "web_port_hop")
         _, _, _, done, info = env.step(lv)
-    assert info["breach"] == 0.0
+    assert "cc_bruteforce" in calls                  # the web retries (re-scans) did run
+    assert info["breach"] == 0.0                     # and left a wrong MAVLink identification for mode_inject
