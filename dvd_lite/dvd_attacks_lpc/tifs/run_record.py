@@ -24,6 +24,13 @@ def attack_start(meta: Dict) -> Optional[float]:
     return meta.get("t_attack_start")
 
 
+def attack_end(meta: Dict) -> Optional[float]:
+    """end of the last attempt or re-discovery scan: a scan that uses up the time budget of the final step ends after
+    that step's t_end.  Single-attack runs record it directly."""
+    ends = [x[2] for x in attack_intervals(meta.get("steps") or [])]
+    return max(ends) if ends else meta.get("t_attack_end")
+
+
 def attack_intervals(steps: List[Dict]) -> List[Tuple[str, float, float, int]]:
     """(technique, t_start, t_end, step index) of every attempt and every re-discovery scan, in time order"""
     out = []
@@ -49,6 +56,9 @@ def invalid_reasons(meta: Dict) -> List[str]:
         why.append("vehicle preparation failed")
     why += [f"step {s['i']} {s['technique']}: env_error" for s in meta.get("steps") or []
             if s.get("status") == "env_error"]
+    why += [f"step {s['i']} {s['technique']}: env_error in a re-discovery scan" for s in meta.get("steps") or []
+            if any((d.get("rediscover") or {}).get("status") == "env_error"
+                   for d in (s.get("a2") or {}).get("decisions") or [])]
     if any(e.get("ended_early") for e in meta.get("capture_events") or []):
         why.append("live capture ended early")
     return why

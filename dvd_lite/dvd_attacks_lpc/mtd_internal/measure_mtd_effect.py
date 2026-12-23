@@ -124,12 +124,14 @@ def main():
     if x.rescore:
         n = 0
         for row in res["rows"]:
-            new, _ = score(row["tech"], row["attacker_log"], row.get("ground_truth"), row.get("deceived", False),
+            new, status = score(row["tech"], row["attacker_log"], row.get("ground_truth"), row.get("deceived", False),
                            row.get("status"))
-            if new != row["achieved"]:
-                row.setdefault("achieved_recorded", row["achieved"])
-                row["achieved"] = new
-                n += 1
+            # the status too: --remeasure-env-errors finds a row that turned out to be unscorable by its status
+            changed = {k: v for k, v in (("achieved", new), ("status", status)) if v != row.get(k)}
+            for k, v in changed.items():
+                row.setdefault(f"{k}_recorded", row.get(k))
+                row[k] = v
+            n += bool(changed)
         out.write_text(json.dumps(res, indent=1, default=str))
         print(f"rescored {len(res['rows'])} rows, changed {n}")
         return

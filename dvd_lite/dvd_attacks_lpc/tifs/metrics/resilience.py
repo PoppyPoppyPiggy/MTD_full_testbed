@@ -8,7 +8,7 @@ Performance curve (per 1 s window, all components measured, no weights):
             vehicle state changed (mode, armed, mission count read on the CC), 0 afterwards.
   Q(t)      = Q_c2(t) * Q_int(t)
 
-Metrics over the attack horizon [t_a, t_attack_end + 15 s] (t_a = start of the first attempt of the first attack step):
+Metrics over the attack horizon [t_a, t_b + 15 s] (first attempt's start to the end of the last attempt or re-scan):
   loss_area     sum (1 - Q) dt          resilience-triangle loss, Bruneau et al. 2003 (Q on a 0-1 scale)
   R_norm        sum Q dt / sum 1 dt     performance-ratio form, Ouyang et al. 2012 (target performance = 1)
   R_hrm         (Q(t_end) - Q_d) / (Q_0 - Q_d)   recovery / loss ratio, Henry & Ramirez-Marquez 2012;
@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import FS_GCS_TIMEOUT_S, HEARTBEAT_HZ
-from ..run_record import attack_start
+from ..run_record import attack_end, attack_start
 
 RECOVER_FRAC, RECOVER_HOLD_S = 0.95, 5
 POST_S = 15
@@ -80,7 +80,7 @@ def resilience(curve: pd.DataFrame, meta: Dict) -> Dict:
     a = max(0, int(ta - t0))
     # common horizon for every run set: attack start .. attack end + POST_S (single runs record 20 s after the
     # attack, scenario / closed-loop runs 15 s; cutting to 15 s keeps loss areas comparable)
-    end = int((meta.get("t_attack_end") or meta["t_capture_end"]) - t0) + POST_S
+    end = int((attack_end(meta) or meta["t_capture_end"]) - t0) + POST_S
     Q = curve.Q.to_numpy()[:max(a + 1, end)]
     if a >= len(Q):
         return {}

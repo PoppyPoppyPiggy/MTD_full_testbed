@@ -19,7 +19,7 @@ import multi_mtd  # noqa: E402
 from tifs import probes, scenario_runner as sr, testbed  # noqa: E402
 from tifs.attacks.success import achieved  # noqa: E402
 from tifs.config import CC_IP, MECHS  # noqa: E402
-from tifs.run_record import attack_intervals, attack_start  # noqa: E402
+from tifs.run_record import attack_end, attack_intervals, attack_start, invalid_reasons  # noqa: E402
 
 
 # --------------------------------------------------------------------------------- success definition
@@ -101,6 +101,7 @@ def test_no_retry_after_a_rescan_that_used_up_the_time(monkeypatch):
     out = []
     sr.run_steps(["mode_inject"], random.Random(0), out, profile="A2")
     assert [c[0] for c in calls] == ["mode_inject", "recon_scan"]
+    assert attack_end({"steps": out, "t_attack_end": out[-1]["t_end"]}) == 650       # the scan is attack time too
     assert out[0]["a2"]["n_attempts"] == 1 and out[0]["a2"]["decisions"][-1]["reason"] == "give_up:time_budget"
 
 
@@ -228,6 +229,17 @@ def test_effect_cell_that_cannot_be_scored_is_kept_out(monkeypatch):
     assert mme.score("recon_scan", {"open_ports": {}}, None, False, "ok") == (False, "ok")
 
 
+def test_rescoring_marks_an_unscorable_row_for_remeasurement(monkeypatch, tmp_path):
+    import measure_mtd_effect as mme
+    f = tmp_path / "m.json"
+    f.write_text(json.dumps({"rows": [{"mech": "none", "tech": "recon_scan", "attacker_log": {}, "status": "ok",
+                                       "achieved": False}]}))
+    monkeypatch.setattr(sys, "argv", ["x", "--rescore", "--out", str(f)])
+    mme.main()
+    r = json.loads(f.read_text())["rows"][0]
+    assert (r["achieved"], r["status"], r["achieved_recorded"], r["status_recorded"]) == (None, "env_error", False, "ok")
+
+
 def test_costs_are_measured_over_whole_move_periods():
     import measure_mtd_resources as mmr
     assert mmr.hold_s("rate_limit", 0.5, 60) == 60                        # static: the window
@@ -258,6 +270,12 @@ def test_run_that_says_nothing_about_the_defence_is_invalid(change):
     import closed_loop as cl
     assert cl.invalid_reasons(good_run()) == []
     assert len(cl.invalid_reasons({**good_run(), **change})) == 1
+
+
+def test_failed_rescan_makes_the_run_invalid():
+    run = good_run()
+    run["steps"][0]["a2"] = {"decisions": [{"rediscover": {"t_start": 1, "t_end": 2, "status": "env_error"}}]}
+    assert invalid_reasons(run) == ["step 0 mode_inject: env_error in a re-discovery scan"]
 
 
 def test_unmeasured_c2_gap_is_not_allowed_in_flight(tmp_path):

@@ -30,7 +30,7 @@ from scapy.all import IP, TCP, UDP, Raw
 
 from ..config import FS_GCS_TIMEOUT_S, GCS_UDP_PORT
 from ..features import PROBE_PORTS, FlowParser
-from ..run_record import attack_start
+from ..run_record import attack_end, attack_start
 
 FC_SRC = (1, 1)
 REF_MSG = "ATTITUDE"
@@ -240,7 +240,7 @@ def phase_summary(pk, c2, tr, ls, t_a: float, t_b: float, t_rates: float = np.in
 
 def phases(meta: Dict) -> Dict[str, tuple]:
     t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
-    ta, tb = attack_start(meta), meta.get("t_attack_end")
+    ta, tb = attack_start(meta), attack_end(meta)
     if ta is None:
         return {"all": (t0, t1)}
     return {"pre": (t0, ta), "attack": (ta, tb), "post": (tb, t1), "all": (t0, t1)}

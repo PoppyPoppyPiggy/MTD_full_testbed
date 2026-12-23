@@ -25,14 +25,14 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs import pcapio  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
-from tifs.run_record import attack_intervals, attack_start  # noqa: E402
+from tifs.run_record import attack_end, attack_intervals, attack_start  # noqa: E402
 from tifs.taxonomy import STAGE  # noqa: E402
 
 
 def window_rows(run_dir: Path):
     meta = json.loads((run_dir / "meta.json").read_text())
     t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
-    ta, tb = attack_start(meta), meta.get("t_attack_end")
+    ta, tb = attack_start(meta), attack_end(meta)
     n = int(t1 - t0) + 1
     fz = Featurizer(t0)
     for cap in ("br", "wifi"):

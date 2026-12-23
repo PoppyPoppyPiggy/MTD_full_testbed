@@ -38,7 +38,7 @@ from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, 
 from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
 from tifs.config import ATTACKER, STACK  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
-from tifs.run_record import attack_start, invalid_reasons  # noqa: E402
+from tifs.run_record import attack_end, attack_start, invalid_reasons  # noqa: E402
 from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
@@ -365,7 +365,7 @@ def _run(a, setup):
         stop(procs)
         meta["t_capture_end"] = time.time()
         meta["t_attack_start"] = attack_start(meta)
-        meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
+        meta["t_attack_end"] = attack_end(meta)
         meta["objective_complete_run"] = len(meta["steps"]) == len(path)
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
         # a run counts in the evaluation only if loop and attacker both ran to the end without errors

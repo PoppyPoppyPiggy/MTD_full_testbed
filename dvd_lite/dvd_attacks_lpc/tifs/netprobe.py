@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from .config import CODE, GCS
-from .run_record import attack_start
+from .run_record import attack_end, attack_start
 
 PROBE_PORTS = {47101, 47102}
 PROBE_SYS = 245
@@ -79,7 +79,7 @@ def quantiles(x, prefix) -> Dict:
 def phase_windows(meta: Dict) -> Dict[str, list]:
     """phase -> list of (t_a, t_b) intervals"""
     t0, t1 = meta.get("t_capture_start"), meta.get("t_capture_end")
-    ta, tb = attack_start(meta), meta.get("t_attack_end")
+    ta, tb = attack_start(meta), attack_end(meta)
     ph = {"all": [(t0, t1)]}
     if ta and tb:
         ph.update(pre=[(t0, ta)], attack=[(ta, tb)], post=[(tb, t1)])

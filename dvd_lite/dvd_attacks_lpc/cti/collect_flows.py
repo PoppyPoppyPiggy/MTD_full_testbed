@@ -25,7 +25,7 @@ from tifs.config import ATTACKER_IP, DATA  # noqa: E402
 from tifs import netprobe  # noqa: E402
 from tifs.flow_graph import FLOWS  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
-from tifs.run_record import attack_start  # noqa: E402
+from tifs.run_record import attack_end, attack_start  # noqa: E402
 from tifs.scenario_runner import run_steps  # noqa: E402
 from tifs.testbed import fc_state, post, prepare, sh, start_captures, stop  # noqa: E402
 
@@ -68,7 +68,7 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
         probe = netprobe.start(rdir, PROBE_CFG["command_every_s"]) if PROBE else None
         time.sleep(PRE_S)
         run_steps(steps, rng, meta["steps"], logs)
-        meta["t_attack_start"], meta["t_attack_end"] = attack_start(meta), meta["steps"][-1]["t_end"]
+        meta["t_attack_start"], meta["t_attack_end"] = attack_start(meta), attack_end(meta)
         time.sleep(POST_S)
     except Exception as e:  # noqa: BLE001  a crashed run is recorded and collected again
         meta["error"] = repr(e)
