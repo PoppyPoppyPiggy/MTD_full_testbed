@@ -314,3 +314,14 @@ def test_resilience_uses_the_raw_legit_unavailability():
     r = mm.evaluate(env, mm.static_policy(on("rate_limit")), reps=1)
     assert r["breach"] == 0.0
     assert r["R"] == pytest.approx(0.9)                   # Q = 1 - 0.1 (raw) while the attack runs
+
+
+def test_missing_effect_cells_are_flagged_not_zero():
+    masks = {"ground": np.ones((len(mm.MECHS), len(mm.LEVELS)), dtype=bool)}
+    S = {(m, 1.0, "mode_inject"): 0.5 for m in mm.MECHS}
+    miss = mm.missing_effect_cells(S, {"mode_inject": 1.0, "link_flood": 0.0}, {"mode_inject", "link_flood"}, masks)
+    assert not [c for c in miss if c[1] == "mode_inject"]
+    assert {c[2] for c in miss if c[1] == "link_flood"} == {"no usable no-MTD rate"}
+    S.pop(("rate_limit", 1.0, "mode_inject"))
+    miss = mm.missing_effect_cells(S, {"mode_inject": 1.0}, {"mode_inject"}, masks)
+    assert {c[0].split("@")[0] for c in miss} == {"rate_limit"}

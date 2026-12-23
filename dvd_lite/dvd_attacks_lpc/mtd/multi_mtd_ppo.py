@@ -152,6 +152,25 @@ def load_effect(path):
     return S, base.to_dict()
 
 
+def missing_effect_cells(S, base, techs, masks):
+    """(mechanism@level, technique) pairs a policy can choose (allowed by a context mask) whose stop probability
+    stop_p() would take as 0 without a measurement: no cell at that level or at 1.0, or no usable no-MTD rate
+    (missing, or 0: then 1 - ach/base is undefined and load_effect writes 0).  2026-12-23, §17: these must be
+    flagged, not read as 'no effect'."""
+    out = set()
+    for t in sorted(techs):
+        b = base.get(t, np.nan)
+        for mk in masks.values():
+            for i, m in enumerate(MECHS):
+                for j in range(1, L):
+                    if not mk[i, j]:
+                        continue
+                    lv = LEVELS[j]
+                    if not (b > 0) or ((m, lv, t) not in S and (m, 1.0, t) not in S):
+                        out.add((f"{m}@{lv:g}", t, "no usable no-MTD rate" if not (b > 0) else "not measured"))
+    return sorted(out)
+
+
 def complete_runs(pred):
     """Replayable runs: every step of the scenario path appears with attack-labelled windows.  A run whose
     final step never shows up cannot be scored for breach and is dropped (listed in the report)."""
@@ -1090,6 +1109,9 @@ def main():
                     help="which windows of a step can stop it (A1 trace env): see TraceEnv.step")
     ap.add_argument("--scenarios", default="", help="comma-separated scenarios to keep (e.g. the ones measured "
                                                    "over the Wi-Fi path)")
+    ap.add_argument("--missing-effect", default="refuse", choices=["refuse", "zero"],
+                    help="a choosable mechanism x technique cell with no measured effect: refuse to run (default) or "
+                         "take effect 0 (listed under attacker_model.missing_effect_cells)")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
@@ -1299,6 +1321,13 @@ def main():
     h_src["stop_rule"] = x.stop_rule
     env.exclude = set(m for m in x.exclude.split(",") if m)
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
+    techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
+    miss = missing_effect_cells(env.S, env.base, techs, env._masks)
+    h_src["missing_effect_cells"] = {"policy": x.missing_effect, "cells": [list(c) for c in miss]}
+    if miss and x.missing_effect == "refuse":
+        raise SystemExit(f"{len(miss)} choosable mechanism x technique cells have no measured effect and would be read "
+                         f"as 0 (e.g. {miss[:4]}). Re-measure them, --exclude the mechanism, or pass "
+                         f"--missing-effect zero to accept effect 0 (listed in the report)")
     h_src["excluded_mechanisms"] = sorted(env.exclude)
     env.val_runs = []
     if x.val_frac > 0:
