@@ -242,6 +242,12 @@ class TraceEnv:
         self.breach_rule = "all_steps"
         self.decoy_model = "independent"
         self.ambiguity = None
+        # attack-surface / reconnaissance profile (2026-12-23, tifs/attack_surface.py, docs/ATTACK_SURFACE_MODEL.md):
+        # None = the registered attacker.  A profile fixes how the attacker learns the endpoints (active scan with a
+        # port range and fingerprint identification, or passive capture with a measured observe delay), what it
+        # knows before any recon (published default endpoints), whether a re-scan must find the moved endpoint, and
+        # whether the CTI sees the recon windows.
+        self.surface = None
 
     # --------------------------------------------------------------- common random numbers (2026-12-17)
     # Every random decision of an episode is a uniform draw named by (site, step k, mechanism i, retry r).  In
@@ -251,6 +257,7 @@ class TraceEnv:
     # name per episode: a mechanism raised from p0 to p stops the step iff u < p, the same law as the old
     # conditional redraw.  In training (crn None) the names are drawn from self.rng.
     U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB, U_WEB, U_AMB_RECON = 1, 2, 3, 4, 5, 6, 7, 8, 9
+    U_RELEARN, U_D, U_RX_RETRY = 10, 11, 12         # attack-surface profile only
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -286,18 +293,27 @@ class TraceEnv:
             return False
         if p is None:
             p = self._timing_retry_fail_p(i)
+            if self.surface is not None and self.surface.get("retry_relearn"):
+                # the re-scan rescues the step only if it finds the moved endpoint (P(learn) at the re-scan's
+                # port range) AND the retry wins the timing race
+                pr = self.timing.get("p_learn_retry", {}).get(MECHS[i], 1.0)
+                return any(self._u(self.U_RELEARN, k, i, r) < pr and self._u(self.U_RETRY, k, i, r) >= p
+                           for r in range(self.retries))
         return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
 
     def _timing_retry_fail_p(self, i):
         """timing race: P(a retry after a re-scan meets a moved endpoint again) = min(1, gap / T)"""
-        D = self.timing.get("observe_delay_s")
+        D = self._D()
         if D is not None:
             gap = D
         else:
-            rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+            rt = self._recon_times()
             a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
-            gap = (1 - a) * ((rt[1] - rt[0]) + self.recon_extra) if rt else 0.0
-        return min(1.0, gap / period(LEVELS[self.lv[i]]))
+            if self.surface is not None and rt is None:
+                rt = (0.0, self._recon_median)        # no recon in the run: the re-scan takes a median recon
+            extra = self.recon_extra_retry if self.surface is not None else self.recon_extra
+            gap = (1 - a) * ((rt[1] - rt[0]) + extra) if rt else 0.0
+        return min(1.0, gap / self._T(i))
 
     # --------------------------------------------------------------- timing race (2026-12-17)
     # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
@@ -317,28 +333,33 @@ class TraceEnv:
         """deterministic given the episode's phase draw: True if mechanism i (in force now, at step k's first
         window) has made the attacker's endpoint knowledge for this technique stale"""
         m = MECHS[i]
-        rt = self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
-        if rt is None or self.endpoint(tech) not in self.ENDPOINT_MOVING[m]:
+        rt = self._recon_times()
+        if self.endpoint(tech) not in self.ENDPOINT_MOVING[m]:
+            return False
+        if rt is None and not (self.surface is not None and self.surface.get("prior_default_endpoints")):
             return False
         if self.on_since[i] is None:
             return False
-        D = self.timing.get("observe_delay_s")
+        D = self._D()
         if D is not None:
             # member that observes the GCS <-> CC traffic (PSK holder on the same BSS): its port knowledge follows
             # the GCS with delay D; the old port keeps working for the overlap O after a move, so a connection
             # fails iff the latest move is at least O and less than D seconds old
             O = self.timing.get("overlap_s", 0.0)
-            T = period(LEVELS[self.lv[i]])
+            T = self._T(i)
             age_on = self._w[self.t] - self.on_since[i]
             tsm = age_on if age_on < self.phase[i] * T else (age_on - self.phase[i] * T) % T
+            lm = self._last_move(i)                     # an explicit move (hybrid action) also resets the age
+            if lm is not None:
+                tsm = min(tsm, self._w[self.t] - lm)
             return O <= tsm < D
         a = self.timing["a"]["address" if m == "ip_shuffle" else "port"]
         # full-scan attacker: its recon is longer by x (measured, drawn per episode); every later step is shifted by
         # x too, so in trace time the sight moves to rs + a (re + x - rs) - x
         x = self.recon_extra
-        sight = rt[0] + a * (rt[1] + x - rt[0]) - x
-        if self.on_since[i] is None:
-            return False
+        # no recon in the run (attack-surface profile): the attacker uses the published default endpoints, known
+        # before the episode, so any mechanism in force has moved them
+        sight = rt[0] + a * (rt[1] + x - rt[0]) - x if rt is not None else -1e9
         if self.on_since[i] > sight and (self.timing.get("move_model", "slot") == "apply" or not self._on_at(i, sight)):
             # switched on after a sight of the published endpoint: the apply moved it.  move_model "slot"
             # (2026-12-17): the hop schedule (tifs/hop.py) draws the port from the time slot only, so a mechanism
@@ -346,10 +367,40 @@ class TraceEnv:
             # is not a move.  "apply" (sweeps before 2026-12-17 14:30) counted every re-activation as a move, which
             # a stochastic policy that flickers the hops exploited in training (and its decoded policy cannot).
             return True
+        if self._moved_since(i, sight):                  # an explicit move after the sight (hybrid action)
+            return True
         if not self.learned[i]:                          # in force through the recon, which missed the moved endpoint
             return True
-        T = period(LEVELS[self.lv[i]])
+        T = self._T(i)
         return (self._w[self.t] - sight) >= self.phase[i] * T
+
+    # hooks for an action space that sets periods and moves directly (mtd/hybrid_ppo.py); the defaults are the
+    # registered level-vector model
+    def _T(self, i):
+        """re-randomisation period in force for mechanism i"""
+        return period(LEVELS[self.lv[i]])
+
+    def _use(self, lv):
+        return self.U[self.ctx][np.arange(M), lv].sum(0) / self.scale    # resource use, fraction of the maximum
+
+    def _on_window(self, lv):
+        """called once per window after the on/off bookkeeping, before the attack step is scored"""
+
+    def _moved_since(self, i, s):
+        """an explicit move of mechanism i after trace time s and in force now"""
+        return False
+
+    def _last_move(self, i):
+        """trace time of the latest explicit move of mechanism i in force now, or None"""
+        return None
+
+    def _recon_times(self):
+        return self.timing["recon"].get(str(self.g["run_id"].iloc[0]))
+
+    def _D(self):
+        """observe delay of an observing attacker: drawn per episode from the measured samples (attack-surface
+        profile) or the fixed --observe-delay"""
+        return self._D_ep if getattr(self, "_D_ep", None) is not None else self.timing.get("observe_delay_s")
 
     def _no_decoy_contact(self, i, k, tech):
         """decoy_model 'needs_default_port': the decoy redirects only the default MAVLink port, so it cannot stop
@@ -461,6 +512,9 @@ class TraceEnv:
                                 self.g["label"].to_numpy(), self.g["latest_step"].astype(int).to_numpy(),
                                 self.g["w"].to_numpy(float))
         self._X, self._lab, self._ks, self._w = self._cache[key]
+        if self.surface is not None:
+            b = self._lab == "benign"
+            self._Xb = self._X[b].mean(0) if b.any() else np.zeros_like(self._X[0])
         self._mk = self._masks[self.ctx]
         # alive[k]: step k of the kill chain still succeeds; drawn[k][i]: stop probability of mechanism i already
         # applied to step k (one draw per mechanism per step, at the highest level it was used at)
@@ -478,6 +532,15 @@ class TraceEnv:
                 self.learned[iw] = self._u(self.U_LEARN, iw) < float(self.ambiguity["p_web_relearn"])
             ex = self.timing.get("recon_extra_samples") or [0.0]
             self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
+            self._D_ep = None
+            if self.surface is not None:
+                exr = self.timing.get("recon_extra_retry_samples") or [0.0]
+                self.recon_extra_retry = exr[min(len(exr) - 1, int(self._u(self.U_RX_RETRY) * len(exr)))]
+                ds = self.timing.get("observe_delay_samples")
+                if ds:
+                    self._D_ep = float(ds[min(len(ds) - 1, int(self._u(self.U_D) * len(ds)))])
+                durs = [b - a for a, b in self.timing["recon"].values()] or [0.0]
+                self._recon_median = float(np.median(durs))
         self.hop_seen = {}                   # step k -> mav_port_hop was on in some window of the step
         self.amb_done = set()                # steps whose port-hop outcome _ambiguity_stop decided
         self.amb_ident = None                # last scan's MAVLink identification: None (no scan yet), True, False
@@ -485,6 +548,10 @@ class TraceEnv:
 
     def _obs(self):
         X = self._X[self.t]
+        if (self.surface is not None and self.surface.get("cti_during_recon") == "invisible"
+                and self._lab[self.t] == "recon_scan"):
+            # passive recon sends nothing to the monitored segment: the CTI sees what it sees on a benign window
+            X = self._Xb
         if self.obs_mask == "cti":
             X = np.zeros_like(X)
         return np.concatenate([X, [self.flight], LEVELS_A[self.lv]]).astype(np.float32)
@@ -492,7 +559,7 @@ class TraceEnv:
     def step(self, lv):
         lv = np.where(self._mk[np.arange(M), lv], lv, 0)
         self.lv = lv
-        use = self.U[self.ctx][np.arange(M), lv].sum(0) / self.scale    # resource use, fraction of the maximum
+        use = self._use(lv)
         self.t += 1                                        # the action acts on the NEXT window
         for i in range(M):
             if lv[i] == 0:
@@ -502,6 +569,7 @@ class TraceEnv:
             elif self.on_since[i] is None:
                 self.on_since[i] = self._w[self.t]
                 self.on_hist[i].append((self._w[self.t], True))
+        self._on_window(lv)
         tech, k = self._lab[self.t], int(self._ks[self.t])
         if tech != "benign" and k >= 0:
             first = k not in self.alive
@@ -1017,6 +1085,31 @@ def main():
                     help="restrict the held-out evaluation runs to one context (the condition a campaign will run)")
     ap.add_argument("--eval-scenarios", default="",
                     help="comma-separated scenarios: restrict the held-out evaluation runs (training is unchanged)")
+    ap.add_argument("--attack-surface", default="",
+                    help="attack-surface / recon profile (tifs/attack_surface.py): outsider_active, member_passive, "
+                         "or a JSON file; empty or 'registered' = the registered attacker. Needs --timing-model")
+    ap.add_argument("--observe-delay-samples", default="",
+                    help="with a passive --attack-surface: JSON list (or {'samples': [...]}) of measured observe delays")
+    # hybrid action and event-triggered decisions (2026-12-23, mtd/hybrid_ppo.py, docs/PPO_HYBRID_ACTION.md)
+    ap.add_argument("--action-space", default="levels", choices=["levels", "hybrid"],
+                    help="levels: one intensity per mechanism per window (registered); hybrid: off/keep/set + period "
+                         "for the endpoint-moving mechanisms (H-PPO), needs --timing-model")
+    ap.add_argument("--decision", default="event", choices=["event", "tick"],
+                    help="hybrid: decide on a confirmed CTI change or every --tick-s windows (event), or only on ticks")
+    ap.add_argument("--tick-s", type=int, default=10, help="hybrid: fallback decision period (windows)")
+    ap.add_argument("--confirm", type=int, default=2, help="hybrid event: windows a CTI change must hold")
+    ap.add_argument("--p-conf", type=float, default=0.5, help="hybrid event: probability the changed class needs")
+    ap.add_argument("--p-min", type=float, default=20.0,
+                    help="hybrid: shortest period (s). 20 s = the fastest measured level; lower values extrapolate "
+                         "the cost line until the fast-hop measurement is in")
+    ap.add_argument("--p-max", type=float, default=120.0, help="hybrid: longest period (s), slowest measured level")
+    ap.add_argument("--move-cost", default="",
+                    help="hybrid: JSON {resource: use of one explicit move}; default = marginal use per move of the "
+                         "measured cost-vs-move-rate line")
+    ap.add_argument("--actuation-extra-s", type=float, default=0.0,
+                    help="hybrid: actuation latency beyond the one-window decision delay (s)")
+    ap.add_argument("--no-period-change-moves", action="store_true",
+                    help="hybrid: a period change keeps the port (default: it moves it, as tifs/hop.py HMAC(mech|P|slot))")
     ap.add_argument("--urs-epoch", type=int, default=1,
                     help="URS baseline: decision periods between re-draws of the random level vector")
     x = ap.parse_args()
@@ -1031,6 +1124,15 @@ def main():
     if x.endpoint_ambiguity and x.stop_rule != "first_contact":
         raise SystemExit("--endpoint-ambiguity needs --stop-rule first_contact (the timing race it refines is a "
                          "first-contact model; the registered A2 evaluation used first_contact)")
+    surf = None
+    if x.attack_surface:
+        from tifs import attack_surface as asf
+        surf = asf.load(x.attack_surface)
+        if surf is not None:
+            asf.validate(surf, x)
+            x.attacker_standing = surf["standing"]
+    if x.action_space == "hybrid" and (not x.timing_model or x.attacker == "A2" or x.warm_start != "none"):
+        raise SystemExit("--action-space hybrid needs --timing-model, the trace env (--attacker A1) and no warm start")
     torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1099,6 +1201,34 @@ def main():
                                  "p_learn": pl, "attacker_standing": x.attacker_standing,
                                  "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
                                  "overlap_s": x.hop_overlap, "move_model": x.move_model}
+    if surf is not None:
+        from tifs import attack_surface as asf
+        full_x = tm["recon_extra_fullscan_s"]["samples"]
+        n_ports = lambda r: r[1] - r[0]                         # noqa: E731
+        # recon time of an active scan grows with the ports it covers: the measured full-scan extra (65535 ports,
+        # over the recorded top-251 recon) scaled by the share of ports scanned (assumption, stated in the report)
+        scale = lambda r: max(0.0, (n_ports(r) - 251) / (65535 - 251))   # noqa: E731
+        if surf["recon"] == "active":
+            env.timing["p_learn_used"] = asf.p_learn(surf, tm, "scan_ports")
+            env.timing["p_learn_retry"] = asf.p_learn(surf, tm, "rescan_ports")
+            env.timing["recon_extra_samples"] = [scale(surf["scan_ports"]) * v for v in full_x]
+            env.timing["recon_extra_retry_samples"] = [scale(surf["rescan_ports"]) * v for v in full_x]
+        else:
+            env.timing["p_learn_used"] = asf.p_learn(surf, tm)
+            env.timing["p_learn_retry"] = asf.p_learn(surf, tm)
+            if not x.observe_delay_samples:
+                raise SystemExit("a passive --attack-surface needs --observe-delay-samples (measured delays)")
+            ds = json.loads(Path(x.observe_delay_samples).read_text())
+            ds = ds["samples"] if isinstance(ds, dict) else ds
+            surf["observe_delay_samples"] = [float(v) for v in ds]
+            env.timing["observe_delay_samples"] = surf["observe_delay_samples"]
+            env.timing["observe_delay_s"] = float(np.median(ds))
+        env.surface = surf
+        h_src["attack_surface"] = {**{k: v for k, v in surf.items() if k != "observe_delay_samples"},
+                                   "p_learn_used": env.timing["p_learn_used"],
+                                   "p_learn_retry": env.timing["p_learn_retry"],
+                                   "observe_delay_file": x.observe_delay_samples or None,
+                                   "n_observe_delay_samples": len(surf.get("observe_delay_samples") or [])}
     env.breach_rule, env.decoy_model = x.breach_rule, x.decoy_model
     h_src["fidelity"] = {"breach_rule": x.breach_rule, "decoy_model": x.decoy_model}
     if x.endpoint_ambiguity:
@@ -1127,6 +1257,26 @@ def main():
         # held-out test runs stay untouched by any selection
         env.train_runs, env.val_runs = split_runs(env.train_runs, test_frac=x.val_frac, seed=1)
         env.runs = env.train_runs
+    hybrid = x.action_space == "hybrid"
+    if hybrid:
+        import hybrid_ppo as hp
+        mc = json.loads(Path(x.move_cost).read_text()) if x.move_cost else None
+        env = hp.HybridEnv.wrap(env, p_min=x.p_min, p_max=x.p_max, move_cost=mc, decision=x.decision,
+                                tick_s=x.tick_s, confirm=x.confirm, p_conf=x.p_conf,
+                                actuation_extra_s=x.actuation_extra_s,
+                                period_change_moves=not x.no_period_change_moves)
+        h_src["action_space"] = {"kind": "hybrid", "moving": [MECHS[i] for i in env.hyb], "p_min_s": x.p_min,
+                                 "p_max_s": x.p_max, "p_min_source": "measured range" if x.p_min >= 20 else
+                                 "extrapolated below the fastest measured level (assumption)",
+                                 "move_cost": mc or "marginal use per move of the measured cost line",
+                                 "decision": x.decision, "tick_s": x.tick_s, "confirm": x.confirm,
+                                 "p_conf": x.p_conf, "actuation_extra_s": x.actuation_extra_s,
+                                 "period_change_moves": not x.no_period_change_moves}
+    else:
+        h_src["action_space"] = {"kind": "levels"}
+    trainer = (lambda env_, B_, **kw: hp.train_hybrid(env_, B_, iters=kw["iters"], seed=kw["seed"],
+                                                      use_price=kw["use_price"])) if hybrid else train
+    policy_of = hp.hybrid_policy if hybrid else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
     rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
@@ -1226,17 +1376,22 @@ def main():
             "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
         rep["baselines"][f"urs_f{frac}"] = {"epoch_s": x.urs_epoch,
                                             "urs": evaluate(env, urs_policy(x.urs_epoch), budgets=B)}
+        if hybrid:
+            # random-phase periodic play at the best periods (FlipIt), static mechanisms at the best static vector
+            P_fl, _ = hp.best_flipit(env, B, lv_s)
+            rep["baselines"][f"flipit_f{frac}"] = {"periods_s": dict(zip([MECHS[i] for i in env.hyb], P_fl)),
+                                                   "flipit": evaluate(env, hp.flipit_policy(P_fl, lv_s), budgets=B)}
         res, nets = [], []
         for s in range(x.seeds):
             env.rng.seed(s)
-            net, hist, lam = train(env, B, iters=x.iters, seed=s,
+            net, hist, lam = trainer(env, B, iters=x.iters, seed=s,
                                    warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price,
                                    dual_det_every=x.dual_det_every)
-            ev = {"stochastic": evaluate(env, net_policy(net, False), budgets=B),
-                  "greedy": evaluate(env, net_policy(net, True), budgets=B),
-                  "train_runs_stochastic": evaluate(env, net_policy(net, False), runs=env.train_runs, reps=5, budgets=B),
-                  "train_runs_greedy": evaluate(env, net_policy(net, True), runs=env.train_runs, reps=5, budgets=B),
-                  "val_greedy": (evaluate(env, net_policy(net, True), runs=env.val_runs, reps=10, budgets=B)
+            ev = {"stochastic": evaluate(env, policy_of(net, False), budgets=B),
+                  "greedy": evaluate(env, policy_of(net, True), budgets=B),
+                  "train_runs_stochastic": evaluate(env, policy_of(net, False), runs=env.train_runs, reps=5, budgets=B),
+                  "train_runs_greedy": evaluate(env, policy_of(net, True), runs=env.train_runs, reps=5, budgets=B),
+                  "val_greedy": (evaluate(env, policy_of(net, True), runs=env.val_runs, reps=10, budgets=B)
                                  if env.val_runs else None),
                   "shadow_price": dict(zip(RESOURCES, lam.round(4).tolist()))}
             ev.update({k: ev["greedy"][k] for k in ("breach", "resource_use")})   # deployed policy, as before
@@ -1282,14 +1437,17 @@ def main():
                                                    clusters=ref["run_ep"])
                                         for nm, ref in (("best_static", best["static"]),
                                                         ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]),
-                                                        ("urs", rep["baselines"][f"urs_f{frac}"]["urs"]))}}
+                                                        ("urs", rep["baselines"][f"urs_f{frac}"]["urs"]))
+                                        + ((("flipit", rep["baselines"][f"flipit_f{frac}"]["flipit"]),) if hybrid else ())}}
         if x.attacker_levels and cand:
             # attacker levels (pre-registered 2026-12-17 15:10): the deployed (selected-median) PPO and the baselines
             # against A1 (scripted), A2 (retries a blocked step, see TraceEnv._retry_ok) and A3 (A2 + the scenario
             # with the highest breach against that policy on the training runs, reported on its held-out runs)
             i_sel = P["selected_median"]["seed"]
             pols = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "best_static": static_policy(lv_s),
-                    "ppo": net_policy(nets[i_sel], True), "urs": urs_policy(x.urs_epoch)}
+                    "ppo": policy_of(nets[i_sel], True), "urs": urs_policy(x.urs_epoch)}
+            if hybrid:
+                pols["flipit"] = hp.flipit_policy(P_fl, lv_s)
             if env.obs_mask is None:
                 pols["best_threshold"] = threshold_policy(lv_t, pt_b)
             AL = {}
