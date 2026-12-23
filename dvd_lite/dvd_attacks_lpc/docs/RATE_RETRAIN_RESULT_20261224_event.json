@@ -1,0 +1,906 @@
+{
+ "main": {
+  "0.25": {
+   "role": "secondary",
+   "seed": 2,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 1,
+    "n_tied_with_best": 1
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.9199536306656948,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": -0.03511792934355216,
+     "R_ci95_cluster": [
+      -0.053570423049351515,
+      -0.01995040251811639
+     ],
+     "R_ci975_cluster": [
+      -0.056318136038391434,
+      -0.01807356499599001
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.10294117647058823,
+     "breach_ci95_cluster": [
+      0.07058823529411765,
+      0.13680147058823477
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.9199536306656948,
+     "baseline_R": 0.9460665520690109,
+     "R_diff": -0.026112921403316103,
+     "R_ci95_cluster": [
+      -0.03812273096069482,
+      -0.015610508850952163
+     ],
+     "R_ci975_cluster": [
+      -0.0396069235129405,
+      -0.014214915011119362
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.08529411764705883,
+     "breach_ci95_cluster": [
+      0.05588235294117647,
+      0.11474264705882299
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.9199536306656948,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": -0.03511792934355216,
+     "R_ci95_cluster": [
+      -0.053570423049351515,
+      -0.01995040251811639
+     ],
+     "R_ci975_cluster": [
+      -0.056318136038391434,
+      -0.01807356499599001
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.10294117647058823,
+     "breach_ci95_cluster": [
+      0.07058823529411765,
+      0.13680147058823477
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.9199536306656948,
+     "baseline_R": 0.8605124989874439,
+     "R_diff": 0.05944113167825103,
+     "R_ci95_cluster": [
+      0.045143345935811284,
+      0.07529147499398418
+     ],
+     "R_ci975_cluster": [
+      0.04349630358561471,
+      0.07793858330808065
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": -0.23676470588235293,
+     "breach_ci95_cluster": [
+      -0.28088235294117647,
+      -0.19117647058823528
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  },
+  "0.5": {
+   "role": "primary",
+   "seed": 4,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 1,
+    "n_tied_with_best": 1
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.9421502424683003,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": -0.012921317540946619,
+     "R_ci95_cluster": [
+      -0.015574461488089747,
+      -0.01078805237281427
+     ],
+     "R_ci975_cluster": [
+      -0.016023324697996,
+      -0.010508391445342907
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.010294117647058823,
+     "breach_ci95_cluster": [
+      0.0029411764705882353,
+      0.01911764705882353
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.9421502424683003,
+     "baseline_R": 0.9460665520690109,
+     "R_diff": -0.0039163096007105705,
+     "R_ci95_cluster": [
+      -0.013335310651236306,
+      0.009744006790806376
+     ],
+     "R_ci975_cluster": [
+      -0.014074294941142318,
+      0.012009726152294287
+     ],
+     "p_cluster": 0.4792,
+     "p_holm": 0.4792,
+     "breach_diff": -0.007352941176470588,
+     "breach_ci95_cluster": [
+      -0.030882352941176472,
+      0.011764705882352941
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.9421502424683003,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": -0.012921317540946619,
+     "R_ci95_cluster": [
+      -0.015574461488089747,
+      -0.01078805237281427
+     ],
+     "R_ci975_cluster": [
+      -0.016023324697996,
+      -0.010508391445342907
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.010294117647058823,
+     "breach_ci95_cluster": [
+      0.0029411764705882353,
+      0.01911764705882353
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.9421502424683003,
+     "baseline_R": 0.8651458392382687,
+     "R_diff": 0.07700440323003171,
+     "R_ci95_cluster": [
+      0.056771569278503076,
+      0.10042297875965606
+     ],
+     "R_ci975_cluster": [
+      0.05398533235951555,
+      0.10371143111173699
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": -0.2897058823529412,
+     "breach_ci95_cluster": [
+      -0.33088235294117646,
+      -0.2485294117647059
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  }
+ },
+ "periodic": {
+  "0.25": {
+   "role": "appendix",
+   "seed": 1,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 7,
+    "n_tied_with_best": 7
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.9524581345400289,
+     "baseline_R": 0.9786611426033313,
+     "R_diff": -0.026203008063302155,
+     "R_ci95_cluster": [
+      -0.04594327867817445,
+      -0.010506790371693308
+     ],
+     "R_ci975_cluster": [
+      -0.049472888592338775,
+      -0.008841793897591299
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.06470588235294118,
+     "breach_ci95_cluster": [
+      0.03235294117647059,
+      0.10147058823529412
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.9524581345400289,
+     "baseline_R": 0.9695142247553561,
+     "R_diff": -0.017056090215327124,
+     "R_ci95_cluster": [
+      -0.031469899378619715,
+      -0.006143067247323921
+     ],
+     "R_ci975_cluster": [
+      -0.033667998767818466,
+      -0.005123205306301879
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.04264705882352941,
+     "breach_ci95_cluster": [
+      0.01911764705882353,
+      0.06911764705882353
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.9524581345400289,
+     "baseline_R": 0.9786611426033313,
+     "R_diff": -0.026203008063302155,
+     "R_ci95_cluster": [
+      -0.04594327867817445,
+      -0.010506790371693308
+     ],
+     "R_ci975_cluster": [
+      -0.049472888592338775,
+      -0.008841793897591299
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.06470588235294118,
+     "breach_ci95_cluster": [
+      0.03235294117647059,
+      0.10147058823529412
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.9524581345400289,
+     "baseline_R": 0.898088193773011,
+     "R_diff": 0.05436994076701805,
+     "R_ci95_cluster": [
+      0.03783264431224549,
+      0.07530532319683439
+     ],
+     "R_ci975_cluster": [
+      0.03621363647438932,
+      0.0790499255896385
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": -0.18088235294117647,
+     "breach_ci95_cluster": [
+      -0.22205882352941175,
+      -0.1426470588235294
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  },
+  "0.5": {
+   "role": "appendix",
+   "seed": 7,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 9,
+    "n_tied_with_median": 1,
+    "n_tied_with_best": 1
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.908783028439817,
+     "baseline_R": 0.9786611426033313,
+     "R_diff": -0.06987811416351426,
+     "R_ci95_cluster": [
+      -0.10512778791779137,
+      -0.03911940968435479
+     ],
+     "R_ci975_cluster": [
+      -0.1115738510980184,
+      -0.03529654989197534
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.16911764705882354,
+     "breach_ci95_cluster": [
+      0.09261029411764707,
+      0.25735294117647056
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.908783028439817,
+     "baseline_R": 0.9695142247553561,
+     "R_diff": -0.06073119631553922,
+     "R_ci95_cluster": [
+      -0.08996509265971787,
+      -0.035548248899251074
+     ],
+     "R_ci975_cluster": [
+      -0.09434685155653459,
+      -0.03211775102212769
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.14705882352941177,
+     "breach_ci95_cluster": [
+      0.08084558823529413,
+      0.21911764705882353
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": false
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.908783028439817,
+     "baseline_R": 0.9786611426033313,
+     "R_diff": -0.06987811416351426,
+     "R_ci95_cluster": [
+      -0.10512778791779137,
+      -0.03911940968435479
+     ],
+     "R_ci975_cluster": [
+      -0.1115738510980184,
+      -0.03529654989197534
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.16911764705882354,
+     "breach_ci95_cluster": [
+      0.09261029411764707,
+      0.25735294117647056
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.908783028439817,
+     "baseline_R": 0.9039255335395612,
+     "R_diff": 0.004857494900255627,
+     "R_ci95_cluster": [
+      -0.010885358072130948,
+      0.019070722265985867
+     ],
+     "R_ci975_cluster": [
+      -0.013243136652523756,
+      0.0210179251179504
+     ],
+     "p_cluster": 0.504,
+     "p_holm": null,
+     "breach_diff": -0.04264705882352941,
+     "breach_ci95_cluster": [
+      -0.08970588235294118,
+      0.010294117647058823
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  }
+ },
+ "event": {
+  "0.25": {
+   "role": "appendix",
+   "seed": 4,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 9,
+    "n_tied_with_best": 9
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.9550715600092471,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": 0.0,
+     "R_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "R_ci975_cluster": [
+      0.0,
+      0.0
+     ],
+     "p_cluster": 1.0,
+     "p_holm": 1.0,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.9550715600092471,
+     "baseline_R": 0.946371768495204,
+     "R_diff": 0.00869979151404293,
+     "R_ci95_cluster": [
+      -0.0004070423916977164,
+      0.021922207526347437
+     ],
+     "R_ci975_cluster": [
+      -0.0010113235421410907,
+      0.02387434253658428
+     ],
+     "p_cluster": 0.0668,
+     "p_holm": 0.1336,
+     "breach_diff": -0.016176470588235296,
+     "breach_ci95_cluster": [
+      -0.03823529411764706,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.9550715600092471,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": 0.0,
+     "R_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "R_ci975_cluster": [
+      0.0,
+      0.0
+     ],
+     "p_cluster": 1.0,
+     "p_holm": null,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.9550715600092471,
+     "baseline_R": 0.8605124989874439,
+     "R_diff": 0.0945590610218032,
+     "R_ci95_cluster": [
+      0.07173404913056244,
+      0.1239209258698041
+     ],
+     "R_ci975_cluster": [
+      0.06871216379497208,
+      0.12815475039284144
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": -0.3397058823529412,
+     "breach_ci95_cluster": [
+      -0.3897058823529412,
+      -0.2911764705882353
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  },
+  "0.5": {
+   "role": "appendix",
+   "seed": 2,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 1,
+    "n_tied_with_best": 2
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.955503038096891,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": 0.00043147808764396577,
+     "R_ci95_cluster": [
+      -0.0006321599096971357,
+      0.0023790661599745236
+     ],
+     "R_ci975_cluster": [
+      -0.000677308030349041,
+      0.0031170426575061706
+     ],
+     "p_cluster": 0.7312,
+     "p_holm": 0.7312,
+     "breach_diff": -0.0014705882352941176,
+     "breach_ci95_cluster": [
+      -0.004411764705882353,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.955503038096891,
+     "baseline_R": 0.946371768495204,
+     "R_diff": 0.009131269601686897,
+     "R_ci95_cluster": [
+      -0.0008298743356437298,
+      0.024244938426185515
+     ],
+     "R_ci975_cluster": [
+      -0.0015034718073920865,
+      0.02652752359916597
+     ],
+     "p_cluster": 0.096,
+     "p_holm": 0.192,
+     "breach_diff": -0.01764705882352941,
+     "breach_ci95_cluster": [
+      -0.04264705882352941,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.955503038096891,
+     "baseline_R": 0.9550715600092471,
+     "R_diff": 0.00043147808764396577,
+     "R_ci95_cluster": [
+      -0.0006321599096971357,
+      0.0023790661599745236
+     ],
+     "R_ci975_cluster": [
+      -0.000677308030349041,
+      0.0031170426575061706
+     ],
+     "p_cluster": 0.7312,
+     "p_holm": null,
+     "breach_diff": -0.0014705882352941176,
+     "breach_ci95_cluster": [
+      -0.004411764705882353,
+      0.0
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.955503038096891,
+     "baseline_R": 0.8651458392382687,
+     "R_diff": 0.09035719885862231,
+     "R_ci95_cluster": [
+      0.06951842019321162,
+      0.1141894977843915
+     ],
+     "R_ci975_cluster": [
+      0.06651642870496155,
+      0.11796380562102984
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": -0.3014705882352941,
+     "breach_ci95_cluster": [
+      -0.3426470588235294,
+      -0.25882352941176473
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  }
+ },
+ "member": {
+  "0.25": {
+   "role": "appendix",
+   "seed": 0,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 10,
+    "n_tied_with_median": 6,
+    "n_tied_with_best": 6
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.7509247830798298,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": 0.0,
+     "R_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "R_ci975_cluster": [
+      0.0,
+      0.0
+     ],
+     "p_cluster": 1.0,
+     "p_holm": 1.0,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.7509247830798298,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": 0.0,
+     "R_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "R_ci975_cluster": [
+      0.0,
+      0.0
+     ],
+     "p_cluster": 1.0,
+     "p_holm": 1.0,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.7509247830798298,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": 0.0,
+     "R_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "R_ci975_cluster": [
+      0.0,
+      0.0
+     ],
+     "p_cluster": 1.0,
+     "p_holm": null,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.7509247830798298,
+     "baseline_R": 0.749345438695746,
+     "R_diff": 0.0015793443840838185,
+     "R_ci95_cluster": [
+      0.0014715792020507032,
+      0.0016772897470149289
+     ],
+     "R_ci975_cluster": [
+      0.0014570104605802396,
+      0.001689903470567487
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  },
+  "0.5": {
+   "role": "appendix",
+   "seed": 4,
+   "selection": {
+    "rule": "median val_greedy 1-R among val_greedy-feasible seeds; ties: lower mean use, then seed",
+    "n_candidates": 8,
+    "n_tied_with_median": 1,
+    "n_tied_with_best": 1
+   },
+   "ppo_feasible_all": true,
+   "comparisons": {
+    "constant_rate": {
+     "ppo_R": 0.745426160459561,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": -0.005498622620268744,
+     "R_ci95_cluster": [
+      -0.006159693918309613,
+      -0.004802048356300904
+     ],
+     "R_ci975_cluster": [
+      -0.006252360683157797,
+      -0.00470142709107107
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "myopic_rate": {
+     "ppo_R": 0.745426160459561,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": -0.005498622620268744,
+     "R_ci95_cluster": [
+      -0.006159693918309613,
+      -0.004802048356300904
+     ],
+     "R_ci975_cluster": [
+      -0.006252360683157797,
+      -0.00470142709107107
+     ],
+     "p_cluster": 0.0,
+     "p_holm": 0.0,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": true,
+     "checks": {
+      "holm_and_lower_bound": false,
+      "min_diff": false,
+      "feasible": true,
+      "breach_non_inferior": true
+     },
+     "ppo_better": false
+    },
+    "best_static": {
+     "ppo_R": 0.745426160459561,
+     "baseline_R": 0.7509247830798298,
+     "R_diff": -0.005498622620268744,
+     "R_ci95_cluster": [
+      -0.006159693918309613,
+      -0.004802048356300904
+     ],
+     "R_ci975_cluster": [
+      -0.006252360683157797,
+      -0.00470142709107107
+     ],
+     "p_cluster": 0.0,
+     "p_holm": null,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": false
+    },
+    "urs": {
+     "ppo_R": 0.745426160459561,
+     "baseline_R": 0.7460777819008466,
+     "R_diff": -0.0006516214412855969,
+     "R_ci95_cluster": [
+      -0.0010991507182240574,
+      -0.00021493957938116214
+     ],
+     "R_ci975_cluster": [
+      -0.0011733414881346879,
+      -0.00016106007298820124
+     ],
+     "p_cluster": 0.0024,
+     "p_holm": null,
+     "breach_diff": 0.0,
+     "breach_ci95_cluster": [
+      0.0,
+      0.0
+     ],
+     "primary": false
+    }
+   },
+   "verdict": "PPO beats neither: the closed-form / constant rate is sufficient"
+  }
+ }
+}
