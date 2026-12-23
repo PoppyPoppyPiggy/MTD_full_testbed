@@ -14,7 +14,10 @@ no training, no testbed run, no change to any registered result.
         whether a rescan's port was already stale when the scan ended (the timing parameter a), the time from an
         endpoint move to the re-learn, and every MTD action, classified by its contact with the attacker.
 
-usage: sim_real_gap_a2.py RUN_ROOT OUT_JSON [--no-sim]"""
+  --fidelity AMB_JSON  also replay with the corrected simulator (docs/SIM_FIDELITY_FIXES.md); AMB_JSON from
+        tools/fit_endpoint_ambiguity.py.  Fitted on these same runs, so that agreement is in-sample.
+
+usage: sim_real_gap_a2.py RUN_ROOT OUT_JSON [--no-sim] [--fidelity AMB_JSON]"""
 from __future__ import annotations
 
 import json
@@ -283,7 +286,9 @@ def summarize_real(runs):
 
 
 # ------------------------------------------------------------------------------------------------------- sim
-def sim_analysis(root: Path):
+def sim_analysis(root: Path, fidelity=None):
+    """fidelity: None (registered model) or the path of a tools/fit_endpoint_ambiguity.py output: replay with the
+    corrected model of docs/SIM_FIDELITY_FIXES.md (last-step breach, decoy needs the default port, ambiguity)"""
     import pandas as pd
     import torch
     sys.path.insert(0, str(LPC / "mtd"))
@@ -315,6 +320,14 @@ def sim_analysis(root: Path):
             self._ev.append({"k": int(k), "mech": mm.MECHS[i], "kind": "timing_race" if timing else "effect_matrix",
                              "rescued": bool(r)})
             return r
+
+        def _ambiguity_stop(self, k, tech, lv):
+            n0 = len(self.amb_done)
+            super()._ambiguity_stop(k, tech, lv)
+            # this step's port-hop outcome was decided here and its first attempt failed (as _retry_ok events)
+            if len(self.amb_done) > n0 and not self.amb_first_ok:
+                self._ev.append({"k": int(k), "mech": "mav_port_hop", "kind": "endpoint_ambiguity",
+                                 "rescued": bool(self.alive[k])})
 
     pred = pd.read_csv(R / "flow40_eval_v2/ppo_pred_hier_pooled.csv")
     keep = set(SUBSET.split(","))
@@ -348,6 +361,10 @@ def sim_analysis(root: Path):
     net = mm.Net(env.obs_dim, len(sd["vc.weight"]))
     net.load_state_dict({k: torch.tensor(v) for k, v in sd.items()})
     env.profile = "A2"
+    if fidelity:
+        amb = json.loads(Path(fidelity).read_text())
+        env.breach_rule, env.decoy_model = "last_step", "needs_default_port"
+        env.ambiguity = {"q_misid": float(amb["q_misid"]["p"]), "p_web_relearn": float(amb["p_web_relearn"]["p"])}
     pols = {"ppo": mm.net_policy(net, True), "static_all": mm.static_policy(lv_s)}
     reg = {"ppo": rep["ppo"]["0.5"]["attacker_levels"]["A2"]["ppo"],
            "static_all": rep["ppo"]["0.5"]["attacker_levels"]["A2"]["best_static"]}
@@ -366,6 +383,7 @@ def sim_analysis(root: Path):
                         **summarize_sim(env.eps)}
         res["registered_breach"] = reg[nm]["breach"]
         res["replay_reproduces_registered"] = abs(res["registered_fold0_test"]["breach"] - reg[nm]["breach"]) < 1e-12
+        res["model"] = "corrected (SIM_FIDELITY_FIXES)" if fidelity else "registered"
         out[nm] = res
     return out
 
@@ -408,6 +426,8 @@ def main():
            "real": real}
     if "--no-sim" not in sys.argv:
         res["sim"] = sim_analysis(root)
+    if "--fidelity" in sys.argv:
+        res["sim_corrected"] = sim_analysis(root, sys.argv[sys.argv.index("--fidelity") + 1])
     out.write_text(json.dumps({"summary": res, "runs": runs}, indent=1, default=str))
     print(json.dumps(res, indent=1, default=str))
 
