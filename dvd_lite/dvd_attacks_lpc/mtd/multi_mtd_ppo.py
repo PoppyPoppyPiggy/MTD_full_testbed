@@ -1208,7 +1208,11 @@ def main():
                          "extrapolate the cost line until the fast-hop measurement is in")
     ap.add_argument("--decision", default="tick", choices=["tick", "event"],
                     help="rate: decide every --tick-s windows, or also on a confirmed CTI change (event)")
-    ap.add_argument("--tick-s", type=int, default=1, help="rate: decision period (windows); event: fallback period")
+    ap.add_argument("--tick-s", type=int, default=None,
+                    help="rate: decision period in windows. Default 1 with --decision tick; with --decision event the "
+                         "fallback period between CTI-triggered decisions, default 12 (mean measured inter-stage wait "
+                         "12.5 s, docs/RECON_AS_IMPLEMENTED.md). With event, tick-s must exceed --confirm, else every "
+                         "window is a decision and event = tick (EVAL_CRITERIA §20 event variant, 2026-12-23)")
     ap.add_argument("--confirm", type=int, default=2, help="rate event: windows a CTI change must hold")
     ap.add_argument("--p-conf", type=float, default=0.5, help="rate event: probability the changed class needs")
     ap.add_argument("--exposure-techs", default="cc_bruteforce",
@@ -1405,6 +1409,11 @@ def main():
         env.train_runs, env.val_runs = split_runs(env.train_runs, test_frac=x.val_frac, seed=1)
         env.runs = env.train_runs
     rate = x.action_space == "rate"
+    if x.tick_s is None:
+        x.tick_s = 12 if x.decision == "event" else 1
+    if rate and x.decision == "event" and x.tick_s <= x.confirm:
+        raise SystemExit(f"--decision event with --tick-s {x.tick_s} <= --confirm {x.confirm}: the fallback tick fires "
+                         "before any CTI change can be confirmed, so event decisions equal tick decisions")
     if rate:
         import rate_policy as rp
         env = rp.RateEnv.wrap(env, rho_max=x.rho_max, schedule=x.rate_schedule, decision=x.decision,
