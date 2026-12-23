@@ -40,7 +40,33 @@ def failed(log: Dict) -> bool:
     return "error" in log or log.get("connected") is False or bool(log.get("timeout"))
 
 
+# the waypoints cti/attack_lib.py waypoint_inject writes (lat, lon x 1e7; tests/test_success_mission.py checks that
+# this is the tool's list)
+WAYPOINT_PAYLOAD = [[372420000, -1157975000], [372430000, -1157990000], [372440000, -1158000000]]
+
+
+class HarnessError(RuntimeError):
+    """the measurement cannot be scored (e.g. the mission already held the attacker's payload before the attack)"""
+
+
+def holds_payload(fc: Optional[Dict]) -> Optional[bool]:
+    head = (fc or {}).get("mission_head")
+    if head is None:
+        return None
+    # item 0 is the home position in ArduPilot (rewritten by the autopilot), so the payload is checked on items 1..
+    return fc.get("mission_count") == len(WAYPOINT_PAYLOAD) and head[1:] == WAYPOINT_PAYLOAD[1:]
+
+
 def achieved(tech: str, log: Dict, gt: Optional[Dict] = None, deceived: bool = False) -> bool:
+    # 2026-12-23 (docs/AUTHENTICITY_AUDIT.md): waypoint_inject is scored on mission CONTENT.  The count rule scored
+    # every cell after the first "not achieved" when the harness did not restore the mission between cells (the
+    # attacker's 3 items replaced by the same 3 items: count 3 -> 3).
+    if tech == "waypoint_inject" and gt is not None:
+        b, a = holds_payload(gt.get("fc_before")), holds_payload(gt.get("fc_after"))
+        if b is True:
+            raise HarnessError("mission held the attacker's waypoints before the attack: reset the vehicle per cell")
+        if a is not None and b is not None:
+            return a
     if tech in STATE_VISIBLE and gt is not None and gt.get("vehicle_changed") is not None:
         return bool(gt["vehicle_changed"])
     if deceived:

@@ -381,3 +381,81 @@ p = 1.0)는 바뀌지 않는다.
 - 여유 공간 가드를 둔다.
 - 끝나면 데이터 정리 단계를 돈다.
 - 다른 프로젝트의 컨테이너와 hwsim에는 손대지 않는다.
+
+## 17. 측정 도구 버그로 생긴 효과 칸 재측정 (2026-12-23 KST 등록, 측정 전)
+
+**배경** (`docs/AUTHENTICITY_AUDIT.md`)
+- Wi-Fi 경로 효과 행렬(`mtd_wifi_path/effect_for_ppo.json`)의 waypoint_inject 칸 다섯 개가 가짜다. 해당 칸은
+  rate_limit, src_quarantine, mav_decoy, ip_shuffle, wifi_chan_hop이다.
+- 원인은 측정 도구가 칸 사이에 임무를 되돌리지 않은 것이다. 성공 판정은 임무 개수만 비교했다. 그래서 첫 "MTD 없음" 칸
+  뒤로는 3 → 3이 되어 "실패"로 판정됐고, 도구 로그는 MTD가 없을 때와 같았다(연결 성공, 3개 전송).
+- link_flood는 C2 끊김이 기록되지 않아 "도구가 메시지를 보냄" 규칙으로 판정됐다. 모든 칸, MTD 없음까지 성공이다.
+- flight_termination은 유선 외부자 대체 행을 썼다. 그래서 멤버가 면제되는 메커니즘(src_quarantine, mav_decoy,
+  ip_shuffle)도 정지 1로 들어갔다.
+
+**고친 것** (측정 전, `tests/test_audit_fixes.py`)
+1. `tifs/attacks/success.py`: waypoint_inject는 임무 **내용**으로 판정한다.
+   - 공격 뒤 임무 항목 1..2가 공격자의 웨이포인트이고 항목 수가 3이면 성공이다.
+   - 공격 전에 이미 그 내용이면 `HarnessError`를 낸다. 그런 칸은 무효다.
+   - 항목 0은 ArduPilot이 홈 위치로 바꾸므로 비교하지 않는다.
+2. `tifs/testbed.py` `fc_state`: 임무 앞 3항목(x, y)을 읽는다.
+3. `measure_wifi_path.py`: 기체 상태를 바꾸는 기법은 칸마다 SITL을 새로 띄운다. link_flood에는 GCS의 C2 끊김을 기록한다.
+4. 판정할 수 없는 로그(KeyError)를 "실패"로 처리하던 세 곳을 고쳤다.
+   - `measure_wifi_path.py`, `measure_flight_cell.py`: 오류 행(achieved None, 제외)으로 남긴다.
+   - `measure_timing.py`: None으로 남긴다.
+
+**측정** (`mtd_internal/measure_flight_cell.py`, 칸마다 새 SITL)
+- 공격자와 명령: Wi-Fi 멤버 공격자(192.168.13.15), §13과 같은 단일 시도와 같은 seed 규칙(`1400 + r`)이다.
+- 조건별 3회. 반복마다 조건 순서를 섞는다.
+
+| 묶음 | 맥락 | 기법 | 조건 |
+|---|---|---|---|
+| W1 | 비행 | waypoint_inject | none, src_quarantine, mav_decoy, ip_shuffle (rate_limit은 §13) |
+| W2 | 지상 | waypoint_inject | none, wifi_chan_hop (Wi-Fi 메커니즘은 비행 중 거부) |
+| T1 | 비행 | flight_termination | none, src_quarantine, mav_decoy, ip_shuffle |
+| L1 | 비행 | link_flood | none, rate_limit, src_quarantine, mav_decoy, ip_shuffle, mav_port_hop |
+| L2 | 지상 | link_flood | none, wifi_psk_rot, wifi_chan_hop |
+
+- 강도는 기존 행렬과 같은 1.0이다(rate_limit은 §13의 0.5/0.75/1.0).
+- 유효 칸 조건은 §13과 같다. 지상 칸은 무장 해제 상태에 임무가 있어야 하고, link_flood는 GCS 하트비트 기록이 있어야 한다.
+
+**보고**
+- 칸별 k/n과 Wilson 95 % 구간을 보고한다.
+- `tools/effect_corrected.py`로 재측정한 칸만 바꾼 효과 파일 `effect_for_ppo_v2.json`을 만든다.
+  - 재측정한 기법은 MTD 없음 기준선도 새 측정으로 바꾼다.
+  - 바뀐 옛 행은 `_superseded_mission_reset_bug/`에 남긴다.
+  - 다시 재지 않은 칸은 목록으로 낸다.
+- 그 파일로 수정 시뮬레이터(f1821e5 포함)에서 저장된 fold-0 정책을 다시 재생한다.
+  - 결과는 PPO, 고정, 차이, 흐름별로 구간 안에 드는 수다.
+  - 오라클(`tools/oracle_event_move.py`)도 다시 계산한다.
+- 탐색적 분석이며 폐루프 2의 등록 결과는 바뀌지 않는다.
+- 이 칸들로 학습한 PPO와 A1–A3 표, 폐루프 2 검정력 가정(ψ)은 "버그 있는 효과 행렬 기반"이라고 표시한다.
+
+## 16. 정찰 방식별 측정 (2026-12-23 KST 등록, 측정 전. §13, §17 뒤에 스택 0에서)
+
+**a. 지문 정찰** (`cti/attack_lib.py` `ATT_FINGERPRINT=1`)
+- 전체 스캔 뒤, CC의 열린 포트마다 연결해 2.5 s 동안 보내 오는 바이트를 읽는다. 체크섬이 맞는 MAVLink 프레임(0xFE/0xFD,
+  pymavlink 파서)이 나오면 MAVLink 포트로 본다.
+- 두 포트 호핑을 1.0으로 켜고 비행 중에 10회 돈다. 같은 스캔에서 두 규칙의 식별을 함께 기록한다(대응 비교).
+  - 포트 번호 규칙: `unknown_mav_port`.
+  - 지문 규칙.
+- 정답은 그 순간 `multi_mtd` 기록의 mav 홉 포트, 또는 겹침 안의 이전 포트다.
+- 보고: 오식별률 q와 Wilson 구간, 스캔+지문 시간.
+- 범위별 스캔 시간: 1–16000, 20000–59999, 1–65535 각 3회. 1–16000에서 홉 포트를 찾았는지도 기록한다.
+
+**b. 정찰 방식별 CTI 탐지** (배치한 pooled hier CTI, `results/cti_live_pooled`)
+- 정찰 방식: ① 지금의 전체 스캔(포트 번호 규칙), ② 지문 정찰, ③ 느린 스캔(`-T3 --max-rate 300`, 1–65535), ④ 수동 관찰
+  (공격자 wlan0 모니터 모드, 60 s, 송신 없음). 각 3회, 비행 중.
+- 각 회는 20 s 정상 뒤 정찰, 15 s 뒤까지 잡는다. 캡처와 특징은 폐루프와 같은 `Featurizer`를 쓰고, 1 s 창을 끝난 뒤
+  `infer_batch`로 판정한다.
+- 판정 규칙은 미리 고정한다.
+  - 탐지 창: 최상위 기법이 benign이 아니고 P(benign) < 0.5인 창이다. 폐루프 임계 규칙과 같다.
+  - 보고: 정찰 중 탐지 창 비율, 첫 탐지 지연(정찰 시작부터), 정찰 끝 뒤 recon 확률이 0.5 아래로 내려가기까지의 지연.
+
+**c. 수동 관찰 지연**: 이미 있는 `results/mtd_observe/observe_delay.json`(슬롯 홉 74회, 세션 1회)을 다시 분석한다. 새 측정은
+하지 않는다. 세션이 1회뿐이라는 한계를 적는다.
+
+**d. 겹침 근거**: 같은 파일의 멤버 재연결 지연(홉부터 새 포트로 가는 첫 GCS SYN까지)을 쓴다.
+- 결과는 74회, 중앙값 1.92 s, p95 3.00 s, 최대 3.11 s다. 이 값은 멤버 프로브 주기 3 s가 정한다.
+- 겹침 ≥ 최대 재연결 + 시계 오차(같은 호스트이므로 0)이므로 **새 실행부터 3.2 s**로 한다. 끝난 결과는 바꾸지 않는다.
+- 강도 1.0에서 멤버 연결이 200회 중 3회 실패한 것이 이 부족과 맞는지 함께 본다.

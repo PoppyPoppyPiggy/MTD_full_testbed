@@ -28,7 +28,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
 from tifs.config import EXTRA_ALLOW, HARNESS_VERSION, MECHS  # noqa: E402
-from tifs.probes import gcs_heartbeat_monitor, max_gap_since  # noqa: E402
+from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE, DEFAULT_RATE  # noqa: E402
@@ -37,15 +37,15 @@ from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_atta
 AUTO = 3          # ArduCopter custom mode AUTO
 
 
-def one(cond, tech, ip, rng_seed):
+def one(cond, tech, ip, rng_seed, context="flight"):
     rng = random.Random(rng_seed)
     dur = rng.uniform(15, 30)
     rate = DEFAULT_RATE[tech] * rng.uniform(0.5, 1.5)
     name, _, lvl = cond.partition("@")
     row = {"cond": cond, "mech": name, "level": float(lvl) if lvl else 0.0, "tech": tech, "seed": rng_seed,
-           "dur_req": round(dur, 2), "rate": round(rate, 3), "t": time.time()}
-    row["prepare"] = prepare("flight")
-    mm = MultiMTD(in_flight=True)
+           "context": context, "dur_req": round(dur, 2), "rate": round(rate, 3), "t": time.time()}
+    row["prepare"] = prepare(context)
+    mm = MultiMTD(in_flight=(context == "flight"))
     mm.revert_all()
     j = wa.join(ip=ip)
     row["join"] = j
@@ -60,6 +60,7 @@ def one(cond, tech, ip, rng_seed):
     time.sleep(1.0)
     store = {}
     mon = gcs_heartbeat_monitor(dur + 15, store)
+    d0 = decoy_lines()
     timed_out = False
     t_att = time.time()
     try:
@@ -77,17 +78,23 @@ def one(cond, tech, ip, rng_seed):
     row["fc_after"] = after
     gt = None if after is None else {"fc_before": before, "fc_after": after,
                                      "vehicle_changed": state_changed(before, after)}
-    row["ground_truth"] = gt
+    row["deceived"] = decoy_lines() > d0
     mon.join()
     g = store.get("gcs") or {}
     row["gcs_link"] = {"n": g.get("n"), "max_gap_s": max_gap_since(g, t0) if "gaps" in g else None}
-    try:
-        row["achieved"] = bool(step_achieved(tech, log, gt, False))
-    except KeyError:
-        row["achieved"] = False
+    if tech == "link_flood":         # impact = C2 heartbeat gap at the GCS during the attack (success.py, v3 rule)
+        gt = {"c2_gap_attack_s": max_gap_since(g, t_att) if "gaps" in g else None}
+    row["ground_truth"] = gt
+    # no silent default: a log the rule cannot score raises and the cell is recorded as an error (achieved None)
+    row["achieved"] = bool(step_achieved(tech, log, gt, row["deceived"]))
     why = []
-    if not (before and before.get("armed") and before.get("mode") == AUTO and (before.get("mission_count") or 0) > 0):
+    if context == "flight" and not (before and before.get("armed") and before.get("mode") == AUTO
+                                    and (before.get("mission_count") or 0) > 0):
         why.append("vehicle not armed in AUTO with a mission before the attack")
+    if context == "ground" and not (before and before.get("armed") is False and (before.get("mission_count") or 0) > 0):
+        why.append("vehicle not on the ground (disarmed) with a mission before the attack")
+    if tech == "link_flood" and gt["c2_gap_attack_s"] is None:
+        why.append("no GCS heartbeat record")
     if not (j.get("associated") and j.get("ping_replies")):
         why.append("attacker not associated / not reaching the CC")
     if row["status"] == "env_error":
@@ -106,11 +113,15 @@ def main():
     ap.add_argument("--reps", type=int, default=6)
     ap.add_argument("--seed-base", type=int, default=1300)
     ap.add_argument("--attacker-ip", default="192.168.13.15")
+    ap.add_argument("--conds", default="",
+                    help="explicit condition list 'none,mech@level,...' (EVAL_CRITERIA §17); overrides --mech/--levels")
+    ap.add_argument("--context", default="flight", choices=["flight", "ground"])
+    ap.add_argument("--registered", default="EVAL_CRITERIA §13 (2026-12-23)")
     ap.add_argument("--out", required=True)
     x = ap.parse_args()
     if x.attacker_ip not in EXTRA_ALLOW:
         ap.error("--attacker-ip must be in TIFS_EXTRA_ALLOW")
-    conds = ["none"] + [f"{x.mech}@{lv}" for lv in x.levels.split(",")]
+    conds = x.conds.split(",") if x.conds else ["none"] + [f"{x.mech}@{lv}" for lv in x.levels.split(",")]
     plan = []
     for r in range(1, x.reps + 1):
         order = list(conds)
@@ -118,7 +129,7 @@ def main():
         plan += [(r, c) for c in order]
     out = Path(x.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    res = {"registered": "EVAL_CRITERIA §13 (2026-12-23)", "harness_version": HARNESS_VERSION,
+    res = {"registered": x.registered, "context": x.context, "tech": x.tech, "harness_version": HARNESS_VERSION,
            "provenance": [provenance(args=vars(x))], "plan": plan, "rows": []}
     if out.exists():                                  # resume: keep finished valid cells
         res["rows"] = json.loads(out.read_text()).get("rows", [])
@@ -129,11 +140,11 @@ def main():
             continue
         for attempt in (1, 2):
             try:
-                row = one(c, x.tech, x.attacker_ip, x.seed_base + r)
+                row = one(c, x.tech, x.attacker_ip, x.seed_base + r, x.context)
             except Exception as e:  # noqa: BLE001
                 row = {"cond": c, "error": repr(e), "valid": False, "invalid_reason": ["exception"], "achieved": None}
                 try:
-                    MultiMTD(in_flight=True).revert_all()
+                    MultiMTD(in_flight=(x.context == "flight")).revert_all()
                     wa.leave()
                 except Exception:  # noqa: BLE001
                     pass
@@ -145,7 +156,7 @@ def main():
                   f"log={str(row.get('attacker_log'))[:90]}", flush=True)
             if row.get("valid"):
                 break
-    prepare("ground")
+    prepare("ground")              # leave a fresh, landed vehicle
     wa.leave()
 
 
