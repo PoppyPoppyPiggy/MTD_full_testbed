@@ -716,3 +716,9 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - 이 파일로 member 시드 20개를 다시 돌린 뒤 병합한다.
 - 실행 스크립트의 "rc" 표시는 $(date)가 종료 코드를 덮어써서 항상 0으로 찍혔다. 이제 결과 파일(.pt) 유무로 성공을 확인한다.
 - PR 4 쪽 전달용으로 8bf583b와 647cf3d의 format-patch를 handoff/ppo_rate_r_patch/에 넣었다.
+
+### §20 추가 5 (2026-12-23 22:5x KST)
+- 래퍼와 paired R 패치가 PR 4에 반영되었다(1bc281bf, 885cf67b). PR 4 head **cc294bab**가 이번 run의 코드(로컬 8bf583b + 647cf3d)와 맞는 upstream 커밋이다.
+  - cc294bab의 로더는 observe_delay.json 원본 형식도 받는다. 이번 member run이 쓴 observe_delay_samples.json(같은 d_wire_s 80개)과 동등하다.
+- 진행 중인 §20은 코드를 바꾸지 않고 그대로 마친다.
+- 보고에서 군집 부트스트랩 p가 0이면 "p < 1/5000 (0.0002)"으로 쓴다.
