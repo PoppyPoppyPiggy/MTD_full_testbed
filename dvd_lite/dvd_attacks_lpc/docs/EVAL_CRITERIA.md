@@ -671,3 +671,13 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 시드 1500. 행은 모두 57개다. §17b가 끝난 뒤 같은 잠금·점검으로 돌린다.
 - 끝나면 v2를 다시 만들고 건식 점검을 한다. 빈 칸이 0일 때만 §20 학습을 시작한다.
 - 빈 칸이 남으면 `--missing-effect zero`나 새 `--exclude`를 쓰지 않는다. 먼저 보고한다.
+
+### §20 추가 2 (2026-12-23 20:4x KST, 학습 전)
+- 학습 코드는 PR 4 head **35be4155**다. 무MTD 성공률을 (기법, 맥락)별로 쓰는 판이다(coordinator 선택지 2).
+  - 기본값 `--missing-effect refuse`를 유지한다.
+  - `--missing-effect zero`와 `--exclude fc_stream_div` 밖의 제외는 쓰지 않는다.
+- 효과 파일 effect_for_ppo_v2.json (sha256 앞자리 655e689acfa17db2) 입력
+  - §13, §17 W1·T1·L1·L2, §17b W2b·T1b, §17c H1·G1
+  - §17 W2는 무효라 넣지 않았다.
+- effect_corrected는 측정된 무MTD 성공률 0을 보존한다. 대상은 link_flood의 비행·지상(0/6)과 flight_termination의 지상(0/3)이다.
+- 건식 점검 결과 빈 칸은 **0**이다. 기록: results/mtd_wifi_path/effect_for_ppo_v2_drycheck.txt.

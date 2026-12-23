@@ -126,6 +126,14 @@ def build(old, measured, eval_context="flight"):
             keep_groups[t] = valid_gs
             zero_rate.append({"tech": t, "groups": sorted(map(list, valid_gs)),
                               "n": sum(len(base[(t, *g)]) for g in valid_gs)})
+    # same for one context of a technique that succeeds elsewhere (§17c G1: flight_termination 0/3 on the pad,
+    # disarmed): the loader reads the no-MTD rate per (technique, context) when rows carry a context (PR 4 35be4155)
+    for t in sorted(keep_groups):
+        have = {g[1] for g in keep_groups[t]}
+        for (tt, h, ctx) in sorted(base, key=str):
+            if tt == t and ctx not in have and sum(base[(t, h, ctx)]) == 0 and h == "flight_cell_v2":
+                keep_groups[t] = set(keep_groups[t]) | {(h, ctx)}
+                zero_rate.append({"tech": t, "groups": [[h, ctx]], "n": len(base[(t, h, ctx)])})
     ok_cells = {(c["mech"], c["level"], c["tech"], c["harness"], c["context"]) for c in cells}
     for r in rows:
         t = r["tech"]
