@@ -120,3 +120,9 @@ done
 $VPY mtd_internal/multi_mtd.py revert_all
 rm -f $OUT2/runners/s$K
 echo "$(date +%T) [s$K] runner done; still running: $(ls $OUT2/runners | tr '\n' ' ')"
+# data retention (docs/DATA_RETENTION.md, added 23 Dec): the last runner to finish compresses the finished runs'
+# pcaps and removes what the rules allow, logging every path and size to ~/tifs/results/retention/
+if [ -z "$(ls $OUT2/runners)" ]; then
+  nice $TPY $L/tools/data_retention.py --apply --compress $D/mtd_closed_loop >> $RUN/logs/retention.log 2>&1 \
+    && echo "$(date +%T) [s$K] data retention done (logs/retention.log)"
+fi

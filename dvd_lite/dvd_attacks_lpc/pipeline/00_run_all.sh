@@ -69,4 +69,6 @@ wait_for cti_live
 step closed_loop "closed-loop validation: 4 arms x 4 scenarios x 3 reps"        bash $S/s09_closed_loop.sh
 wait_for cti_study
 step report     "analysis + report build"                                       bash $S/s10_report.sh
+# after the report: compress finished pcaps, remove what docs/DATA_RETENTION.md allows (logged with sizes)
+step retention  "data retention (docs/DATA_RETENTION.md)"                       nice $TPY $L/tools/data_retention.py --apply --compress $RUN/data
 status done report "end-to-end run complete"
