@@ -722,3 +722,11 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - cc294bab의 로더는 observe_delay.json 원본 형식도 받는다. 이번 member run이 쓴 observe_delay_samples.json(같은 d_wire_s 80개)과 동등하다.
 - 진행 중인 §20은 코드를 바꾸지 않고 그대로 마친다.
 - 보고에서 군집 부트스트랩 p가 0이면 "p < 1/5000 (0.0002)"으로 쓴다.
+
+### §20 추가 6 (2026-12-23 23:5x KST): event 조건 무효 처리와 재실행
+- **첫 event run은 무효다.** --tick-s 기본값 1 때문에 매 창 결정해서 main과 비트 단위로 같았다(rate_policy.py:241, multi_mtd_ppo.py:1211). 결과는 runs/rate/_superseded_event_tick1/로 옮겼다.
+- 등록된 event 조건을 PR 4 head **78f7ebdb**에서 다시 실행한다. 이 커밋에서는 event의 tick-s 기본값이 12(측정된 단계 간 대기 평균 12.5 s)이고, tick-s ≤ confirm이면 거부한다.
+  - 명령은 계획과 같다: --decision event --confirm 2 --p-conf 0.5, tick-s 기본 12.
+  - 나머지도 §20과 같다: 시드 0–9, 예산 0.5와 0.25, 비교군, 선택 규칙, 결정 규칙(tools/rate_decision.py).
+- 78f7ebdb에서 바뀐 것은 event 기본값, observe-delay 로더, 주석뿐이다. main, periodic, member 결과는 다시 돌리지 않는다.
+- wt_rate의 이전 코드는 로컬 브랜치 rate-retrain-s20(647cf3d)에 남겨 두었다.
