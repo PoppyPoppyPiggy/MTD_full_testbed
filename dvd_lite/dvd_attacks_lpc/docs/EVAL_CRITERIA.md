@@ -524,14 +524,14 @@ p = 1.0)는 바뀌지 않는다.
 
 ## §20 이동률 제어 PPO 재학습 (2026-12-23 KST 등록, 학습 전)
 
-계획 원문은 `handoff/ppo_rate_retrain/RATE_RETRAIN_PLAN.md`(ef3c281)이고, 설계는 같은 폴더의 `PPO_RATE_CONTROL_DESIGN.md`다. 이 절은 그 계획을 그대로 등록하고 PC 경로만 채운다.
+계획 원문은 PR 4 브랜치 `claude/project-thread-uxtnoi`(6f01595)의 `docs/RATE_RETRAIN_PLAN.md`이고, 설계는 `PPO_RATE_CONTROL_DESIGN.md`다(같은 내용이 ef3c281의 handoff 폴더에 있었고, b0c8276에서 지웠다). 이 절은 그 계획을 그대로 등록하고 PC 경로만 채운다.
 
 **코드**
-- 번들의 `ppo-hybrid-surface`(9812f72)이고, 별도 worktree `~/tifs/wt_rate`에 둔다.
+- `claude/project-thread-uxtnoi` 6f01595(9812f72 + PR 3 병합 0beb7b3)를 로컬 브랜치 rate-retrain으로 받아, 별도 worktree `~/tifs/wt_rate`에 둔다.
 - 다음 커밋이 들어 있다.
   - a10968a: A2 기본 실패 재시도, R의 원 차단율, gamma, 학습 프로필 플래그, 무시되는 조합 거부.
   - 9f7b694: R로 시드 선택.
-- `tifs/hop.py` HOP_OVERLAP_S는 3.2 s다(실측 재연결 최대 3.11 s, CONSTANTS_VALIDITY). 이 브랜치는 PR 3 병합 전까지 푸시하지 않는다.
+- `tifs/hop.py` HOP_OVERLAP_S는 3.2 s다(실측 재연결 최대 3.11 s, CONSTANTS_VALIDITY). 이 worktree에서는 푸시하지 않는다.
 
 **입력 (PC 경로)**
 | 변수 | 경로 |
