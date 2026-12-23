@@ -294,3 +294,23 @@ def test_web_rescans_update_the_mavlink_identification():
         _, _, _, done, info = env.step(lv)
     assert "cc_bruteforce" in calls                  # the web retries (re-scans) did run
     assert info["breach"] == 0.0                     # and left a wrong MAVLink identification for mode_inject
+
+
+def test_a2_retries_a_step_that_failed_on_its_own():
+    env = make_env(SC2)
+    env.base = {t: 0.5 for t in SC2}
+    env.profile, env.retries = "A1", 2
+    a1 = breach(env, np.zeros(len(mm.MECHS), dtype=int))
+    env.profile = "A2"
+    a2 = breach(env, np.zeros(len(mm.MECHS), dtype=int))
+    env.retry_base_failures = False                       # registered behaviour: A2 = A1 without mechanisms
+    legacy = breach(env, np.zeros(len(mm.MECHS), dtype=int))
+    assert legacy == a1 and a2 >= a1
+
+
+def test_resilience_uses_the_raw_legit_unavailability():
+    env = make_env(SC2, S={("rate_limit", 1.0, "mode_inject"): 1.0}, use=0.1)   # 0.1 of each resource per level
+    env.scale[:] = 2.0                                    # normalisation must not change Q(t)
+    r = mm.evaluate(env, mm.static_policy(on("rate_limit")), reps=1)
+    assert r["breach"] == 0.0
+    assert r["R"] == pytest.approx(0.9)                   # Q = 1 - 0.1 (raw) while the attack runs

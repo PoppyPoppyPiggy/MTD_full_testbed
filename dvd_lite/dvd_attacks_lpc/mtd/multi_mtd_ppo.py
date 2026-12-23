@@ -226,6 +226,9 @@ class TraceEnv:
         # (see _retry_ok).  Defaults reproduce the earlier behaviour exactly.
         self.obs_mask = None
         self.profile, self.retries = "A1", 2
+        # review 2026-12-23: before this, A2 never retried a base failure (breach too low for every arm);
+        # --legacy-a2-base restores the registered behaviour for reproduction
+        self.retry_base_failures = True
         self.crn, self._draw = None, {}
         # simulator-testbed fidelity options (2026-12-20, docs/SIM_FIDELITY_FIXES.md).  Defaults reproduce every
         # registered number; each option corrects one structural difference found in docs/SIM_REAL_GAP_A2.md.
@@ -588,6 +591,11 @@ class TraceEnv:
             first = k not in self.alive
             if first:
                 self.alive[k] = self._u(self.U_BASE, k) < self.base.get(tech, 1.0)
+                if not self.alive[k] and self.profile != "A1" and self.retry_base_failures:
+                    # A2 retries a step that failed on its own too (no mechanism involved), as the testbed attacker
+                    # (scenario_runner.run_steps) and ProfileEnv do; each retry succeeds with the no-MTD rate
+                    self.alive[k] = any(self._u(self.U_BASE, k, r + 1) < self.base.get(tech, 1.0)
+                                        for r in range(self.retries))
                 self.drawn[k] = np.zeros(M)
                 self.run[k], self.tech_k[k] = np.zeros(M, dtype=int), tech
             i_hop = MECHS.index("mav_port_hop")
@@ -647,7 +655,8 @@ class TraceEnv:
             if self._t_last is None and k == len(self.path) - 1:
                 self._t_last = self.t
             if self._t_att is not None:
-                self._q.append(1.0 - min(1.0, float(use[RESOURCES.index("legit_unavail")])))
+                li = RESOURCES.index("legit_unavail")     # raw fraction, not normalised by env.scale (review)
+                self._q.append(1.0 - min(1.0, float(use[li] * self.scale[li])))
             rew = 0.0
             if done:
                 q = np.array(self._q) if self._q else np.ones(1)
@@ -681,7 +690,7 @@ def gae(rew, val, done, gamma=0.995, lam=0.95):
 
 
 def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, warm=None, warm_bias=3.0,
-          use_price=0.0, dual_det_every=0):
+          use_price=0.0, dual_det_every=0, gamma=0.995):
     """Returns the net, the per-iteration history and the shadow prices averaged over the last `avg_last`
     iterations (the last iterate of a dual ascent oscillates).  warm: level indices per mechanism (the best
     budget-feasible static vector); the policy head's bias then starts at +warm_bias on those levels, so the
@@ -726,8 +735,8 @@ def train(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, av
             _, V, VC = net(O)
         V = np.append(V.numpy(), 0)
         VC = np.vstack([VC.numpy(), np.zeros(K)])
-        adv_r, ret_r = gae(R, V, D)
-        adv_c, ret_c = gae(C, VC, D)
+        adv_r, ret_r = gae(R, V, D, gamma=gamma)
+        adv_c, ret_c = gae(C, VC, D, gamma=gamma)
         use = np.mean(use_ep, 0)
         if dual_det_every and it % dual_det_every == 0:
             # constraint on the DEPLOYED (decoded, deterministic) policy: measure its use on training episodes
@@ -800,7 +809,8 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
                 if t_last is None and int(env._ks[env.t]) == n_steps - 1:
                     t_last = env.t
                 if t_att is not None:
-                    q_legit.append(1.0 - min(1.0, float(uu[RESOURCES.index("legit_unavail")])))
+                    li = RESOURCES.index("legit_unavail")   # raw fraction (uu is normalised by env.scale)
+                    q_legit.append(1.0 - min(1.0, float(uu[li] * env.scale[li])))
                 o = o2
             q = np.array(q_legit) if q_legit else np.ones(1)
             if info["breach"] and t_last is not None and t_att is not None:
@@ -1054,7 +1064,8 @@ def main():
     ap.add_argument("--move-model", default="slot", choices=["slot", "apply"],
                     help="timing model: does re-activating a hop that was on at the attacker's sight move the endpoint? "
                          "slot (schedule ports depend on the time slot only): no; apply (before 2026-12-17 14:30): yes")
-    ap.add_argument("--hop-overlap", type=float, default=3.0, help="old port kept after a hop (s), tifs/hop.py")
+    ap.add_argument("--hop-overlap", type=float, default=None,
+                    help="old port kept after a hop (s); default tifs/hop.py HOP_OVERLAP_S")
     ap.add_argument("--recon-capability", default="topports", choices=["topports", "fullscan"],
                     help="recon capability used for P(recon learns a moved endpoint) (timing model only)")
     ap.add_argument("--reward", default=None, choices=["breach", "R"],
@@ -1121,6 +1132,13 @@ def main():
     ap.add_argument("--p-conf", type=float, default=0.5, help="rate event: probability the changed class needs")
     ap.add_argument("--exposure-techs", default="cc_bruteforce",
                     help="rate: techniques that keep opening connections (exposed to moves for their whole step)")
+    ap.add_argument("--gamma", type=float, default=None,
+                    help="discount. Default 1.0 with --action-space rate (the budget is an undiscounted time average and "
+                         "the breach is terminal: gamma < 1 under-weights early defence), 0.995 otherwise (registered)")
+    ap.add_argument("--train-profile", default="A1", choices=["A1", "A2"],
+                    help="TraceEnv attacker profile used in training and the main evaluation (A2: retries)")
+    ap.add_argument("--legacy-a2-base", action="store_true",
+                    help="A2 does not retry a step that failed on its own (registered runs before 2026-12-23)")
     ap.add_argument("--urs-epoch", type=int, default=1,
                     help="URS baseline: decision periods between re-draws of the random level vector")
     x = ap.parse_args()
@@ -1142,8 +1160,17 @@ def main():
         if surf is not None:
             asf.validate(surf, x)
             x.attacker_standing = surf["standing"]
+    if x.stop_rule == "until_end" and (x.timing_model or x.train_profile == "A2" or x.attacker_levels):
+        raise SystemExit("--stop-rule until_end ignores the timing model and the A2 retries: use first_contact "
+                         "with --timing-model / --train-profile A2 / --attacker-levels")
+    if x.attacker == "A2" and (x.timing_model or x.stop_rule != "until_end" or x.reward == "R" or x.action_space != "levels"):
+        raise SystemExit("ProfileEnv (--attacker A2) ignores --timing-model, --stop-rule, --reward R and the rate "
+                         "action; use --attacker A1 with --train-profile A2")
     if x.action_space == "rate" and (not x.timing_model or x.attacker == "A2" or x.warm_start != "none"):
         raise SystemExit("--action-space rate needs --timing-model, the trace env (--attacker A1) and no warm start")
+    if x.hop_overlap is None:
+        from tifs.hop import HOP_OVERLAP_S
+        x.hop_overlap = float(HOP_OVERLAP_S)
     torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1179,6 +1206,10 @@ def main():
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
+    if x.attacker == "A1":
+        env.profile = x.train_profile
+        env.retry_base_failures = not x.legacy_a2_base
+    h_src["train_profile"], h_src["a2_retries_base_failures"] = x.train_profile, not x.legacy_a2_base
     if x.reward is None:
         x.reward = "R" if x.action_space == "rate" else "breach"
     env.reward_kind = x.reward
@@ -1207,6 +1238,11 @@ def main():
             moving.pop("ip_shuffle")
         if x.observe_delay is not None:
             pl.update({m: 1.0 for m in moving})        # an observer learns the moved endpoint from the traffic
+        miss = sorted(str(g["run_id"].iloc[0]) for g in env.all_runs
+                      if "recon_scan" in g["path"].iloc[0].split(">") and str(g["run_id"].iloc[0]) not in tm["recon"])
+        if miss:
+            raise SystemExit(f"timing model has no recon times for {len(miss)} runs with a recon step "
+                             f"(e.g. {miss[:3]}): their port hops would never work")
         env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra,
                       "moving": moving, "observe_delay_s": x.observe_delay, "overlap_s": x.hop_overlap,
                       "move_model": x.move_model}
@@ -1286,8 +1322,12 @@ def main():
                                  "source": "docs/RECON_AS_IMPLEMENTED.md (closed loop 2), tifs/scenario_runner.py"}}
     else:
         h_src["action_space"] = {"kind": "levels"}
-    trainer = (lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
-                                                    use_price=kw["use_price"])) if rate else train
+    if x.gamma is None:
+        x.gamma = 1.0 if rate else 0.995
+    h_src["gamma"] = x.gamma
+    trainer = ((lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
+                                                     use_price=kw["use_price"], gamma=x.gamma)) if rate else
+               (lambda env_, B_, **kw: train(env_, B_, gamma=x.gamma, **kw)))
     policy_of = rp.rate_policy if rate else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
@@ -1492,7 +1532,7 @@ def main():
                     else:
                         ev = evaluate(env, pol, budgets=B)
                     AL[prof][nm] = ev
-            env.profile = "A1"
+            env.profile = x.train_profile                 # back to the training profile for the next budget
             P["attacker_levels"] = AL
         # all seeds against the static optimum (seed-level, one-sample on the differences)
         d = np.array([r["greedy"]["breach"] for r in res]) - best["static"]["breach"]
