@@ -173,6 +173,8 @@ def test_unmeasured_level_is_not_free(tmp_path):
         assert mk[MECHS.index("rate_limit"), j] and not mk[MECHS.index("fc_stream_div"), j] and mk[:, 0].all()
     U, gap, _ = ppo.load_resources(f, registered=True)                 # the registered reading stays available
     assert not np.isinf(gap["flight"]).any() and U["flight"][MECHS.index("fc_stream_div"), j].max() == 6.0
+    f = _resources(tmp_path, [{"mech": "mav_decoy", **row, "c2_gap_s": 1.0, "failed": [{"what": "failed"}]}])
+    assert np.isinf(ppo.load_resources(f)[1]["flight"][MECHS.index("mav_decoy"), j])     # the decoy never ran
     f = _resources(tmp_path, [{"mech": "fc_stream_div", **row, "failed": []}])        # measured after the fix
     assert np.isfinite(ppo.load_resources(f)[1]["flight"][MECHS.index("fc_stream_div"), j])
 

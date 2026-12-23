@@ -86,12 +86,13 @@ def load_resources(path, registered=False):
 
     A level without a usable measurement in either context gets gap = inf, which TraceEnv.mask does not allow: a
     level with zero cost only because nobody measured it must not be free.  Not usable: a heartbeat gap or a resource
-    that is missing, and fc_stream_div rows from before 2026-12-23 (they have no "failed" field), when the mechanism
+    that is missing, a trial in which the mechanism failed to act ("failed" not empty), and fc_stream_div rows from before 2026-12-23 (they have no "failed" field), when the mechanism
     did not write a single parameter.  registered=True keeps the reading of the registered runs (missing = 0)."""
     rows = pd.DataFrame(json.loads(Path(path).read_text())["rows"])
     if not registered:
-        done = rows["failed"].map(lambda v: isinstance(v, list) and not v) if "failed" in rows else False
-        rows = rows[(rows.mech != "fc_stream_div") | done]
+        failed = rows["failed"] if "failed" in rows else pd.Series(None, index=rows.index, dtype=object)
+        recorded = failed.map(lambda v: isinstance(v, list))
+        rows = rows[~(recorded & failed.astype(bool)) & (recorded | (rows.mech != "fc_stream_div"))]
     U = {c: np.zeros((M, L, len(RESOURCES))) for c in CONTEXTS}
     gap = {c: np.zeros((M, L)) for c in CONTEXTS}
     have = {c: np.zeros((M, L), dtype=bool) for c in CONTEXTS}
