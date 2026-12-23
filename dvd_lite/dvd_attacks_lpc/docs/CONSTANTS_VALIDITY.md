@@ -89,7 +89,8 @@ The conclusion is the ranking of attacks by loss area. Default loss area per att
 | constant | value | basis | note |
 |---|---|---|---|
 | intensity levels | {0, 0.5, 0.75, 1} | D | coarse grid; effect measured per level only for rate_limit (other mechanisms at 1.0) |
-| move period T(l) | 220 − 200 l s (120 s at 0.5, 20 s at 1.0) | D | matters only for attackers that re-discover (h < ∞). With h = ∞, intensity buys nothing (see ALGORITHM_REVIEW P3) |
+| move period T(l) | 220 − 200 l s (120 s at 0.5, 20 s at 1.0) | D, **no source (flagged 2026-12-23)** | matters only for attackers that re-discover (h < ∞). With h = ∞, intensity buys nothing (see ALGORITHM_REVIEW P3). No reference or measurement backs the formula or the 20 s minimum; it bounds what any policy can do against the A2 retry (0.16 s after a rescan, `docs/RECON_AS_IMPLEMENTED.md`). To be replaced by a measured cost curve (member failures / C2 gap per period) before it is used in a new result |
+| hop overlap HOP_OVERLAP_S | 3.0 s until 2026-12-23, 3.2 s for new runs | M (2026-12-23) | ≥ max member reconnect after a hop (74 slot hops: median 1.92, p95 3.00, max 3.11 s; set by the member's 3 s probe period) + clock skew 0 (shared host clock). Finished results used 3.0 (3/200 member failures at level 1.0); not re-run |
 | P(stop) for a re-discovering attacker | 1 − exp(−h/T) | D (Poisson move times) | h = 60 s run reported |
 | rate_limit strictness | 10(1.5 − a) new conn/s, 400(1.5 − a) pkt/s | D | effect measured per level |
 | ON / OFF thresholds | 0.45 / 0.30 | D | no effect on the level grid (review L10, open) |

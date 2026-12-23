@@ -111,6 +111,9 @@ def prepare(context: str, log: Optional[Dict] = None) -> Dict:
         time.sleep(3)
         log["stage3"] = post("stage3", 180)
         time.sleep(8)                      # mission uploaded, AUTO leg running
+    # 2026-12-23: a stage that failed (err:...) or no heartbeat makes the preparation not ok; callers mark the run
+    # invalid (closed loop 2 had 4 runs whose stage3 timed out and the vehicle stayed in GUIDED with 1 mission item)
+    log["ok"] = log.get("hb") is True and not any(str(v).startswith("err") for k, v in log.items() if k != "hb")
     return log
 
 
@@ -146,8 +149,15 @@ while time.time()<e:
     x=c.recv_match(type="HEARTBEAT",blocking=True,timeout=1)
     if x and x.get_srcSystem()==1 and x.autopilot!=8: hb=x;break
 c.mav.mission_request_list_send(1,1); mc=c.recv_match(type="MISSION_COUNT",blocking=True,timeout=3)
+head=None
+if mc:
+    head=[]
+    for i in range(min(mc.count,3)):
+        c.mav.mission_request_int_send(1,1,i); it=c.recv_match(type="MISSION_ITEM_INT",blocking=True,timeout=2)
+        head.append([it.x,it.y] if it and it.seq==i else None)
+    c.mav.mission_ack_send(1,1,0)
 print(json.dumps({"mode":hb.custom_mode if hb else None,"armed":bool(hb.base_mode&128) if hb else None,
-                  "mission_count":mc.count if mc else None}))
+                  "mission_count":mc.count if mc else None,"mission_head":head}))
 '''
 
 

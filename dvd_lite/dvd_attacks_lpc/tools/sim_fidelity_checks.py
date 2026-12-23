@@ -10,7 +10,11 @@ no training, no testbed run).  EXPLORATORY: the registered closed-loop result (c
 Prediction = breach under the testbed's last-step rule on all recorded flight runs of the closed-loop-2 flows
 (the campaign's condition); compared with the testbed rate (Wilson 95 %) per arm and per flow.
 
-usage: sim_fidelity_checks.py RUN_ROOT OUT_DIR      (reads OUT_DIR/gap.json from tools/sim_real_gap_a2.py)
+usage: sim_fidelity_checks.py RUN_ROOT OUT_DIR [--cell MEASURED.json]   (reads OUT_DIR/gap.json, tools/sim_real_gap_a2.py)
+
+--cell: EVAL_CRITERIA §13 out-of-sample check.  The effect-matrix cells measured by mtd_internal/measure_flight_cell.py
+replace the same (mechanism, level, technique) cells of effect_for_ppo.json (stop = 1 - p(level) / p(none), both from
+that measurement's valid cells); every other cell is unchanged.  The closed-loop runs are not used for these cells.
 """
 import copy
 import json
@@ -20,7 +24,48 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "mtd"))
+sys.path.insert(0, str(HERE.parent))
 import sim_real_gap_a2 as gap  # noqa: E402
+
+CELL_OVERRIDE = {}
+
+
+def measured_cells(path):
+    """{(mech, level, tech): stop probability} and the per-condition counts, from the final valid rows"""
+    d = json.loads(Path(path).read_text())
+    rows = [r for r in d["rows"] if r.get("valid") and r.get("achieved") is not None]
+    cnt = {}
+    for r in rows:
+        k, n = cnt.get(r["cond"], (0, 0))
+        cnt[r["cond"]] = (k + int(bool(r["achieved"])), n + 1)
+    tech = rows[0]["tech"]
+    k0, n0 = cnt["none"]
+    p0 = k0 / n0
+    cells = {}
+    for c, (k, n) in cnt.items():
+        if c == "none":
+            continue
+        name, _, lvl = c.partition("@")
+        cells[(name, float(lvl), tech)] = max(0.0, min(1.0, 1 - (k / n) / p0)) if p0 > 0 else 0.0
+    return cells, {c: {"k": k, "n": n, "rate": round(k / n, 3), "wilson": wilson(k, n)} for c, (k, n) in cnt.items()}
+
+
+def _patch_effect():
+    import multi_mtd_ppo as mm
+    orig = mm.load_effect
+
+    def load_effect(path):
+        S, base = orig(path)
+        if CELL_OVERRIDE:
+            S = dict(S)
+            S.update(CELL_OVERRIDE)
+        return S, base
+    if not getattr(mm.load_effect, "_cell_patched", False):
+        load_effect._cell_patched = True
+        load_effect._orig = orig
+        mm.load_effect = load_effect
+    return orig
 
 ARMS = ("ppo", "static_all")
 KEY = "all_recorded_flight_runs_cl2_flows"
@@ -45,6 +90,16 @@ def predict(root, amb_path):
 
 def main():
     root, od = Path(sys.argv[1]), Path(sys.argv[2])
+    cell_info = None
+    if "--cell" in sys.argv:
+        orig = _patch_effect()
+        cells, counts = measured_cells(sys.argv[sys.argv.index("--cell") + 1])
+        S0, _ = orig(root / "results/mtd_wifi_path/effect_for_ppo.json")
+        cell_info = {"source": sys.argv[sys.argv.index("--cell") + 1], "measured": counts,
+                     "replaced": {"|".join(map(str, k)): {"old": S0.get(k), "old_fallback_level_1": S0.get((k[0], 1.0, k[2])),
+                                                           "new": round(v, 4)} for k, v in cells.items()}}
+        CELL_OVERRIDE.update(cells)
+        print("cells replaced", json.dumps(cell_info["replaced"]), flush=True)
     g = json.loads((od / "gap.json").read_text())
     real = g["summary"]["real"]
     flows = sorted(real["ppo"]["per_flow"])
@@ -91,7 +146,12 @@ def main():
            "observed_testbed": obs, "registered_simulator": registered, "fitted_parameters": amb,
            "in_sample": insample, "leave_one_flow_out": lofo,
            "leave_one_flow_out_inside_observed_wilson": {a: f"{sum(covered[a].values())}/{len(flows)}" for a in ARMS},
-           "sensitivity_q_misid": sens}
+           "sensitivity_q_misid": sens,
+           "in_sample_inside_observed_wilson": {a: obs[a]["wilson"][0] <= insample[a]["breach"] <= obs[a]["wilson"][1]
+                                                for a in ARMS},
+           "in_sample_ppo_minus_static": round(insample["ppo"]["breach"] - insample["static_all"]["breach"], 4)}
+    if cell_info:
+        res["measured_cell_override"] = cell_info
     (od / "sim_fidelity_checks.json").write_text(json.dumps(res, indent=1))
     print(json.dumps({k: res[k] for k in ("in_sample", "leave_one_flow_out_inside_observed_wilson",
                                           "sensitivity_q_misid")}, indent=1))

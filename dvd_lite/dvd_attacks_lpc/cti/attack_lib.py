@@ -67,7 +67,10 @@ def recon_scan(a, dur, rate):
              "-oG", "-", hosts]]
     if os.environ.get("ATT_SCAN") == "full":
         # ATT_SCAN_HOST (2026-12-17): the CC address on the attacker's segment (Wi-Fi attacker: 192.168.13.1)
-        cmds.append(["nmap", "-n", "-sS", "-T5", "--min-rate", "5000", "-p", "1-65535", "-oG", "-",
+        # ATT_SCAN_PORTS / ATT_SCAN_TIMING (2026-12-23, EVAL_CRITERIA §16): range and nmap timing of this sweep;
+        # the defaults are the sweep every earlier run used
+        timing = os.environ.get("ATT_SCAN_TIMING", "-T5 --min-rate 5000").split()
+        cmds.append(["nmap", "-n", "-sS", *timing, "-p", os.environ.get("ATT_SCAN_PORTS", "1-65535"), "-oG", "-",
                      os.environ.get("ATT_SCAN_HOST", "10.13.0.3")])
     open_ports = {}
     for i, cmd in enumerate(cmds):
@@ -94,7 +97,46 @@ def recon_scan(a, dur, rate):
                 host = line.split()[1]
                 ports = [int(p.split("/")[0]) for p in line.split("Ports:")[1].split(",") if "/open/" in p]
                 open_ports.setdefault(host, set()).update(ports)
-    emit(a, "end", open_ports={h: sorted(p) for h, p in open_ports.items()})
+    extra = {}
+    if os.environ.get("ATT_FINGERPRINT") == "1":
+        # protocol fingerprinting (EVAL_CRITERIA §16): read what each open port of the scanned CC sends unasked and
+        # call it MAVLink iff a frame with a valid checksum decodes (start byte 0xFE v1 / 0xFD v2 + CRC, pymavlink)
+        tf = time.time()
+        host = os.environ.get("ATT_SCAN_HOST", "10.13.0.3")
+        fp = {p: _mav_fingerprint(host, p) for p in sorted(open_ports.get(host, set()))}
+        extra = {"fingerprint": {str(p): v for p, v in fp.items()},
+                 "mavlink_ports": {host: [p for p, v in fp.items() if v["mavlink"]]},
+                 "t_fingerprint_s": round(time.time() - tf, 3)}
+    emit(a, "end", open_ports={h: sorted(p) for h, p in open_ports.items()}, **extra)
+
+
+def _mav_fingerprint(host, port, timeout=2.5):
+    """{mavlink, n_bytes, first_byte}: connect, read for `timeout` s without sending, try to decode MAVLink"""
+    import socket
+    from pymavlink.dialects.v20 import ardupilotmega as mav2
+    got, t_end = b"", time.time() + timeout
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+        s.settimeout(0.3)
+        while time.time() < t_end and len(got) < 4096:
+            try:
+                b = s.recv(1024)
+                if not b:
+                    break
+                got += b
+            except socket.timeout:
+                continue
+        s.close()
+    except OSError as e:
+        return {"mavlink": False, "n_bytes": 0, "first_byte": None, "error": repr(e)[:60]}
+    p = mav2.MAVLink(None)
+    p.robust_parsing = True
+    ok = False
+    try:
+        ok = any(m is not None and m.get_type() != "BAD_DATA" for m in (p.parse_buffer(got) or []))
+    except Exception:  # noqa: BLE001
+        ok = False
+    return {"mavlink": bool(ok), "n_bytes": len(got), "first_byte": got[:1].hex() or None}
 
 
 def mavlink_fingerprint(a, dur, rate):
