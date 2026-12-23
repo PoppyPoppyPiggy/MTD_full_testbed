@@ -1082,7 +1082,7 @@ def paired_R(a, b, clusters, n_boot=5000, seed=0):
     """paired comparison of two per-episode R vectors (common random numbers): the same paired() call as for
     breach (episode and trajectory-cluster bootstrap, 5000 resamples), plus the two-sided trajectory-cluster
     bootstrap p-value of the mean difference and the 97.5 % cluster interval (alpha 0.025, the Holm step for two
-    primary comparisons, RATE_RETRAIN_PLAN 짠5).  The McNemar fields of paired() do not apply to R and are dropped."""
+    primary comparisons, RATE_RETRAIN_PLAN §5).  The McNemar fields of paired() do not apply to R and are dropped."""
     out = {k: v for k, v in paired(a, b, n_boot=n_boot, seed=seed, clusters=clusters).items()
            if k not in ("a_only_stopped", "b_only_stopped", "mcnemar_p")}
     d = np.asarray(a, dtype=float) - np.asarray(b, dtype=float)
@@ -1349,7 +1349,15 @@ def main():
             if not x.observe_delay_samples:
                 raise SystemExit("a passive --attack-surface needs --observe-delay-samples (measured delays)")
             ds = json.loads(Path(x.observe_delay_samples).read_text())
-            ds = ds["samples"] if isinstance(ds, dict) else ds
+            if isinstance(ds, dict) and "samples" not in ds and "hops" in ds:
+                # raw observe-delay measurement (tools/measure_observe_delay: one record per hop): the delay from
+                # the hop to the member seeing the new port on the wire
+                ds = [h["d_wire_s"] for h in ds["hops"] if h.get("d_wire_s") is not None]
+            elif isinstance(ds, dict):
+                if "samples" not in ds:
+                    raise SystemExit(f"{x.observe_delay_samples}: expected a list, {{'samples': [...]}} or "
+                                     f"{{'hops': [{{'d_wire_s': ...}}]}}")
+                ds = ds["samples"]
             surf["observe_delay_samples"] = [float(v) for v in ds]
             env.timing["observe_delay_samples"] = surf["observe_delay_samples"]
             env.timing["observe_delay_s"] = float(np.median(ds))
@@ -1613,7 +1621,7 @@ def main():
                                               if rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"] else ())
                                            if rate else ())}}
         if cand and rate:
-            # paired R (primary endpoint, RATE_RETRAIN_PLAN 짠5; added 2026-12-23 before any outcome was viewed):
+            # paired R (primary endpoint, RATE_RETRAIN_PLAN §5; added 2026-12-23 before any outcome was viewed):
             # PPO minus each baseline on the held-out episodes, trajectory-cluster bootstrap; Holm over the two
             # primary comparisons (constant_rate, myopic_rate) only; best_static and urs are secondary, unadjusted
             for tag in ("selected_median", "selected_best"):

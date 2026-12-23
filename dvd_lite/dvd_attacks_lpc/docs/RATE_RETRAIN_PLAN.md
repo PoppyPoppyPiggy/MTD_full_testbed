@@ -11,7 +11,7 @@ Start only after **two gates**: (1) the corrected effect matrix from §17 exists
 | `EFFECT` | **corrected** effect matrix (§17). The old file must not be used |
 | `RES` | resource/cost table (e2e, n=6) |
 | `TM` | timing model JSON. It must have recon times for every run that has recon_scan; the CLI now refuses a file that lacks them |
-| `OD` | observe-delay samples JSON (only for the member_passive check) |
+| `OD` | observe-delay JSON (member_passive only): a list, {"samples": [...]}, or the raw measurement {"hops": [{"d_wire_s": ...}]} |
 
 ## 1. Commands
 
