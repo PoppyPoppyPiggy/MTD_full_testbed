@@ -66,22 +66,52 @@ def test_fresh_vehicle_per_state_changing_cell():
     assert "t in CHANGES_VEHICLE" in src
 
 
-def test_corrected_effect_file_replaces_cells():
+def _new(mech, tech, ach, ctx):
+    return {"mech": mech, "tech": tech, "achieved": ach, "context": ctx, "harness": "flight_cell_v2"}
+
+
+def test_corrected_effect_replaces_cells_and_drops_fake_blocks():
     import effect_corrected as ec
+    fake = {"items_sent": 3, "ack": 0}
     old = {"rows": [{"mech": "none", "tech": "waypoint_inject", "achieved": True},
-                    {"mech": "rate_limit", "tech": "waypoint_inject", "achieved": False},
-                    {"mech": "mav_port_hop", "tech": "waypoint_inject", "achieved": False},
-                    {"mech": "rate_limit", "tech": "mode_inject", "achieved": False}]}
-    new = [{"mech": "none", "tech": "waypoint_inject", "achieved": True},
-           {"mech": "rate_limit@1.0", "tech": "waypoint_inject", "achieved": True}]
-    res, gone = ec.build(old, [new])
+                    {"mech": "rate_limit", "tech": "waypoint_inject", "achieved": False, "attacker_log": fake},
+                    {"mech": "mav_port_hop", "tech": "waypoint_inject", "achieved": False,
+                     "attacker_log": {"connected": False}},
+                    {"mech": "mav_decoy", "tech": "waypoint_inject", "achieved": False, "attacker_log": fake},
+                    {"mech": "rate_limit", "tech": "mode_inject", "achieved": False},
+                    {"mech": "none", "tech": "mode_inject", "achieved": True}]}
+    new = [_new("none", "waypoint_inject", True, "ground"), _new("rate_limit@1.0", "waypoint_inject", True, "ground")]
+    res, gone = ec.build(old, [new], eval_context="ground")
     keys = {(r["mech"], r["tech"], r["achieved"]) for r in res["rows"]}
-    assert ("rate_limit", "waypoint_inject", False) not in keys
     assert ("rate_limit@1.0", "waypoint_inject", True) in keys
-    assert ("mav_port_hop", "waypoint_inject", False) in keys            # not re-measured: kept, listed
-    assert ["mav_port_hop", "waypoint_inject"] in res["corrected"]["not_remeasured"]
+    assert ("rate_limit", "waypoint_inject", False) not in keys
+    assert ("mav_port_hop", "waypoint_inject", False) in keys            # a real refusal stays (same baseline 1.0)
+    assert not any(r["mech"] == "mav_decoy" for r in res["rows"])         # fault a: fake old block not used
     assert ("rate_limit", "mode_inject", False) in keys
-    assert len(gone) == 2
+
+
+def test_corrected_effect_keeps_contexts_apart():
+    import effect_corrected as ec
+    old = {"rows": [{"mech": "none", "tech": "link_flood", "achieved": True}]}
+    new = [_new("none", "waypoint_inject", True, "flight"), _new("none", "waypoint_inject", True, "flight"),
+           _new("mav_decoy@1.0", "waypoint_inject", True, "flight"),
+           _new("none", "waypoint_inject", True, "ground"), _new("none", "waypoint_inject", False, "ground"),
+           _new("wifi_chan_hop@1.0", "waypoint_inject", False, "ground")]
+    res, _ = ec.build(old, [new], eval_context="flight")
+    c = {(x["mech"], x["context"]): x for x in res["cells"]}
+    assert c[("mav_decoy", "flight")]["baseline"] == 1.0
+    assert c[("wifi_chan_hop", "ground")]["baseline"] == 0.5               # fault b: own-context baseline
+    assert {r["context"] for r in res["rows"] if r["tech"] == "waypoint_inject"} == {"flight"}
+    assert res["corrected"]["dropped_baseline_mismatch"][0]["context"] == "ground"
+
+
+def test_corrected_effect_missing_baseline_is_missing_not_zero():
+    import effect_corrected as ec
+    new = [_new("none", "link_flood", False, "flight"), _new("rate_limit@1.0", "link_flood", False, "flight")]
+    res, _ = ec.build({"rows": []}, [new])
+    assert res["cells"] == []                                              # fault c
+    assert res["corrected"]["missing_cells"][0]["mech"] == "rate_limit"
+    assert not any(r["mech"].startswith("rate_limit") for r in res["rows"])
 
 
 def test_open_outage_counts_to_monitor_end():

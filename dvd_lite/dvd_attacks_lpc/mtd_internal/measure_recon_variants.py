@@ -42,6 +42,23 @@ KILL_TCPDUMP = "for p in /proc/[0-9]*; do grep -q tcpdump $p/cmdline 2>/dev/null
 CTI_DIR = "/home/user/tifs/e2e/e2e_20261217/results/cti_live_pooled"
 
 
+STATIC_CC_PORTS = {22, 554}       # always open on the CC (every full scan in closed loop 2 found them)
+
+
+def join_ok(j):
+    return bool(j and j.get("associated") and (j.get("ping_replies") or j.get("reach")))
+
+
+def scan_ok(log, cc, rng="1-65535"):
+    """the scan ran and reached the CC: an end event without error and, when the range covers them, the static
+    CC ports in the result"""
+    if not log or log.get("error"):
+        return False
+    lo, hi = (int(v) for v in rng.split("-"))
+    need = {p for p in STATIC_CC_PORTS if lo <= p <= hi}
+    return need <= set(cc or [])
+
+
 def recon(env, dur):
     t0 = time.time()
     r = run_attack("recon_scan", dur, 1.0, wa.endpoints(), extra_env=f"{BASE_ENV} {env}")
@@ -90,6 +107,9 @@ def part_a(x, res, out):
                "fingerprint_mav_ports": fp, "fingerprint_correct": (bool(fp) and set(fp) <= set(truth)) if truth else None,
                "found_hop_port": bool(set(cc) & set(truth)), "fingerprint": log.get("fingerprint"),
                "error": log.get("error")}
+        why = [] if join_ok(j) else ["attacker not associated / not reaching the CC"]
+        why += [] if scan_ok(log, cc, rg) else ["scan did not run or did not reach the CC"]
+        row.update(valid=not why, why=why)
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
         print(f"{rg:12s} r{r} {row['elapsed_s']:6.1f}s open={cc} truth={truth} port_rule={pr} "
@@ -182,6 +202,13 @@ def part_b(x, res, out):
                "first_detect_delay_s": None if first is None else first - w_s,
                "recon_prob_below_half_after_end_s": None if end_vis is None else end_vis - w_e,
                "top_during": top.iloc[w_s:w_e + 1].value_counts().to_dict(), "capture_events": ev, **extra}
+        why = [] if join_ok(j) else ["attacker not associated / not reaching the CC"]
+        if var == "passive":
+            if "monitor" not in str(extra.get("monitor")) or not str(extra.get("frames_captured", "0")).strip("0"):
+                why.append("radio not in monitor mode or no frame captured")
+        elif not scan_ok({"error": extra.get("error")}, extra.get("open_cc")):
+            why.append("scan did not run or did not reach the CC")
+        row.update(valid=not why, why=why)
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
         print(f"{var:12s} r{r} recon {row['recon_s']}s det {row['detect_frac_during']} first {row['first_detect_delay_s']}"
