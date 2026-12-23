@@ -18,6 +18,13 @@ MIN_DIFF, NI_MARGIN = 0.01, 0.02
 PRIMARY = ("constant_rate", "myopic_rate")
 
 
+def fmt_p(p, n_boot=5000):
+    """a bootstrap p of 0 means no resample crossed 0: report it as p < 1/n_boot"""
+    if p is None:
+        return "-"
+    return f"<{1 / n_boot:.4f}" if p == 0 else f"{p:.4f}"
+
+
 def judge(pr, feasible):
     out = {}
     for nm, c in pr.items():
@@ -71,8 +78,8 @@ def main():
                 print(v, b, x["role"], "seed", x["seed"], "|", x["verdict"])
                 for nm, c in x["comparisons"].items():
                     print(f"   {nm:14s} R {c['ppo_R']:.4f} vs {c['baseline_R']:.4f} diff {c['R_diff']:+.4f} "
-                          f"ci95c [{c['R_ci95_cluster'][0]:+.4f},{c['R_ci95_cluster'][1]:+.4f}] p {c['p_cluster']:.4f} "
-                          f"holm {c['p_holm'] if c['p_holm'] is None else round(c['p_holm'], 4)} "
+                          f"ci95c [{c['R_ci95_cluster'][0]:+.4f},{c['R_ci95_cluster'][1]:+.4f}] p {fmt_p(c['p_cluster'])} "
+                          f"holm {fmt_p(c['p_holm'])} "
                           f"breach {c['breach_diff']:+.4f} ci95c [{c['breach_ci95_cluster'][0]:+.4f},{c['breach_ci95_cluster'][1]:+.4f}]"
                           + (f" checks {c['checks']}" if c.get("checks") else ""))
             else:
