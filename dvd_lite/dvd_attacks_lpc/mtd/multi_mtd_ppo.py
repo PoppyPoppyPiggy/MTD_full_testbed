@@ -1087,6 +1087,12 @@ def main():
     ap.add_argument("--rediscover-s", type=float, default=None)
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--seeds", type=int, default=3)
+    # parallel seeds (2026-12-23, EVAL_CRITERIA §20): train only some seeds in this process and save each one's
+    # network and evaluation; a later run with --from-seed-dirs loads them in place of training and does the seed
+    # selection and the comparisons unchanged.  Seeds are independent (env.rng.seed(s) before each training).
+    ap.add_argument("--seed-list", default="", help="train only these seeds (comma list); saves seed_f{b}_s{s}.pt")
+    ap.add_argument("--from-seed-dirs", default="",
+                    help="comma list of output dirs of --seed-list runs: load seed s from the dir that has it")
     ap.add_argument("--static-check", default="",
                     help="evaluate static vectors 'mech=level,...;...' and/or 'search' (wider static search), then exit")
     ap.add_argument("--static-samples", type=int, default=400)
@@ -1494,7 +1500,21 @@ def main():
                 "mu": mu_my, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
                                              if mu_my is not None else None)}
         res, nets = [], []
-        for s in range(x.seeds):
+        seed_list = [int(v) for v in x.seed_list.split(",")] if x.seed_list else range(x.seeds)
+        seed_dirs = [Path(v) for v in x.from_seed_dirs.split(",") if v]
+        for s in seed_list:
+            saved = next((d / f"seed_f{frac}_s{s}.pt" for d in seed_dirs if (d / f"seed_f{frac}_s{s}.pt").exists()),
+                         None)
+            if seed_dirs and saved is None:
+                raise SystemExit(f"--from-seed-dirs: no seed_f{frac}_s{s}.pt in {x.from_seed_dirs}")
+            if saved is not None:
+                sv = torch.load(saved, weights_only=False)
+                net, ev = sv["net"], sv["ev"]
+                res.append(ev)
+                nets.append(net)
+                for f in (f"hist_f{frac}_s{s}.csv", f"policy_f{frac}_s{s}.json"):
+                    (out / f).write_bytes((saved.parent / f).read_bytes())
+                continue
             env.rng.seed(s)
             net, hist, lam = trainer(env, B, iters=x.iters, seed=s,
                                    warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price,
@@ -1511,6 +1531,10 @@ def main():
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
             export_numpy(net, out / f"policy_f{frac}_s{s}.json")
             nets.append(net)
+            if x.seed_list:
+                torch.save({"net": net, "ev": ev, "seed": s, "budget": frac}, out / f"seed_f{frac}_s{s}.pt")
+        if x.seed_list:
+            continue                          # selection and comparisons need every seed: done by --from-seed-dirs
         rep["ppo"][str(frac)] = {
             "seeds": res,
             "breach_mean": float(np.mean([r["breach"] for r in res])),
