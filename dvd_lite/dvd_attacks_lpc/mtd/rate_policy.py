@@ -395,6 +395,12 @@ def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.
 
 
 # ------------------------------------------------------------------------------------------- baselines
+def objective(env):
+    """the baselines are tuned on the policy's own objective, so the comparison is fair: training breach, or
+    1 - R when R is the reward (R primary, 2026-12-23)"""
+    return (lambda ev: 1.0 - ev["R"]) if getattr(env, "reward_kind", "breach") == "R" else (lambda ev: ev["breach"])
+
+
 def constant_rate_policy(rho, stat_lv):
     """fixed move rate per moving mechanism (None / 0 = off) and fixed static levels: FlipIt-style play, no CTI"""
     def pol(o, env, rng):
@@ -415,16 +421,17 @@ def best_constant_rate(env, budgets, stat_lv, reps=4, grid=None, passes=2):
     best static vector"""
     grid = grid or rate_grid(env)
     rho = [1.0 / period(LEVELS[stat_lv[i]]) if stat_lv[i] > 0 else 0.0 for i in env.mov]
+    f = objective(env)
     ev = mm.evaluate(env, constant_rate_policy(rho, stat_lv), runs=env.train_runs, reps=reps, budgets=budgets)
-    best = (ev["breach"] if ev["feasible_all"] else np.inf, rho, ev)
+    best = (f(ev) if ev["feasible_all"] else np.inf, rho, ev)
     for _ in range(passes):
         for h in range(len(env.mov)):
             for r in grid:
                 cand = list(best[1]); cand[h] = r
                 ev = mm.evaluate(env, constant_rate_policy(cand, stat_lv), runs=env.train_runs, reps=reps,
                                  budgets=budgets)
-                if ev["feasible_all"] and ev["breach"] < best[0] - 1e-9:
-                    best = (ev["breach"], cand, ev)
+                if ev["feasible_all"] and f(ev) < best[0] - 1e-9:
+                    best = (f(ev), cand, ev)
     return best[1], best[2]
 
 
@@ -478,11 +485,12 @@ def myopic_rate_policy(mu, stat_lv, **kw):
 
 
 def best_myopic(env, budgets, stat_lv, reps=4, mus=None):
-    """price mu of the myopic policy: the budget-feasible one with the lowest training breach (ties: higher mu)"""
+    """price mu of the myopic policy: the budget-feasible one with the best training objective (ties: higher mu)"""
     mus = mus if mus is not None else list(np.geomspace(1e-3, 1e3, 13))
+    f = objective(env)
     best = (np.inf, None, None)
     for mu in sorted(mus, reverse=True):
         ev = mm.evaluate(env, myopic_rate_policy(mu, stat_lv), runs=env.train_runs, reps=reps, budgets=budgets)
-        if ev["feasible_all"] and ev["breach"] < best[0] - 1e-9:
-            best = (ev["breach"], mu, ev)
+        if ev["feasible_all"] and f(ev) < best[0] - 1e-9:
+            best = (f(ev), mu, ev)
     return best[1], best[2]

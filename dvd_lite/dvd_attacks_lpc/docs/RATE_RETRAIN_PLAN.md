@@ -20,7 +20,8 @@ source ~/tifs/env.sh; cd ~/tifs/MTD_full_testbed/dvd_lite/dvd_attacks_lpc
 COMMON="--pred $PRED --effect $EFFECT --resources $RES --timing-model $TM \
   --stop-rule first_contact --eval-context flight --train-profile A2 \
   --attack-surface outsider_active --action-space rate --reward R \
-  --budgets 0.25,0.5 --seeds 10 --val-frac 0.2 --iters 300 --eval-reps 20 --attacker-levels"
+  --budgets 0.25,0.5 --seeds 10 --val-frac 0.2 --iters 300 --eval-reps 20 --attacker-levels \
+  --exclude fc_stream_div"   # no-op in closed loop 2 (572 moves, none acknowledged); its effect cell is invalid
 
 # (a) timing calibration, about 1 minute: confirms the s/iter used in §3
 python mtd/multi_mtd_ppo.py $COMMON --seeds 1 --iters 5 --budgets 0.5 --out ~/tifs/runs/rate/calib
@@ -46,7 +47,7 @@ These are left at their defaults on purpose:
 - The policy is chosen per budget **before the test runs are opened**. It is the seed whose greedy policy is budget-feasible on the validation runs and has the median validation R (the lower median when there is a tie). This is the same rule as EVAL_CRITERIA §4, with R in place of breach.
 - Evaluation uses the test runs with 20 replays each. Every arm shares the same random draws (common random numbers).
 
-## 3. Baselines (both computed in the same run, on training runs only)
+## 3. Baselines (both computed in the same run, on training runs only, tuned on the same objective as PPO: 1 − R)
 
 | name in report | what | source |
 |---|---|---|
