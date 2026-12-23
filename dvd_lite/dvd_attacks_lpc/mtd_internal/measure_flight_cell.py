@@ -36,6 +36,36 @@ from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_atta
 
 AUTO = 3          # ArduCopter custom mode AUTO
 
+# On the pad (context "ground") the SITL keeps its stored mission across a reset, so after a successful
+# waypoint_inject the next cell would start with the attacker's mission (§17 W2, 2026-12-23: all 6 cells caught by
+# the HarnessError guard).  Before each ground cell the harness writes back a benign 3-item mission on the CC
+# loopback: home + the first two items of the testbed's own flight mission (read from the §17 W1 fc_before records).
+BENIGN_MISSION = [(0, 0), (372418526, -1157969184), (372418451, -1157969227)]
+MISSION_RESTORE = r'''
+import json,time
+from pymavlink import mavutil
+c=mavutil.mavlink_connection("tcp:127.0.0.1:5760",source_system=250,source_component=191)
+c.wait_heartbeat(timeout=8)
+wps=%s
+c.mav.mission_count_send(1,1,len(wps)); sent=set(); e=time.time()+15
+while time.time()<e and len(sent)<len(wps):
+    q=c.recv_match(type=["MISSION_REQUEST","MISSION_REQUEST_INT"],blocking=True,timeout=2)
+    if q is None: continue
+    x,y=wps[q.seq]
+    c.mav.mission_item_int_send(1,1,q.seq,6,16,int(q.seq==0),1,0,0,0,0,x,y,20); sent.add(q.seq)
+a=c.recv_match(type="MISSION_ACK",blocking=True,timeout=3)
+print(json.dumps({"sent":len(sent),"ack":getattr(a,"type",None)}))
+''' % json.dumps(BENIGN_MISSION)
+
+
+def restore_mission():
+    from tifs.config import CC
+    r = sh(f"docker exec {CC} python3 -c '{MISSION_RESTORE}'", timeout=40)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        return {"error": r.stderr[-200:]}
+
 
 def one(cond, tech, ip, rng_seed, context="flight"):
     rng = random.Random(rng_seed)
@@ -45,6 +75,8 @@ def one(cond, tech, ip, rng_seed, context="flight"):
     row = {"cond": cond, "mech": name, "level": float(lvl) if lvl else 0.0, "tech": tech, "seed": rng_seed,
            "context": context, "dur_req": round(dur, 2), "rate": round(rate, 3), "t": time.time()}
     row["prepare"] = prepare(context)
+    if context == "ground" and tech == "waypoint_inject":
+        row["mission_restore"] = restore_mission()
     mm = MultiMTD(in_flight=(context == "flight"))
     mm.revert_all()
     j = wa.join(ip=ip)
@@ -84,6 +116,8 @@ def one(cond, tech, ip, rng_seed, context="flight"):
     row["gcs_link"] = {"n": g.get("n"), "max_gap_s": max_gap_since(g, t0) if "gaps" in g else None}
     if tech == "link_flood":         # impact = C2 heartbeat gap at the GCS during the attack (success.py, v3 rule)
         gt = {"c2_gap_attack_s": max_gap_since(g, t_att) if "gaps" in g else None}
+    if tech == "battery_spoof":      # impact = forged battery frames seen at the GCS (success.py, v3 rule)
+        gt = {**(gt or {}), "forged_at_gcs": g.get("forged_batt")}
     row["ground_truth"] = gt
     # no silent default: a log the rule cannot score raises and the cell is recorded as an error (achieved None)
     row["achieved"] = bool(step_achieved(tech, log, gt, row["deceived"]))
@@ -99,6 +133,11 @@ def one(cond, tech, ip, rng_seed, context="flight"):
         why.append("mission item did not read back after the attack")
     if tech == "link_flood" and gt["c2_gap_attack_s"] is None:
         why.append("no GCS heartbeat record")
+    if tech == "battery_spoof" and gt.get("forged_at_gcs") is None:
+        why.append("no GCS observation of forged battery frames")
+    if "mission_restore" in row and (row["mission_restore"].get("sent") != len(BENIGN_MISSION)
+                                     or row["mission_restore"].get("ack") != 0):
+        why.append("benign mission not restored before the ground cell")
     if not (j.get("associated") and j.get("ping_replies")):
         why.append("attacker not associated / not reaching the CC")
     if row["status"] == "env_error":
