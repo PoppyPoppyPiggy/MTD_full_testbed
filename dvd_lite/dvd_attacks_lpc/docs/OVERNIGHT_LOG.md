@@ -193,3 +193,12 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
   - 격자는 {0, 0.00417, 0.00775, 0.0144, 0.0269, 0.05}/s다.
   - 나머지 메커니즘이 0인 것은 bang-bang 최적(선형 비용, 볼록 이득)과 맞는다.
   - ρmax보다 빠른 이동은 측정하지 않았다. 이는 한계로 적는다.
+
+## 2026-12-24 00:2x: §20 event 조건 재실행 결과 (78f7ebdb, tick-s 12)
+- 에피소드당 결정 수는 약 15다. 무효였던 첫 run은 약 160이었다. 이제 event 결정이 실제로 작동한다.
+- 예산 0.5(선택 시드 2)
+  - R: PPO 0.9555, constant 0.9551(ΔR +0.0004, 95 % 군집 [−0.0006, +0.0024], Holm p 0.73), myopic 0.9464(ΔR +0.0091, [−0.0008, +0.0242], Holm p 0.19).
+  - 침해율: PPO 0.115, constant 0.116, myopic 0.132.
+- 예산 0.25(시드 4): PPO가 constant와 같다(ΔR 0). myopic 대비 ΔR은 +0.0087(Holm p 0.13).
+- 판정: **PPO beats neither.** PPO는 event 결정에서 사실상 ip_shuffle 최대 고정 정책을 학습했다.
+- 결과 사본: docs/RATE_RETRAIN_RESULT_20261224_event.json
