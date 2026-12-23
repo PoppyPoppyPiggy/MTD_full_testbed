@@ -55,7 +55,7 @@
 | 파일 | 내용 |
 |---|---|
 | multi_mtd_ppo.py | 실행 중. 자원 제약 다중 메커니즘 정책, PPO-Lagrangian, 트레이스 재생 환경(TraceEnv). |
-| hybrid_ppo.py | 혼합 행동(끔/유지/지금 이동 + 주기, H-PPO)과 CTI 이벤트 기반 결정 시점(SMDP), FlipIt 주기 비교군. `--action-space hybrid`. |
+| rate_policy.py | 이동형 MTD의 연속 이동률 행동(포아송/주기 스케줄, 노출 시간), 결정 시점(SMDP), 고정 이동률·근시안 닫힌 해 비교군. `--action-space rate`. |
 | closed_loop.py | 실행 중. 실시간 CTI → 정책 → 동시 MTD 폐루프. |
 | attacker_env.py | 실행 중. TraceEnv + 공격자 프로필. |
 | config/, shared_state/, scripts/ | 옛 MTD 설정·상태 파일. ml/, attack_orchestrator.py가 읽는다. |

@@ -258,6 +258,7 @@ class TraceEnv:
     # conditional redraw.  In training (crn None) the names are drawn from self.rng.
     U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB, U_WEB, U_AMB_RECON = 1, 2, 3, 4, 5, 6, 7, 8, 9
     U_RELEARN, U_D, U_RX_RETRY = 10, 11, 12         # attack-surface profile only
+    U_MOVE, U_EXPO = 13, 14                         # move-rate policy only (mtd/rate_policy.py)
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -302,7 +303,11 @@ class TraceEnv:
         return any(self._u(self.U_RETRY, k, i, r) >= p for r in range(self.retries))
 
     def _timing_retry_fail_p(self, i):
-        """timing race: P(a retry after a re-scan meets a moved endpoint again) = min(1, gap / T)"""
+        """timing race: P(a retry after a re-scan meets a moved endpoint again) = P(move within the retry gap)"""
+        return self._p_move_within(i, self._retry_gap(i))
+
+    def _retry_gap(self, i):
+        """seconds between the attacker's new sight of the endpoint (re-scan / observation) and its retry"""
         D = self._D()
         if D is not None:
             gap = D
@@ -313,7 +318,7 @@ class TraceEnv:
                 rt = (0.0, self._recon_median)        # no recon in the run: the re-scan takes a median recon
             extra = self.recon_extra_retry if self.surface is not None else self.recon_extra
             gap = (1 - a) * ((rt[1] - rt[0]) + extra) if rt else 0.0
-        return min(1.0, gap / self._T(i))
+        return gap
 
     # --------------------------------------------------------------- timing race (2026-12-17)
     # Endpoint-moving mechanisms defeat this attacker by making its recon knowledge stale: it learns the CC address
@@ -346,13 +351,7 @@ class TraceEnv:
             # the GCS with delay D; the old port keeps working for the overlap O after a move, so a connection
             # fails iff the latest move is at least O and less than D seconds old
             O = self.timing.get("overlap_s", 0.0)
-            T = self._T(i)
-            age_on = self._w[self.t] - self.on_since[i]
-            tsm = age_on if age_on < self.phase[i] * T else (age_on - self.phase[i] * T) % T
-            lm = self._last_move(i)                     # an explicit move (hybrid action) also resets the age
-            if lm is not None:
-                tsm = min(tsm, self._w[self.t] - lm)
-            return O <= tsm < D
+            return O <= self._time_since_move(i) < D
         a = self.timing["a"]["address" if m == "ip_shuffle" else "port"]
         # full-scan attacker: its recon is longer by x (measured, drawn per episode); every later step is shifted by
         # x too, so in trace time the sight moves to rs + a (re + x - rs) - x
@@ -367,18 +366,31 @@ class TraceEnv:
             # is not a move.  "apply" (sweeps before 2026-12-17 14:30) counted every re-activation as a move, which
             # a stochastic policy that flickers the hops exploited in training (and its decoded policy cannot).
             return True
-        if self._moved_since(i, sight):                  # an explicit move after the sight (hybrid action)
+        if self._moved_since(i, sight):                  # a move event after the sight (rate policy)
             return True
         if not self.learned[i]:                          # in force through the recon, which missed the moved endpoint
             return True
-        T = self._T(i)
-        return (self._w[self.t] - sight) >= self.phase[i] * T
+        return self._schedule_moved(i, sight)
 
-    # hooks for an action space that sets periods and moves directly (mtd/hybrid_ppo.py); the defaults are the
-    # registered level-vector model
+    # hooks for the move-rate action space (mtd/rate_policy.py); the defaults are the registered level-vector model
+    # with its random-phase periodic schedule
     def _T(self, i):
         """re-randomisation period in force for mechanism i"""
         return period(LEVELS[self.lv[i]])
+
+    def _p_move_within(self, i, gap):
+        """P(the schedule of mechanism i moves within `gap` seconds): random-phase periodic, min(1, gap / T)"""
+        return min(1.0, gap / self._T(i))
+
+    def _schedule_moved(self, i, sight):
+        """has the schedule moved mechanism i between the sight and now (episode phase draw, periodic)"""
+        return (self._w[self.t] - sight) >= self.phase[i] * self._T(i)
+
+    def _time_since_move(self, i):
+        """seconds since the latest move of mechanism i (periodic schedule from switch-on, phase drawn per episode)"""
+        T = self._T(i)
+        age_on = self._w[self.t] - self.on_since[i]
+        return age_on if age_on < self.phase[i] * T else (age_on - self.phase[i] * T) % T
 
     def _use(self, lv):
         return self.U[self.ctx][np.arange(M), lv].sum(0) / self.scale    # resource use, fraction of the maximum
@@ -571,6 +583,7 @@ class TraceEnv:
                 self.on_hist[i].append((self._w[self.t], True))
         self._on_window(lv)
         tech, k = self._lab[self.t], int(self._ks[self.t])
+        self._tech_now, self._k_now = tech, k
         if tech != "benign" and k >= 0:
             first = k not in self.alive
             if first:
@@ -1090,26 +1103,22 @@ def main():
                          "or a JSON file; empty or 'registered' = the registered attacker. Needs --timing-model")
     ap.add_argument("--observe-delay-samples", default="",
                     help="with a passive --attack-surface: JSON list (or {'samples': [...]}) of measured observe delays")
-    # hybrid action and event-triggered decisions (2026-12-23, mtd/hybrid_ppo.py, docs/PPO_HYBRID_ACTION.md)
-    ap.add_argument("--action-space", default="levels", choices=["levels", "hybrid"],
-                    help="levels: one intensity per mechanism per window (registered); hybrid: off/keep/set + period "
-                         "for the endpoint-moving mechanisms (H-PPO), needs --timing-model")
-    ap.add_argument("--decision", default="event", choices=["event", "tick"],
-                    help="hybrid: decide on a confirmed CTI change or every --tick-s windows (event), or only on ticks")
-    ap.add_argument("--tick-s", type=int, default=10, help="hybrid: fallback decision period (windows)")
-    ap.add_argument("--confirm", type=int, default=2, help="hybrid event: windows a CTI change must hold")
-    ap.add_argument("--p-conf", type=float, default=0.5, help="hybrid event: probability the changed class needs")
-    ap.add_argument("--p-min", type=float, default=20.0,
-                    help="hybrid: shortest period (s). 20 s = the fastest measured level; lower values extrapolate "
-                         "the cost line until the fast-hop measurement is in")
-    ap.add_argument("--p-max", type=float, default=120.0, help="hybrid: longest period (s), slowest measured level")
-    ap.add_argument("--move-cost", default="",
-                    help="hybrid: JSON {resource: use of one explicit move}; default = marginal use per move of the "
-                         "measured cost-vs-move-rate line")
-    ap.add_argument("--actuation-extra-s", type=float, default=0.0,
-                    help="hybrid: actuation latency beyond the one-window decision delay (s)")
-    ap.add_argument("--no-period-change-moves", action="store_true",
-                    help="hybrid: a period change keeps the port (default: it moves it, as tifs/hop.py HMAC(mech|P|slot))")
+    # move-rate action and decision epochs (2026-12-23, mtd/rate_policy.py, docs/PPO_RATE_POLICY.md)
+    ap.add_argument("--action-space", default="levels", choices=["levels", "rate"],
+                    help="levels: one intensity level per mechanism per window (registered); rate: continuous move "
+                         "rate per endpoint-moving mechanism + levels for the others; needs --timing-model")
+    ap.add_argument("--rate-schedule", default="poisson", choices=["poisson", "periodic"],
+                    help="rate: Poisson move times (P(move in g) = 1 - exp(-rho g)) or random-phase periodic (T = 1/rho)")
+    ap.add_argument("--rho-max", type=float, default=0.05,
+                    help="rate: fastest move rate (1/s). 0.05 = the fastest measured level (20 s); higher values "
+                         "extrapolate the cost line until the fast-hop measurement is in")
+    ap.add_argument("--decision", default="tick", choices=["tick", "event"],
+                    help="rate: decide every --tick-s windows, or also on a confirmed CTI change (event)")
+    ap.add_argument("--tick-s", type=int, default=1, help="rate: decision period (windows); event: fallback period")
+    ap.add_argument("--confirm", type=int, default=2, help="rate event: windows a CTI change must hold")
+    ap.add_argument("--p-conf", type=float, default=0.5, help="rate event: probability the changed class needs")
+    ap.add_argument("--exposure-techs", default="cc_bruteforce",
+                    help="rate: techniques that keep opening connections (exposed to moves for their whole step)")
     ap.add_argument("--urs-epoch", type=int, default=1,
                     help="URS baseline: decision periods between re-draws of the random level vector")
     x = ap.parse_args()
@@ -1131,8 +1140,8 @@ def main():
         if surf is not None:
             asf.validate(surf, x)
             x.attacker_standing = surf["standing"]
-    if x.action_space == "hybrid" and (not x.timing_model or x.attacker == "A2" or x.warm_start != "none"):
-        raise SystemExit("--action-space hybrid needs --timing-model, the trace env (--attacker A1) and no warm start")
+    if x.action_space == "rate" and (not x.timing_model or x.attacker == "A2" or x.warm_start != "none"):
+        raise SystemExit("--action-space rate needs --timing-model, the trace env (--attacker A1) and no warm start")
     torch.set_num_threads(1)                      # small net; leave the other cores to the testbed
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -1257,26 +1266,25 @@ def main():
         # held-out test runs stay untouched by any selection
         env.train_runs, env.val_runs = split_runs(env.train_runs, test_frac=x.val_frac, seed=1)
         env.runs = env.train_runs
-    hybrid = x.action_space == "hybrid"
-    if hybrid:
-        import hybrid_ppo as hp
-        mc = json.loads(Path(x.move_cost).read_text()) if x.move_cost else None
-        env = hp.HybridEnv.wrap(env, p_min=x.p_min, p_max=x.p_max, move_cost=mc, decision=x.decision,
-                                tick_s=x.tick_s, confirm=x.confirm, p_conf=x.p_conf,
-                                actuation_extra_s=x.actuation_extra_s,
-                                period_change_moves=not x.no_period_change_moves)
-        h_src["action_space"] = {"kind": "hybrid", "moving": [MECHS[i] for i in env.hyb], "p_min_s": x.p_min,
-                                 "p_max_s": x.p_max, "p_min_source": "measured range" if x.p_min >= 20 else
-                                 "extrapolated below the fastest measured level (assumption)",
-                                 "move_cost": mc or "marginal use per move of the measured cost line",
-                                 "decision": x.decision, "tick_s": x.tick_s, "confirm": x.confirm,
-                                 "p_conf": x.p_conf, "actuation_extra_s": x.actuation_extra_s,
-                                 "period_change_moves": not x.no_period_change_moves}
+    rate = x.action_space == "rate"
+    if rate:
+        import rate_policy as rp
+        env = rp.RateEnv.wrap(env, rho_max=x.rho_max, schedule=x.rate_schedule, decision=x.decision,
+                              tick_s=x.tick_s, confirm=x.confirm, p_conf=x.p_conf,
+                              exposure_techs=[t for t in x.exposure_techs.split(",") if t])
+        h_src["action_space"] = {
+            "kind": "rate", "moving": [MECHS[i] for i in env.mov], "schedule": x.rate_schedule,
+            "rho_max": x.rho_max, "rho_max_source": ("measured range (fastest level 20 s)" if x.rho_max <= 0.05 + 1e-12
+                                                     else "extrapolated beyond the fastest measured level (assumption)"),
+            "decision": x.decision, "tick_s": x.tick_s, "confirm": x.confirm, "p_conf": x.p_conf,
+            "exposure_techs": sorted(env.exposure_techs),
+            "myopic_constants": {"rescan_s": rp.RESCAN_S, "retry_s": rp.RETRY_S, "stage_wait_s": rp.STAGE_WAIT_S,
+                                 "source": "docs/RECON_AS_IMPLEMENTED.md (closed loop 2), tifs/scenario_runner.py"}}
     else:
         h_src["action_space"] = {"kind": "levels"}
-    trainer = (lambda env_, B_, **kw: hp.train_hybrid(env_, B_, iters=kw["iters"], seed=kw["seed"],
-                                                      use_price=kw["use_price"])) if hybrid else train
-    policy_of = hp.hybrid_policy if hybrid else net_policy
+    trainer = (lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
+                                                    use_price=kw["use_price"])) if rate else train
+    policy_of = rp.rate_policy if rate else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)
     rep = {"measured": {"resource_use_per_level": {c: {m: {str(l): dict(zip(RESOURCES, U[c][i, j].round(5).tolist()))
@@ -1376,11 +1384,17 @@ def main():
             "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
         rep["baselines"][f"urs_f{frac}"] = {"epoch_s": x.urs_epoch,
                                             "urs": evaluate(env, urs_policy(x.urs_epoch), budgets=B)}
-        if hybrid:
-            # random-phase periodic play at the best periods (FlipIt), static mechanisms at the best static vector
-            P_fl, _ = hp.best_flipit(env, B, lv_s)
-            rep["baselines"][f"flipit_f{frac}"] = {"periods_s": dict(zip([MECHS[i] for i in env.hyb], P_fl)),
-                                                   "flipit": evaluate(env, hp.flipit_policy(P_fl, lv_s), budgets=B)}
+        if rate:
+            # best constant rates (FlipIt-style, no CTI) and the closed-form myopic CTI rate policy, static mechanisms
+            # at the best static vector; both chosen on the training runs
+            rho_c, _ = rp.best_constant_rate(env, B, lv_s)
+            rep["baselines"][f"constant_rate_f{frac}"] = {
+                "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)),
+                "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_s), budgets=B)}
+            mu_my, _ = rp.best_myopic(env, B, lv_s)
+            rep["baselines"][f"myopic_rate_f{frac}"] = {
+                "mu": mu_my, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
+                                             if mu_my is not None else None)}
         res, nets = [], []
         for s in range(x.seeds):
             env.rng.seed(s)
@@ -1438,7 +1452,10 @@ def main():
                                         for nm, ref in (("best_static", best["static"]),
                                                         ("best_threshold", rep["baselines"][f"best_feasible_threshold_f{frac}"]["threshold"]),
                                                         ("urs", rep["baselines"][f"urs_f{frac}"]["urs"]))
-                                        + ((("flipit", rep["baselines"][f"flipit_f{frac}"]["flipit"]),) if hybrid else ())}}
+                                        + ((("constant_rate", rep["baselines"][f"constant_rate_f{frac}"]["constant_rate"]),)
+                                           + ((("myopic_rate", rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"]),)
+                                              if rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"] else ())
+                                           if rate else ())}}
         if x.attacker_levels and cand:
             # attacker levels (pre-registered 2026-12-17 15:10): the deployed (selected-median) PPO and the baselines
             # against A1 (scripted), A2 (retries a blocked step, see TraceEnv._retry_ok) and A3 (A2 + the scenario
@@ -1446,8 +1463,10 @@ def main():
             i_sel = P["selected_median"]["seed"]
             pols = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "best_static": static_policy(lv_s),
                     "ppo": policy_of(nets[i_sel], True), "urs": urs_policy(x.urs_epoch)}
-            if hybrid:
-                pols["flipit"] = hp.flipit_policy(P_fl, lv_s)
+            if rate:
+                pols["constant_rate"] = rp.constant_rate_policy(rho_c, lv_s)
+                if mu_my is not None:
+                    pols["myopic_rate"] = rp.myopic_rate_policy(mu_my, lv_s)
             if env.obs_mask is None:
                 pols["best_threshold"] = threshold_policy(lv_t, pt_b)
             AL = {}
