@@ -873,6 +873,7 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist())),
            # per episode, in a fixed (run, rep) order with common random numbers: for paired comparisons
            "breach_ep": df.breach.astype(int).tolist(),
+           "R_ep": df.R.astype(float).tolist(),              # per-episode resilience, same order (paired R)
            # the trajectory (measured run) of each episode: clusters for the trajectory bootstrap (EVAL_CRITERIA §3)
            "run_ep": df.run.tolist(), "context_ep": df.context.tolist()}
     if budgets is not None:
@@ -1075,6 +1076,35 @@ def cluster_boot(d, clusters, n_boot=5000, seed=0):
     pick = rng.integers(0, len(keys), (n_boot, len(keys)))
     bs = s[pick].sum(1) / c[pick].sum(1)
     return {"n_clusters": len(keys), "ci95_cluster": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]}
+
+
+def paired_R(a, b, clusters, n_boot=5000, seed=0):
+    """paired comparison of two per-episode R vectors (common random numbers): the same paired() call as for
+    breach (episode and trajectory-cluster bootstrap, 5000 resamples), plus the two-sided trajectory-cluster
+    bootstrap p-value of the mean difference and the 97.5 % cluster interval (alpha 0.025, the Holm step for two
+    primary comparisons, RATE_RETRAIN_PLAN 짠5).  The McNemar fields of paired() do not apply to R and are dropped."""
+    out = {k: v for k, v in paired(a, b, n_boot=n_boot, seed=seed, clusters=clusters).items()
+           if k not in ("a_only_stopped", "b_only_stopped", "mcnemar_p")}
+    d = np.asarray(a, dtype=float) - np.asarray(b, dtype=float)
+    keys = sorted(set(clusters))
+    idx = {k: np.flatnonzero(np.asarray(clusters) == k) for k in keys}
+    sm = np.array([d[idx[k]].sum() for k in keys]); c = np.array([len(idx[k]) for k in keys])
+    rng = np.random.default_rng(seed)              # same draws as cluster_boot (same seed)
+    pick = rng.integers(0, len(keys), (n_boot, len(keys)))
+    bs = sm[pick].sum(1) / c[pick].sum(1)
+    out["p_cluster"] = float(min(1.0, 2 * min((bs <= 0).mean(), (bs >= 0).mean())))
+    out["ci975_cluster"] = [float(np.percentile(bs, 1.25)), float(np.percentile(bs, 98.75))]
+    return out
+
+
+def holm(ps):
+    """Holm step-down adjusted p-values (dict name -> p)"""
+    order = sorted(ps, key=ps.get)
+    adj, run = {}, 0.0
+    for i, k in enumerate(order):
+        run = max(run, min(1.0, (len(order) - i) * ps[k]))
+        adj[k] = run
+    return adj
 
 
 def main():
@@ -1582,6 +1612,31 @@ def main():
                                            + ((("myopic_rate", rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"]),)
                                               if rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"] else ())
                                            if rate else ())}}
+        if cand and rate:
+            # paired R (primary endpoint, RATE_RETRAIN_PLAN 짠5; added 2026-12-23 before any outcome was viewed):
+            # PPO minus each baseline on the held-out episodes, trajectory-cluster bootstrap; Holm over the two
+            # primary comparisons (constant_rate, myopic_rate) only; best_static and urs are secondary, unadjusted
+            for tag in ("selected_median", "selected_best"):
+                i_sel = P[tag]["seed"]
+                gq = res[i_sel]["greedy"]
+                if "R_ep" not in gq:          # seed loaded from a run without R_ep: same CRN evaluation, recomputed
+                    gq = evaluate(env, policy_of(nets[i_sel], True), budgets=B)
+                    assert abs(gq["R"] - res[i_sel]["greedy"]["R"]) < 1e-12 and gq["breach"] == res[i_sel]["greedy"]["breach"]
+                refs = {"constant_rate": rep["baselines"][f"constant_rate_f{frac}"]["constant_rate"],
+                        "myopic_rate": rep["baselines"][f"myopic_rate_f{frac}"]["myopic_rate"],
+                        "best_static": best["static"], "urs": rep["baselines"][f"urs_f{frac}"]["urs"]}
+                pr = {nm: paired_R(gq["R_ep"], ref["R_ep"], clusters=ref["run_ep"])
+                      for nm, ref in refs.items() if ref is not None}
+                for nm, ref in refs.items():
+                    if ref is not None:
+                        pr[nm]["breach_diff"] = paired(gq["breach_ep"], ref["breach_ep"], clusters=ref["run_ep"])
+                        pr[nm]["ppo_R"], pr[nm]["baseline_R"] = gq["R"], ref["R"]
+                prim = {nm: pr[nm]["p_cluster"] for nm in ("constant_rate", "myopic_rate") if nm in pr}
+                for nm, pa in holm(prim).items():
+                    pr[nm]["p_holm"] = pa
+                    pr[nm]["primary"] = True
+                P[tag]["paired_R_vs"] = pr
+                P[tag]["ppo_feasible_all"] = gq["feasible_all"]
         if x.attacker_levels and cand:
             # attacker levels (pre-registered 2026-12-17 15:10): the deployed (selected-median) PPO and the baselines
             # against A1 (scripted), A2 (retries a blocked step, see TraceEnv._retry_ok) and A3 (A2 + the scenario
