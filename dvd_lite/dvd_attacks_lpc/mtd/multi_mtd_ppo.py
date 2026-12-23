@@ -132,7 +132,7 @@ def effect_row_use(r):
     return "drop"
 
 
-def load_effect(path):
+def _effect_df(path):
     rows = []
     for r in json.loads(Path(path).read_text())["rows"]:
         u = effect_row_use(r)
@@ -140,29 +140,46 @@ def load_effect(path):
             r = {**r, "achieved": False}
         if u != "drop":
             rows.append(r)
-    df = pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"])} for r in rows])
+    return pd.DataFrame([{"mech": r["mech"], "tech": r["tech"], "ach": float(r["achieved"]),
+                          "ctx": r.get("context") or ""} for r in rows])
+
+
+def load_effect_base_ctx(path):
+    """no-MTD success rate per (technique, context), from the 'none' rows that carry a context (effect_v2,
+    tools/effect_corrected.py).  E.g. flight_termination succeeds in flight but 0/3 on the ground (disarmed)."""
+    df = _effect_df(path)
+    nb = df[(df.mech == "none") & (df.ctx != "")]
+    return {(t, c): float(g["ach"].mean()) for (t, c), g in nb.groupby(["tech", "ctx"])}
+
+
+def load_effect(path):
+    """stop probability per (mechanism, level, technique) against the no-MTD rate of the cell's own context when
+    the matrix has one (else the pooled no-MTD rate); returns (S, pooled no-MTD rate per technique)"""
+    df = _effect_df(path)
     base = df[df.mech == "none"].groupby("tech")["ach"].mean()
+    bctx = load_effect_base_ctx(path)
     S = {}
     for spec, g in df[df.mech != "none"].groupby("mech"):
         name, _, lvl = spec.partition("@")
         lvl = float(lvl) if lvl else 1.0
         for t, gt in g.groupby("tech"):
-            b = base.get(t, np.nan)
+            c = gt["ctx"].mode().iloc[0] if (gt["ctx"] != "").any() else ""
+            b = bctx.get((t, c), base.get(t, np.nan))
             S[(name, lvl, t)] = float(np.clip(1 - gt["ach"].mean() / b, 0, 1)) if b and b > 0 else 0.0
     return S, base.to_dict()
 
 
-def missing_effect_cells(S, base, techs, masks):
+def missing_effect_cells(S, base, techs, masks, base_ctx=None):
     """(mechanism@level, technique) pairs a policy can choose (allowed by a context mask) whose stop probability
     stop_p() would take as 0 without a measurement: no cell at that level or at 1.0, or no no-MTD rate.  A
     technique whose measured no-MTD rate is 0 never succeeds in the replay (step draw < base), so its cells cannot
     change any outcome and are not listed.  2026-12-23, §17: these must be flagged, not read as 'no effect'."""
     out = set()
     for t in sorted(techs):
-        b = base.get(t, np.nan)
-        if b == 0:
-            continue
-        for mk in masks.values():
+        for ctx, mk in masks.items():
+            b = (base_ctx or {}).get((t, ctx), base.get(t, np.nan))   # per-context no-MTD rate when measured
+            if b == 0:
+                continue
             for i, m in enumerate(MECHS):
                 for j in range(1, L):
                     if not mk[i, j]:
@@ -506,6 +523,10 @@ class TraceEnv:
             st = on
         return st
 
+    def _base(self, tech):
+        """no-MTD success rate of a step: per (technique, context) when the effect matrix measured it, else pooled"""
+        return getattr(self, "base_ctx", {}).get((tech, self.ctx), self.base.get(tech, 1.0))
+
     def stop_p(self, m, l, t):
         if (m, l, t) in self.S:
             p = self.S[(m, l, t)]
@@ -611,11 +632,11 @@ class TraceEnv:
         if tech != "benign" and k >= 0:
             first = k not in self.alive
             if first:
-                self.alive[k] = self._u(self.U_BASE, k) < self.base.get(tech, 1.0)
+                self.alive[k] = self._u(self.U_BASE, k) < self._base(tech)
                 if not self.alive[k] and self.profile != "A1" and self.retry_base_failures:
                     # A2 retries a step that failed on its own too (no mechanism involved), as the testbed attacker
                     # (scenario_runner.run_steps) and ProfileEnv do; each retry succeeds with the no-MTD rate
-                    self.alive[k] = any(self._u(self.U_BASE, k, r + 1) < self.base.get(tech, 1.0)
+                    self.alive[k] = any(self._u(self.U_BASE, k, r + 1) < self._base(tech)
                                         for r in range(self.retries))
                 self.drawn[k] = np.zeros(M)
                 self.run[k], self.tech_k[k] = np.zeros(M, dtype=int), tech
@@ -1324,7 +1345,9 @@ def main():
     env.exclude = set(m for m in x.exclude.split(",") if m)
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
-    miss = missing_effect_cells(env.S, env.base, techs, env._masks)
+    env.base_ctx = load_effect_base_ctx(x.effect)
+    h_src["no_mtd_rate_per_context"] = {f"{t}|{c}": v for (t, c), v in sorted(env.base_ctx.items())}
+    miss = missing_effect_cells(env.S, env.base, techs, env._masks, env.base_ctx)
     h_src["missing_effect_cells"] = {"policy": x.missing_effect, "cells": [list(c) for c in miss]}
     if miss and x.missing_effect == "refuse":
         raise SystemExit(f"{len(miss)} choosable mechanism x technique cells have no measured effect and would be read "

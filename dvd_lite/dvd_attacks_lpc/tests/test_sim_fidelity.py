@@ -1,5 +1,6 @@
 """Simulator-testbed fidelity options of mtd/multi_mtd_ppo.py TraceEnv (docs/SIM_FIDELITY_FIXES.md) and the URS
 baseline.  Synthetic one-run traces; no testbed, no training."""
+import json
 import sys
 from pathlib import Path
 
@@ -327,3 +328,20 @@ def test_missing_effect_cells_are_flagged_not_zero():
     S.pop(("rate_limit", 1.0, "mode_inject"))
     miss = mm.missing_effect_cells(S, {"mode_inject": 1.0}, {"mode_inject"}, masks)
     assert {c[0].split("@")[0] for c in miss} == {"rate_limit"}
+
+
+def test_no_mtd_rate_is_per_context(tmp_path):
+    """effect_v2: flight_termination succeeds in flight (3/3) but 0/3 on the ground (disarmed); the ground Wi-Fi
+    cells then need no measurement and the ground step never succeeds"""
+    rows = ([{"mech": "none", "tech": "flight_termination", "achieved": True, "context": "flight"}] * 3
+            + [{"mech": "none", "tech": "flight_termination", "achieved": False, "context": "ground"}] * 3
+            + [{"mech": "mav_port_hop@1.0", "tech": "flight_termination", "achieved": False, "context": "flight"}] * 3)
+    f = tmp_path / "eff.json"
+    f.write_text(json.dumps({"rows": rows}))
+    S, base = mm.load_effect(str(f))
+    bc = mm.load_effect_base_ctx(str(f))
+    assert bc == {("flight_termination", "flight"): 1.0, ("flight_termination", "ground"): 0.0}
+    assert S[("mav_port_hop", 1.0, "flight_termination")] == 1.0          # against the flight rate, not pooled 0.5
+    masks = {"ground": np.ones((len(mm.MECHS), len(mm.LEVELS)), dtype=bool)}
+    assert mm.missing_effect_cells(S, base, {"flight_termination"}, masks, bc) == []
+    assert mm.missing_effect_cells(S, base, {"flight_termination"}, masks)           # pooled 0.5: would be flagged
