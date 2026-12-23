@@ -111,6 +111,9 @@ def prepare(context: str, log: Optional[Dict] = None) -> Dict:
         time.sleep(3)
         log["stage3"] = post("stage3", 180)
         time.sleep(8)                      # mission uploaded, AUTO leg running
+    # 2026-12-23: a stage that failed (err:...) or no heartbeat makes the preparation not ok; callers mark the run
+    # invalid (closed loop 2 had 4 runs whose stage3 timed out and the vehicle stayed in GUIDED with 1 mission item)
+    log["ok"] = log.get("hb") is True and not any(str(v).startswith("err") for k, v in log.items() if k != "hb")
     return log
 
 

@@ -51,7 +51,7 @@ class HarnessError(RuntimeError):
 
 def holds_payload(fc: Optional[Dict]) -> Optional[bool]:
     head = (fc or {}).get("mission_head")
-    if head is None:
+    if head is None or any(x is None for x in head):      # an item that did not read back: unknown, not "not ours"
         return None
     # item 0 is the home position in ArduPilot (rewritten by the autopilot), so the payload is checked on items 1..
     return fc.get("mission_count") == len(WAYPOINT_PAYLOAD) and head[1:] == WAYPOINT_PAYLOAD[1:]

@@ -14,7 +14,7 @@ from .config import CC, CC_IP, GCS, GCS_UDP_PORT, MAV_PORT, VENV_PY, WEB_PORT
 from .testbed import pid, sh
 
 GCS_MON = r'''
-import json,sys
+import json,sys,time
 from scapy.all import sniff, Raw, get_if_list
 from pymavlink.dialects.v20 import ardupilotmega as mavd
 p=mavd.MAVLink(None); p.robust_parsing=True
@@ -30,9 +30,11 @@ def cb(pkt):
             now=float(pkt.time); st["n"]+=1
             if st["last"] is not None: st["gaps"].append((st["last"],now-st["last"]))
             st["last"]=now
+t_start=time.time()
 sniff(iface=[i for i in get_if_list() if i != "lo"], filter="udp dst port %d", prn=cb, store=False,
       timeout=float(sys.argv[1]))
-print(json.dumps({"n":st["n"],"gaps":st["gaps"],"forged_batt":st["forged_batt"],"forged_t":st["forged_t"]}))
+print(json.dumps({"n":st["n"],"gaps":st["gaps"],"forged_batt":st["forged_batt"],"forged_t":st["forged_t"],
+                  "last":st["last"],"t_start":t_start,"t_end":time.time()}))
 ''' % GCS_UDP_PORT
 
 
@@ -53,8 +55,15 @@ def gcs_heartbeat_monitor(window: float, store: Dict, key: str = "gcs") -> threa
 
 
 def max_gap_since(result: Dict, t0: float) -> float:
+    """Largest heartbeat gap after t0.  Since 2026-12-23 the monitor also reports its last heartbeat and its end
+    time: an outage still open when the monitor stops counts up to the end (before, a flood that cut the link
+    until the end of the window showed no gap at all), and so does a window with no heartbeat after t0."""
     gaps: List[Tuple[float, float]] = result.get("gaps", []) if result else []
     g = [d for (s, d) in gaps if s >= t0]
+    if result and result.get("t_end") is not None:
+        last = result.get("last")
+        start = max(t0, last) if last is not None else max(t0, result.get("t_start") or t0)
+        g.append(result["t_end"] - start)
     return round(max(g), 3) if g else None
 
 

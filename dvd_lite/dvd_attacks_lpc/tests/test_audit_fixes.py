@@ -82,3 +82,24 @@ def test_corrected_effect_file_replaces_cells():
     assert ["mav_port_hop", "waypoint_inject"] in res["corrected"]["not_remeasured"]
     assert ("rate_limit", "mode_inject", False) in keys
     assert len(gone) == 2
+
+
+def test_open_outage_counts_to_monitor_end():
+    from tifs.probes import max_gap_since
+    # heartbeats every 1 s until t=105, flood from t=100, monitor ends at t=130: the open outage is 25 s
+    res = {"gaps": [(float(s), 1.0) for s in range(90, 105)], "last": 105.0, "t_start": 90.0, "t_end": 130.0}
+    assert max_gap_since(res, 100.0) == 25.0
+    assert max_gap_since({"gaps": [(101.0, 2.0)]}, 100.0) == 2.0          # old records: unchanged
+    assert max_gap_since({"gaps": [], "last": None, "t_start": 90.0, "t_end": 130.0}, 100.0) == 30.0
+
+
+def test_unread_mission_item_is_unknown():
+    from tifs.attacks import success as s
+    fc = {"mission_count": 3, "mission_head": [[0, 0], None, s.WAYPOINT_PAYLOAD[2]]}
+    assert s.holds_payload(fc) is None
+
+
+def test_failed_preparation_makes_runs_invalid():
+    assert 'log["ok"]' in (LPC / "tifs/testbed.py").read_text()
+    assert 'prepare"].get("ok", True) is not False' in (LPC / "mtd/closed_loop.py").read_text()
+    assert "vehicle preparation failed" in (LPC / "mtd_internal/measure_flight_cell.py").read_text()

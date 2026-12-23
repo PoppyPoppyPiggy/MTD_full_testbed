@@ -93,6 +93,10 @@ def one(cond, tech, ip, rng_seed, context="flight"):
         why.append("vehicle not armed in AUTO with a mission before the attack")
     if context == "ground" and not (before and before.get("armed") is False and (before.get("mission_count") or 0) > 0):
         why.append("vehicle not on the ground (disarmed) with a mission before the attack")
+    if row["prepare"].get("ok") is False:
+        why.append("vehicle preparation failed (stage error or no heartbeat)")
+    if tech == "waypoint_inject" and any(x is None for x in ((row.get("fc_after") or {}).get("mission_head") or [])):
+        why.append("mission item did not read back after the attack")
     if tech == "link_flood" and gt["c2_gap_attack_s"] is None:
         why.append("no GCS heartbeat record")
     if not (j.get("associated") and j.get("ping_replies")):
