@@ -1057,9 +1057,11 @@ def main():
     ap.add_argument("--hop-overlap", type=float, default=3.0, help="old port kept after a hop (s), tifs/hop.py")
     ap.add_argument("--recon-capability", default="topports", choices=["topports", "fullscan"],
                     help="recon capability used for P(recon learns a moved endpoint) (timing model only)")
-    ap.add_argument("--reward", default="breach", choices=["breach", "R"],
+    ap.add_argument("--reward", default=None, choices=["breach", "R"],
                     help="breach: -1 at a breached end; R: the episode's resilience index (legit availability x not "
-                         "reached), so wasted legit availability costs reward")
+                         "reached), so wasted legit availability costs reward.  Default: R with --action-space rate "
+                         "(resilience is the paper's primary objective, decided 2026-12-23), breach otherwise (the "
+                         "registered runs); evaluation always reports both")
     ap.add_argument("--dual-det-every", type=int, default=0,
                     help="every N iterations measure the decoded policy's use; dual ascent on max(stochastic, decoded)")
     ap.add_argument("--decode", default="argmax", choices=["argmax", "on_mass", "on_mass_proj"],
@@ -1177,6 +1179,8 @@ def main():
         env = TraceEnv(pred, S, base, U, gap, rediscover_s=x.rediscover_s)
         h_src["attacker"] = "A1"
     env.stop_rule = x.stop_rule
+    if x.reward is None:
+        x.reward = "R" if x.action_space == "rate" else "breach"
     env.reward_kind = x.reward
     env.eval_reps = x.eval_reps
     if x.n_folds or x.split_seed:
