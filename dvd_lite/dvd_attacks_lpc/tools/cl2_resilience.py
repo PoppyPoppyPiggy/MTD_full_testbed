@@ -53,7 +53,12 @@ def member_cost(root):
 
 
 def run_metrics(meta, s, cost, missing):
-    t0, ta = meta["t_capture_start"], meta["t_attack_start"]
+    # true attack start: in A2 runs steps[i].t_start is the LAST attempt's start; earlier attempts are in a2
+    t0 = meta["t_capture_start"]
+    starts = [meta["t_attack_start"]] + [st["t_start"] for st in meta["steps"]] + [
+        at["t_start"] for st in meta["steps"] for at in (st.get("a2") or {}).get("attempts_before_last") or []
+        if at.get("t_start")]
+    ta = min(starts)
     a = int(ta - t0)
     qc = q_c2(s)
     n_obs = len(qc) - a
