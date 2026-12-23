@@ -100,6 +100,6 @@ def test_unread_mission_item_is_unknown():
 
 
 def test_failed_preparation_makes_runs_invalid():
+    """closed loop: tests/test_harness_failures.py checks the behaviour of closed_loop.invalid_reasons"""
     assert 'log["ok"]' in (LPC / "tifs/testbed.py").read_text()
-    assert 'prepare"].get("ok", True) is not False' in (LPC / "mtd/closed_loop.py").read_text()
     assert "vehicle preparation failed" in (LPC / "mtd_internal/measure_flight_cell.py").read_text()

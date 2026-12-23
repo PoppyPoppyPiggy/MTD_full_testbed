@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
-from dvd_internal_mtd import InternalMTD  # noqa: E402
+from dvd_internal_mtd import CHANNEL_DEFAULT, PSK_DEFAULT, InternalMTD  # noqa: E402
 from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV_PORT as MAV  # noqa: E402
 from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
 from tifs.testbed import ns, sh  # noqa: E402
@@ -52,6 +52,7 @@ SERVICES = f"{MAV},{WEB},554,8554" + (f",{SSH_PORT}" if HARNESS_V3 else "")
 # (process start) last; the order only matters when several mechanisms are switched on in the same step
 APPLY_ORDER = ["src_quarantine", "rate_limit", "ip_shuffle", "mav_port_hop", "web_port_hop", "mav_decoy",
                "fc_stream_div", "wifi_psk_rot", "wifi_chan_hop"]
+RETRY_S = 10.0                                      # a mechanism that failed to start is tried again after this time
 QUAR_OUT = "TM_SRC_QUAR_OUT"                        # v3: quarantine also drops CC -> non-member traffic
 STATIC = {"rate_limit", "src_quarantine", "mav_decoy"}     # intensity = strictness, not a move period
 CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_decoy": ("nat",),
@@ -73,6 +74,8 @@ class MultiMTD:
         self._hop_prev: Dict[str, float] = {}
         self._slot_next: Dict[str, float] = {}
         self._last_move: Dict[str, float] = {}
+        self._retry_at: Dict[str, float] = {}         # mechanism that failed to start -> time of the next try
+        self._decoy_failed = False                    # set by the asynchronous decoy start
         self._chains()
 
     # ------------------------------------------------------------------ plumbing
@@ -193,7 +196,11 @@ class MultiMTD:
         if mech == "mav_decoy":
             def start():
                 if not self.param.get(mech):
-                    self.im._start_decoy()
+                    try:
+                        self.im._start_decoy()
+                    except Exception as e:  # noqa: BLE001   recorded; no redirect is installed to a dead port
+                        self._decoy_failed = True
+                        return self._rec(mech, "failed", error=repr(e)[:200])
                     self.im.state["decoy"] = True
                 self._flush(mech)
                 # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
@@ -233,6 +240,8 @@ class MultiMTD:
             return self._rec(mech, "set", apply_s=round(time.time() - t0, 3))
         if mech == "fc_stream_div":
             r = self.im.fc_stream_randomize()
+            if r.get("ok") is False:
+                return self._rec(mech, "failed", acked=r.get("acked"), error=r.get("error"))
             self.param[mech] = r.get("rates")
             return self._rec(mech, "move", **{k: v for k, v in r.items() if k not in ("t", "action")})
         if mech in LINK_BREAKING:
@@ -256,10 +265,10 @@ class MultiMTD:
         if mech == "mav_decoy":
             sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
             self.im.state["decoy"] = False
-        if mech == "wifi_psk_rot" and self.im.state["psk"] != "1234567890":
-            self.im.wifi_psk_rotate("1234567890", force=True)
-        if mech == "wifi_chan_hop" and self.im.state["channel"] != 6:
-            self.im.wifi_channel_hop(6, force=True)
+        if mech == "wifi_psk_rot" and self.im.state["psk"] != PSK_DEFAULT:
+            self.im.wifi_psk_rotate(PSK_DEFAULT, force=True)
+        if mech == "wifi_chan_hop" and self.im.state["channel"] != CHANNEL_DEFAULT:
+            self.im.wifi_channel_hop(CHANNEL_DEFAULT, force=True)
         note = {}
         if mech == "fc_stream_div":
             # no re-randomisation from now on; the last SR0_* rates stay until the SITL reset of the next run
@@ -271,19 +280,27 @@ class MultiMTD:
 
     # ------------------------------------------------------------------ control step
     def step(self, a) -> Dict[str, float]:
-        """Apply action vector a (len M, values in [0,1]).  Returns the active set {mech: intensity}."""
+        """Apply action vector a (len M, values in [0,1]).  Returns the active set {mech: intensity}: only
+        mechanisms that are in force (or, for the asynchronous decoy, starting).  A mechanism that is refused or
+        fails to start is not in it, so neither the policy's observation nor the log claims it as active."""
         now = time.time()
+        if self._decoy_failed:
+            self._decoy_failed = False
+            self.active.pop("mav_decoy", None)
+            self._retry_at["mav_decoy"] = now + RETRY_S
         if self._hop_prev:
             self._expire_overlap()
         for mech in APPLY_ORDER:
             ai = float(a[MECHS.index(mech)])
             on = mech in self.active
+            if not on and now < self._retry_at.get(mech, 0):
+                continue
             if (not on and ai > ON) or (on and ai > OFF):
                 if mech in STATIC:
                     # static mechanisms have nothing to re-randomise: (re)apply only when switched on or when the
                     # intensity changes, and do it at once (the active level is what the policy observes)
                     if not on or abs(ai - self.active[mech]) >= 0.1:
-                        if self._apply(mech, ai)["what"] == "refused":
+                        if not self._in_force(mech, self._apply(mech, ai), now):
                             continue
                 else:
                     # 2026-12-17: a changed intensity takes effect from the last move (before, the next move stayed
@@ -292,7 +309,7 @@ class MultiMTD:
                             not (HOP_SCHEDULE and mech in ("mav_port_hop", "web_port_hop")):
                         self.next_move[mech] = min(self.next_move.get(mech, 0), self._last_move[mech] + period(ai))
                     if not on or now >= self.next_move.get(mech, 0):
-                        if self._apply(mech, ai)["what"] == "refused":
+                        if not self._in_force(mech, self._apply(mech, ai), now):
                             continue
                         self._last_move[mech] = now
                         self.next_move[mech] = self._slot_next.pop(mech, now + period(ai))
@@ -303,6 +320,28 @@ class MultiMTD:
                 self.next_move.pop(mech, None)
         return {m: self.active[m] for m in MECHS if m in self.active}
 
+    def _in_force(self, mech, rec, now) -> bool:
+        if rec["what"] == "failed":
+            if mech == "mav_decoy":                  # another mechanism's failure must not hide the decoy's
+                self._decoy_failed = False
+            self._retry_at[mech] = now + RETRY_S
+            if mech in self.active:                  # a later move failed: the setting of the last move stays
+                self.next_move[mech] = now + RETRY_S
+            return False
+        return rec["what"] != "refused"
+
+    def _restore_wifi(self):
+        """Reset PSK and channel to the defaults if hostapd's file says otherwise.  A new MultiMTD object does not
+        know what an earlier, crashed measurement left behind, and the attacker always joins with the default PSK."""
+        conf = sh(f"docker exec {CC} grep -E '^(wpa_passphrase|channel)=' /etc/hostapd.conf", check=False).stdout
+        now = dict(ln.split("=", 1) for ln in conf.split() if "=" in ln)
+        if now.get("wpa_passphrase", PSK_DEFAULT) != PSK_DEFAULT:
+            self.im.wifi_psk_rotate(PSK_DEFAULT, force=True)
+            self._rec("wifi_psk_rot", "restored")
+        if now.get("channel", str(CHANNEL_DEFAULT)) != str(CHANNEL_DEFAULT):
+            self.im.wifi_channel_hop(CHANNEL_DEFAULT, force=True)
+            self._rec("wifi_chan_hop", "restored")
+
     def revert_all(self):
         if self._decoy_thread is not None:
             self._decoy_thread.join(timeout=30)
@@ -310,6 +349,9 @@ class MultiMTD:
         for mech in list(self.active):
             self._revert(mech)
         self.active.clear()
+        self._retry_at.clear()
+        self._decoy_failed = False
+        self._restore_wifi()
         for mech in CHAINS:
             self._flush(mech)
         ns(CC, f"iptables -F {QUAR_OUT}", check=False)       # harmless when the chain does not exist (v1/v2)

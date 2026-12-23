@@ -59,7 +59,9 @@ def max_gap_since(result: Dict, t0: float) -> float:
     time: an outage still open when the monitor stops counts up to the end (before, a flood that cut the link
     until the end of the window showed no gap at all), and so does a window with no heartbeat after t0."""
     gaps: List[Tuple[float, float]] = result.get("gaps", []) if result else []
-    g = [d for (s, d) in gaps if s >= t0]
+    # a gap that began before t0 and was still open at t0 counts in full: the last heartbeat before a mechanism is
+    # switched on always precedes t0, so its own outage used to be dropped
+    g = [d for (s, d) in gaps if s + d > t0]
     if result and result.get("t_end") is not None:
         last = result.get("last")
         start = max(t0, last) if last is not None else max(t0, result.get("t_start") or t0)

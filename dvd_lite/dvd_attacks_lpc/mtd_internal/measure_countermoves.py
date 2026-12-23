@@ -13,6 +13,9 @@ Measured counter-moves of the A2 attacker against the two static mechanisms (inp
                change + probe).  Impersonating an allow-listed member (FC, GCS, SIM) is NOT measured: an address
                conflict with the running simulator would disturb the vehicle; it is listed as a limitation.
 
+A trial whose tool did not finish (non-zero exit, timeout, no result) is kept in "rows" with scored = false and left out
+of every rate: a crashed probe is not a decoy that went unnoticed or a quarantine that held.
+
 Vehicle prepared in flight once per block of trials (both checks only read).  Every trial reverts the MTD.
 Output ~/tifs/results/mtd_countermoves.json {"rows": [...], "summary": {...}, "provenance": [...]}.
 usage: measure_countermoves.py [--n 20] [--seed 11] [--out ...]
@@ -20,6 +23,7 @@ usage: measure_countermoves.py [--n 20] [--seed 11] [--out ...]
 import argparse
 import json
 import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -28,9 +32,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
 from tifs.ci import summarize_times, wilson  # noqa: E402
-from tifs.config import ATTACKER, ATTACKER_IP, MECHS, RESULTS  # noqa: E402
+from tifs.config import ATTACKER, ATTACKER_IP, MECHS, NET3, RESULTS  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
-from tifs.testbed import ns, parse_events, prepare, run_attack, sh  # noqa: E402
+from tifs.testbed import kill_attacks, ns, parse_events, prepare, run_attack, sh  # noqa: E402
 
 BLOCK = 10
 
@@ -43,7 +47,7 @@ def attacker_dev():
 
 
 def fresh_ip(rng, used):
-    free = [f"10.13.0.{x}" for x in range(200, 240) if f"10.13.0.{x}" not in used]
+    free = [f"{NET3}.{x}" for x in range(200, 240) if not any(u.startswith(f"{NET3}.{x}/") for u in used)]
     return rng.choice(free)
 
 
@@ -54,6 +58,21 @@ def vec(mech):
     return a
 
 
+def is_scored(row):
+    """did the tool finish and write its result?"""
+    key = {"decoy": "verdict", "quarantine": "heartbeat"}[row["kind"]]
+    return row.get("rc") == 0 and (row.get("log") or {}).get(key) is not None
+
+
+def attack(tech, dur, env):
+    try:
+        r = run_attack(tech, dur, None, extra_env=env)
+        return r.returncode, parse_events(r.stdout)
+    except subprocess.TimeoutExpired:
+        kill_attacks()
+        return None, {"timeout": True}
+
+
 def trial(mm, kind, on, rng, dev):
     mech = {"decoy": "mav_decoy", "quarantine": "src_quarantine"}[kind]
     mm.revert_all()
@@ -61,9 +80,8 @@ def trial(mm, kind, on, rng, dev):
     time.sleep(1.0)
     row = {"kind": kind, "mech_on": on, "t": time.time()}
     if kind == "decoy":
-        r = run_attack("decoy_check", 20, None, extra_env="-e ATT_BYPASS=1")
-        log = parse_events(r.stdout)
-        row.update(rc=r.returncode, log=log, verdict=log.get("verdict"),
+        rc, log = attack("decoy_check", 20, "-e ATT_BYPASS=1")
+        row.update(rc=rc, log=log, verdict=log.get("verdict"),
                    correct=(log.get("verdict") == ("decoy" if on else "real")),
                    t_decide_s=log.get("t_decide_s"), bypass=bool(log.get("bypass")),
                    t_bypass_s=log.get("t_bypass_s"))
@@ -74,27 +92,29 @@ def trial(mm, kind, on, rng, dev):
         ns(ATTACKER, f"ip addr add {ip}/24 dev {dev}")
         t_addr = time.time() - t0
         try:
-            r = run_attack("quarantine_probe", 10, None, extra_env=f"-e ATT_SRC={ip}")
-            log = parse_events(r.stdout)
+            rc, log = attack("quarantine_probe", 10, f"-e ATT_SRC={ip}")
         finally:
             ns(ATTACKER, f"ip addr del {ip}/24 dev {dev}", check=False)
-        row.update(src=ip, rc=r.returncode, log=log, evaded=bool(log.get("heartbeat")),
+        row.update(src=ip, rc=rc, log=log, evaded=bool(log.get("heartbeat")),
                    t_addr_s=round(t_addr, 3), t_evade_s=round(t_addr + float(log.get("t_s") or 0), 3))
+    row["scored"] = is_scored(row)
     mm.revert_all()
     return row
 
 
 def summarize(rows):
+    unscored = [r for r in rows if not is_scored(r)]
+    rows = [r for r in rows if is_scored(r)]
     d_on = [r for r in rows if r["kind"] == "decoy" and r["mech_on"]]
     d_off = [r for r in rows if r["kind"] == "decoy" and not r["mech_on"]]
     q_on = [r for r in rows if r["kind"] == "quarantine" and r["mech_on"]]
     q_off = [r for r in rows if r["kind"] == "quarantine" and not r["mech_on"]]
     det = [r for r in d_on if r["verdict"] == "decoy"]
     out = {
+        "unscored": {k: sum(r["kind"] == k for r in unscored) for k in ("decoy", "quarantine")},
         "mav_decoy": {
             "p_detect": wilson(len(det), len(d_on)),
             "false_positive": wilson(sum(r["verdict"] == "decoy" for r in d_off), len(d_off)),
-            "no_verdict": sum(r["verdict"] is None for r in d_on + d_off),
             "t_detect_s": summarize_times([r["t_decide_s"] for r in det]),
             "p_bypass_given_detect": wilson(sum(r["bypass"] for r in det), len(det)),
             "t_bypass_s": summarize_times([r["t_bypass_s"] for r in det if r["bypass"]]),

@@ -24,6 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
+from tifs.attacks.success import HarnessError  # noqa: E402
 from tifs.config import CC_IP, EFFECT_MATRIX, HARNESS_V3, HARNESS_VERSION, MAV_PORT, MECHS, WEB_PORT, WIFI_MECHS  # noqa: E402
 from tifs.probes import decoy_lines, gcs_heartbeat_monitor, legit_probe, max_gap_since  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE, TECHNIQUES  # noqa: E402
@@ -32,6 +33,7 @@ from tifs.provenance import provenance  # noqa: E402
 from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
 
 DUR = {"recon_scan": 20, "cc_bruteforce": 20, "link_flood": 15}
+V3_IMPACT = {"battery_spoof": "forged_at_gcs", "link_flood": "c2_gap_attack_s"}     # impact seen at the GCS
 RATE = {"cc_bruteforce": 4.0, "link_flood": 200.0, "battery_spoof": 5.0, "mode_inject": 0.5}
 
 
@@ -40,6 +42,18 @@ def parse_spec(spec):
     which are measured on the ground)"""
     name, _, lvl = spec.split(":")[0].partition("@")
     return name, (float(lvl) if lvl else 1.0)
+
+
+def score(tech, log, gt, deceived, status):
+    """(achieved, status): a cell whose outcome cannot be scored is achieved = None, status env_error (measured again
+    with --remeasure-env-errors), not a crash of the whole matrix and not a block"""
+    try:
+        if HARNESS_V3 and gt is not None and tech in V3_IMPACT and gt.get(V3_IMPACT[tech]) is None:
+            raise HarnessError(f"GCS monitor returned no {V3_IMPACT[tech]}")
+        return achieved(tech, log, gt, deceived), status
+    except (KeyError, HarnessError) as e:
+        print(f"unscorable: {tech}: {e!r}", flush=True)
+        return None, "env_error"
 
 
 def one(mm: MultiMTD, spec, tech, ctx):
@@ -85,11 +99,11 @@ def one(mm: MultiMTD, spec, tech, ctx):
     if HARNESS_V3 and gt is not None and tech == "link_flood":
         # impact of the flood = C2 heartbeat gap at the GCS during the attack (not "the tool sent messages")
         gt["c2_gap_attack_s"] = max_gap_since(store.get("gcs"), t_att)
-    mm.revert_all()
+    ach, status = score(tech, log, gt, deceived, status)
     return {"mech": spec, "level": level, "tech": tech, "context": ctx, "active": active, "applied": applied,
             "attack_rc": rc, "attack_timeout": timed_out, "status": status, "elapsed_s": elapsed, "attacker_log": log, "ground_truth": gt, "deceived": deceived,
             "legit_probe": legit, "legit_probe_informed": legit_informed,
-            "achieved": achieved(tech, log, gt, deceived),
+            "achieved": ach,
             "gcs_hb_max_gap_s": max_gap_since(store.get("gcs"), t0 - 1), "gcs_hb_n": (store.get("gcs") or {}).get("n")}
 
 
@@ -110,7 +124,8 @@ def main():
     if x.rescore:
         n = 0
         for row in res["rows"]:
-            new = achieved(row["tech"], row["attacker_log"], row.get("ground_truth"), row.get("deceived", False))
+            new, _ = score(row["tech"], row["attacker_log"], row.get("ground_truth"), row.get("deceived", False),
+                           row.get("status"))
             if new != row["achieved"]:
                 row.setdefault("achieved_recorded", row["achieved"])
                 row["achieved"] = new
@@ -135,7 +150,10 @@ def main():
         prep = prepare(ctx)
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()
-        row = one(mm, spec, tech, ctx)
+        try:
+            row = one(mm, spec, tech, ctx)
+        finally:                                     # also after an error: never leave a mechanism on
+            mm.revert_all()
         row.update(rep=k, prepare=prep, t=time.time(), harness_version=HARNESS_VERSION, **(extra or {}))
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
@@ -153,7 +171,7 @@ def main():
         for j, r in enumerate(list(res["rows"])):
             if r.get("superseded") or r.get("remeasure_of") is not None:
                 continue
-            prep_bad = (r.get("prepare") or {}).get("hb") is False
+            prep_bad = (r.get("prepare") or {}).get("hb") is False or (r.get("prepare") or {}).get("ok") is False
             bad = r.get("status") == "env_error" or prep_bad or (r["mech"] == "none" and r.get("status") != "ok")
             if not bad:
                 continue

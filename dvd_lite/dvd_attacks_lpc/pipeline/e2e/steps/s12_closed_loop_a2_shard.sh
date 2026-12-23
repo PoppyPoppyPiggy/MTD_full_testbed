@@ -45,7 +45,7 @@ preflight() {
   docker exec ${SP}ground-control-station-lite wpa_cli -i wlan2 status 2>/dev/null | grep -q wpa_state=COMPLETED \
     || { echo "GCS not associated"; return 1; }
   # the C2 Wi-Fi carries traffic GCS -> CC. Between runs the vehicle stack is down (mavlink-router starts with
-  # stage1), so the heartbeat itself is checked inside every run by prepare(); a run without it writes no meta.json
+  # stage1), so the heartbeat itself is checked inside every run by prepare(); a run without it gets valid_run = false
   docker exec ${SP}ground-control-station-lite ping -c 3 -W 2 -I wlan2 192.168.13.1 > /dev/null 2>&1 \
     || { echo "GCS cannot reach the CC over Wi-Fi"; return 1; }
 }
@@ -69,6 +69,7 @@ cl() {
     size_watch "$pat" & local SW=$!
     TIFS_HOP_SCHEDULE=1 TIFS_EXTRA_ALLOW=$WIFI_ATT nice -n 5 $GPY mtd/closed_loop.py --scenario $SC --context flight \
       --policy $POL --cti hier --cti-dir $R/cti_live_pooled --wifi-attacker-ip $WIFI_ATT --attacker-full-scan \
+      --policy-report $RD/multi_mtd_ppo_report.json \
       --attacker-profile $PROF --retries 2 --rep $REP --seed $REP "$@"
     rc=$?; why=""
     kill $SW 2>/dev/null; wait $SW 2>/dev/null
