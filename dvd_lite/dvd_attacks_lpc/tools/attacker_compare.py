@@ -150,9 +150,11 @@ def main():
         h = 60.0 if a.h == "auto" else float(a.h)
         h_src = {"source": "assumed, not yet measured" if a.h == "auto" else "given", "value_s": h}
     pred = pd.read_csv(a.pred)
-    S, base = load_effect(a.effect)
-    U, gap, _ = load_resources(a.resources)
     ppo_rep = json.loads((Path(a.ppo_dir) / "multi_mtd_ppo_report.json").read_text())
+    # same reading of the measurements as in the policy's training; reports before 2026-12-23 do not record it
+    old = (ppo_rep.get("attacker_model") or {}).get("registered_inputs", True)
+    S, base = load_effect(a.effect, registered=old)
+    U, gap, _ = load_resources(a.resources, registered=old)
 
     envs = {p: ProfileEnv(pred, S, base, U, gap, profile=p if p != "A3" else "A2", rediscover_s=h,
                           retries=a.retries, attack_budget_s=a.attack_budget_s, counter=counter)

@@ -55,8 +55,8 @@ def _patch_effect():
     import multi_mtd_ppo as mm
     orig = mm.load_effect
 
-    def load_effect(path):
-        S, base = orig(path)
+    def load_effect(path, **kw):
+        S, base = orig(path, **kw)
         if CELL_OVERRIDE:
             S = dict(S)
             S.update(CELL_OVERRIDE)
@@ -94,7 +94,7 @@ def main():
     if "--cell" in sys.argv:
         orig = _patch_effect()
         cells, counts = measured_cells(sys.argv[sys.argv.index("--cell") + 1])
-        S0, _ = orig(root / "results/mtd_wifi_path/effect_for_ppo.json")
+        S0, _ = orig(root / "results/mtd_wifi_path/effect_for_ppo.json", registered=True)
         cell_info = {"source": sys.argv[sys.argv.index("--cell") + 1], "measured": counts,
                      "replaced": {"|".join(map(str, k)): {"old": S0.get(k), "old_fallback_level_1": S0.get((k[0], 1.0, k[2])),
                                                            "new": round(v, 4)} for k, v in cells.items()}}

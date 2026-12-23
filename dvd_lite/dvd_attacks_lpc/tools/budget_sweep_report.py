@@ -73,7 +73,7 @@ def sim_rows(sweep):
 
 def cost_model():
     import multi_mtd_ppo as P
-    U, _, _ = P.load_resources(COSTS)
+    U, _, _ = P.load_resources(COSTS, registered=True)       # the costs these policies were trained with
     scale = np.maximum(np.maximum(U["flight"][:, -1].sum(0), U["ground"][:, -1].sum(0)), 1e-9)
     return U["flight"], scale
 
