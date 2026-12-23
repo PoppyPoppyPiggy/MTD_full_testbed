@@ -3,13 +3,10 @@
 # recon kind.  Waits for the §17 run (pid in $1, optional).  hwsim shared lock, disk guard, checks, retention.  (root)
 source "$(dirname "$0")/../env.sh"
 set -uo pipefail
-WAIT_PID=${1:-}
-if [ -n "$WAIT_PID" ]; then
-  while kill -0 "$WAIT_PID" 2>/dev/null; do sleep 30; done
-  echo "$(date +%T) run $WAIT_PID ended"
-fi
 OUT=$R/recon_variants
 mkdir -p $OUT
+# one testbed user at a time (2026-12-23: two of my runs overlapped on stack 0 once)
+exec 9>/run/lock/tifs_testbed0.lock; flock -n 9 || { echo "$(date +%T) stack 0 busy (tifs_testbed0.lock): not started"; exit 1; }
 source "$L/infra_stacks/hwsim_lock.sh"; hwsim_lock_shared s16
 source "$L/infra_stacks/run_guard.sh"; disk_guard s16 || exit 1
 check() {
