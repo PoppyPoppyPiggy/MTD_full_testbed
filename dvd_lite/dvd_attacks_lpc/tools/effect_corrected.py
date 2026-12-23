@@ -115,6 +115,17 @@ def build(old, measured, eval_context="flight"):
             keep_groups[t] = {pref[0]}
             mismatch += [{"tech": t, "harness": g[0], "context": g[1], "baseline": round(bases[g], 4),
                           "kept_baseline": round(bases[pref[0]], 4)} for g in gs if g != pref[0]]
+    # a technique that never succeeded without MTD in any valid group (measured rate 0, n > 0) has no stop to
+    # estimate, but its rate is a measurement: keep its no-MTD rows so the loader reads base 0 (the replay then
+    # never lets it succeed), instead of dropping them and leaving the rate unknown.  (§17 L1/L2: link_flood 0/27)
+    zero_rate = []
+    for t in sorted({k[0] for k in base} - set(keep_groups)):
+        gs = {(h, ctx) for (tt, h, ctx) in base if tt == t}
+        if all(sum(base[(t, *g)]) == 0 for g in gs):
+            valid_gs = {g for g in gs if g[0] == "flight_cell_v2"} or gs
+            keep_groups[t] = valid_gs
+            zero_rate.append({"tech": t, "groups": sorted(map(list, valid_gs)),
+                              "n": sum(len(base[(t, *g)]) for g in valid_gs)})
     ok_cells = {(c["mech"], c["level"], c["tech"], c["harness"], c["context"]) for c in cells}
     for r in rows:
         t = r["tech"]
@@ -127,7 +138,8 @@ def build(old, measured, eval_context="flight"):
            "corrected": {"registered": "EVAL_CRITERIA §17 (2026-12-23)", "eval_context": eval_context,
                          "replaced_cells": sorted(map(list, re_cells)),
                          "old_rows_invalid": len(old_bad), "rows_dropped": len(gone), "rows_added": len(new),
-                         "missing_cells": missing, "dropped_baseline_mismatch": mismatch}}
+                         "missing_cells": missing, "dropped_baseline_mismatch": mismatch,
+                         "zero_rate_techniques": zero_rate}}
     return res, gone
 
 

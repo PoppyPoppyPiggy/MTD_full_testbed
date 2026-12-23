@@ -112,6 +112,9 @@ def test_corrected_effect_missing_baseline_is_missing_not_zero():
     assert res["cells"] == []                                              # fault c
     assert res["corrected"]["missing_cells"][0]["mech"] == "rate_limit"
     assert not any(r["mech"].startswith("rate_limit") for r in res["rows"])
+    # the measured no-MTD rate 0 itself is kept, so the loader reads base 0 and not "unknown"
+    assert [r["achieved"] for r in res["rows"] if r["mech"] == "none" and r["tech"] == "link_flood"] == [False]
+    assert res["corrected"]["zero_rate_techniques"][0]["tech"] == "link_flood"
 
 
 def test_open_outage_counts_to_monitor_end():

@@ -652,3 +652,22 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - battery_spoof는 이제 GCS에서 본 위조 배터리 프레임(forged_at_gcs)이 있어야 유효다. §17b에는 battery_spoof 칸이 없다.
 - 시드 1400, 같은 잠금·점검·정리 단계를 쓴다. 스택 0 대기열(§16)이 끝난 뒤 실행한다.
 - 끝나면 effect_for_ppo_v2.json을 이 행까지 넣어 다시 만든다. 그 뒤 §20 학습을 시작한다.
+
+
+## §17c §20 빈 칸 점검이 남긴 칸 (2026-12-23 KST 등록, 측정 전)
+
+- PR 4 head 35f553f5의 학습 코드는 고를 수 있는 (메커니즘@강도, 기법) 칸에 측정값이 없으면 학습을 거부한다(`--missing-effect refuse`, 기본값).
+  - 무MTD 성공률이 0인 기법은 건너뛴다.
+- 수정한 v2(§17 행 포함, link_flood 무MTD 0/6 보존)로 건식 점검을 하면 빈 칸이 42개다.
+  - **web_port_hop × 모든 기법 9개 × 강도 3 = 27칸.** 예전 행렬에서도 측정된 적이 없다. 그래서 예전 학습은 이 칸을 효과 0으로 읽었다.
+  - mav_port_hop · rate_limit × flight_termination: 6칸, §17b T1b가 잰다.
+  - wifi_chan_hop × waypoint_inject: 3칸, §17b W2b가 잰다.
+  - wifi_chan_hop · wifi_psk_rot × flight_termination(지상): 6칸.
+- **H1 (비행)**: web_port_hop@1.0을 아래 기법에 각 3회 잰다.
+  - recon_scan, mavlink_fingerprint, cc_bruteforce, param_extract, mission_extract, mode_inject, battery_spoof: 같은 harness의 무MTD 기준선도 함께 잰다.
+  - waypoint_inject, flight_termination: 기준선은 §17 W1·T1의 것을 쓴다.
+- **G1 (지상)**: flight_termination을 none / wifi_chan_hop@1.0 / wifi_psk_rot@1.0 조건에서 각 3회 잰다.
+- 강도 0.5·0.75 칸은 로더 규칙대로 1.0 측정값을 쓴다.
+- 시드 1500. 행은 모두 57개다. §17b가 끝난 뒤 같은 잠금·점검으로 돌린다.
+- 끝나면 v2를 다시 만들고 건식 점검을 한다. 빈 칸이 0일 때만 §20 학습을 시작한다.
+- 빈 칸이 남으면 `--missing-effect zero`나 새 `--exclude`를 쓰지 않는다. 먼저 보고한다.
