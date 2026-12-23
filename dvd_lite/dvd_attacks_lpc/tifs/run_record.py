@@ -1,8 +1,9 @@
-"""Reading a run's meta.json: when the attack really started, and every interval in which the attacker was active.
+"""Reading a run's meta.json: when the attack really started, every interval in which the attacker was active, and
+whether the run can be used at all.
 
 An A2 step record keeps the LAST attempt in t_start / t_end; earlier attempts and re-discovery scans are in
 step["a2"].  Taking steps[0]["t_start"] as the attack start therefore counted the failed first attempts of a retried
-first step as benign time.  Every reader goes through the two functions below.
+first step as benign time.  Every reader goes through the functions below.
 """
 from __future__ import annotations
 
@@ -33,3 +34,21 @@ def attack_intervals(steps: List[Dict]) -> List[Tuple[str, float, float, int]]:
                 for d in a2.get("decisions") or [] if d.get("rediscover")]
         out.append((s["technique"], s["t_start"], s["t_end"], s["i"]))
     return sorted(out, key=lambda x: x[1])
+
+
+def invalid_reasons(meta: Dict) -> List[str]:
+    """why a closed-loop run says nothing about the defence (empty = valid).  A step that could not be run or scored leaves the
+    vehicle unchanged, which would otherwise read as a successful defence."""
+    why = []
+    if not meta.get("objective_complete_run"):
+        why.append("not every step was run")
+    why += [k for k in ("error", "attacker_error") if k in meta]
+    if meta.get("attacker_alive_at_end"):
+        why.append("attacker still running at the end")
+    if (meta.get("prepare") or {}).get("ok", True) is False:      # 2026-12-23: stages ok, heartbeat; flight = AUTO
+        why.append("vehicle preparation failed")
+    why += [f"step {s['i']} {s['technique']}: env_error" for s in meta.get("steps") or []
+            if s.get("status") == "env_error"]
+    if any(e.get("ended_early") for e in meta.get("capture_events") or []):
+        why.append("live capture ended early")
+    return why

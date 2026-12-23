@@ -13,7 +13,7 @@ battery_spoof was scored "failed" for every run (its tool writes only "msgs").
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional
+from typing import Dict, Optional
 
 from ..config import CC_IP, CC_WIFI_IP, NET3
 

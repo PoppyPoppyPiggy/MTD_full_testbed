@@ -14,13 +14,13 @@ import subprocess
 import time
 from typing import Dict, List, Optional
 
-from .attacks.success import STATE_VISIBLE, HarnessError, achieved  # noqa: F401  (STATE_VISIBLE re-exported)
+from .attacks.success import HarnessError, achieved
 from .config import CC_IP, CC_WIFI_IP, HARNESS_V3, MAV_PORT, NET3, WEB_PORT
 from .probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
-from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, sh, state_changed  # noqa
-from .testbed import ATTACKER_PORT_RULE, unknown_mav_port  # noqa: E402
+from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, state_changed
+from .testbed import ATTACKER_PORT_RULE, unknown_mav_port
 
 
 def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = False) -> bool:

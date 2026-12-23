@@ -17,6 +17,8 @@ usage: flow40_eval_v2.py [--seeds 3] [--models tcn_hier,gru_hier,transformer_hie
        flow40_eval_v2.py --report
 """
 import argparse
+import hashlib
+import inspect
 import json
 import pickle
 import sys
@@ -34,7 +36,6 @@ import augment_flows  # noqa: E402
 import flow39_models as fm  # noqa: E402
 import flow40_diag_alt as AL  # noqa: E402
 from flow39_data import Scaler, load, make_aug, sequences  # noqa: E402
-from tifs.flow_graph import FLOW_IDS  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
 
 OUT = Path("/home/user/tifs/results/flow40_eval_v2")
@@ -71,11 +72,29 @@ def run_feature(kind, tr_df, cal_df, te_df, base, seed, cal_seqs, te_seqs):
     return [pv[s["run_id"]] for s in cal_seqs], [pt[s["run_id"]] for s in te_seqs]
 
 
+def data_key(windows):
+    """identifies what a stored result was computed from: the windows file and the code that trains on it"""
+    h = hashlib.sha256(Path(windows).read_bytes())
+    h.update(inspect.getsource(train_all).encode())
+    for f in ("augment_flows.py", "flow39_data.py", "flow39_models.py", "flow40_diag_alt.py"):
+        h.update((Path(__file__).parent / f).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def check_key(fp, key):
+    if pickle.loads(fp.read_bytes()).get("data_key") != key:
+        raise SystemExit(f"{fp} comes from other data or code (or from before results recorded it); use a new --out or "
+                         "move the raw folder away: reusing it would mix two experiments")
+
+
 def train_all(a):
     raw = OUT / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (OUT / "provenance.json").write_text(json.dumps(provenance(args=vars(a)), indent=1))
     log = open(OUT / "run.log", "a")
+    key = data_key(a.windows)
+    for fp in sorted(raw.glob("f*_s*_*.pkl")):
+        check_key(fp, key)
     D = load(a.windows)
     S, R, base = D["singles"], D["real"], D["base"]
     augment_flows.MIN_SEG = 1
@@ -121,7 +140,7 @@ def train_all(a):
                             [o["pos"][s["pos"] >= 0].argmax(1) == s["pos"][s["pos"] >= 0] for o, s in zip(ot, te)])))
                     del m
                     torch.cuda.empty_cache()
-                fp.write_bytes(pickle.dumps({"fold": f, "seed": seed, "model": name, "cal": res_c, "test": res_t,
+                fp.write_bytes(pickle.dumps({"data_key": key, "fold": f, "seed": seed, "model": name, "cal": res_c, "test": res_t,
                                              "n_train_measured": Rtrain.run_id.nunique(), "n_es": len(es),
                                              "n_cal": len(cal), **extra}))
                 msg = f"fold {f} seed {seed} {name:16s} {extra} ({time.time() - t0:.0f} s)"

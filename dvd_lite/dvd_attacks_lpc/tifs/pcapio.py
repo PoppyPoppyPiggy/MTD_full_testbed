@@ -46,6 +46,8 @@ def reader(p):
     try:
         rd = PcapReader(proc.stdout)
         yield rd
+        if not proc.stdout.read(1) and proc.wait() != 0:      # read to the end, but zstd stopped early: damaged file
+            raise OSError(f"{q}: zstd -d failed with code {proc.returncode}; the packets read are incomplete")
     finally:
         try:
             proc.stdout.close()

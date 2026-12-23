@@ -10,7 +10,7 @@ Marking rules shared by every figure (docs/FIGURE_RULES.md).
 """
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 

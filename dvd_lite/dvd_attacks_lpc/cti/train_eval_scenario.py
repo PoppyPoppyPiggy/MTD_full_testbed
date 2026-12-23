@@ -208,6 +208,7 @@ def main():
     rep = {"n_single_runs": int(S["run_id"].nunique()), "n_real_scenario_runs": int(C["run_id"].nunique()),
            "n_aug_flows": int(A["run_id"].nunique()),
            "real_runs_per_scenario": C.groupby("run_id")["scenario"].last().value_counts().to_dict(),
+           "scenarios_without_augmented_flow": sorted(set(SCENARIOS) - set(A["scenario"])),    # augment_flows.MIN_SEG
            "scenarios": {k: v["steps"] for k, v in SCENARIOS.items()}}
     m = fit(pd.concat([S, A]), base)
     p1 = predict(m, C, base)
@@ -218,6 +219,8 @@ def main():
         m = fit(pd.concat([S, A, C.iloc[itr]]), base)
         preds.append(predict(m, C.iloc[ite], base))
     p3 = pd.concat(preds)
+    prob = [c for c in p3 if c.startswith(("pt_", "ps_", "pn_"))]
+    p3[prob] = p3[prob].fillna(0.0)                 # class absent from a fold's training data: probability 0
     rep["P3_aug_plus_real_cv"] = metrics(p3)
     p3.to_csv(out / "P3_predictions.csv", index=False)
     # deployable model for the closed loop: trained on everything measured

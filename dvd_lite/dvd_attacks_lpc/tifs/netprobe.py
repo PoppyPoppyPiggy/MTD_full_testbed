@@ -21,6 +21,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from .config import CODE, GCS
+from .run_record import attack_start
 
 PROBE_PORTS = {47101, 47102}
 PROBE_SYS = 245
@@ -78,7 +79,7 @@ def quantiles(x, prefix) -> Dict:
 def phase_windows(meta: Dict) -> Dict[str, list]:
     """phase -> list of (t_a, t_b) intervals"""
     t0, t1 = meta.get("t_capture_start"), meta.get("t_capture_end")
-    ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
+    ta, tb = attack_start(meta), meta.get("t_attack_end")
     ph = {"all": [(t0, t1)]}
     if ta and tb:
         ph.update(pre=[(t0, ta)], attack=[(ta, tb)], post=[(tb, t1)])
@@ -110,16 +111,24 @@ def probe_summary(recs: List[Dict], meta: Dict) -> Dict:
     return out
 
 
+def _raised(before: Dict, now: Dict) -> bool:
+    """did this MTD step switch on a mechanism or raise its level?"""
+    old, new = before.get("applied") or {}, now.get("applied") or {}
+    return any(lv > old.get(m, 0.0) for m, lv in new.items())
+
+
 def defence_loop_latency(meta: Dict) -> Optional[Dict]:
     """closed-loop runs: time from the first CTI decision that names an attack technique (after the attack
-    started) to the end of the first MTD step that applied a mechanism, and the per-decision processing time"""
+    started) to the end of the first MTD step from then on that switched a mechanism on or raised its level, and the
+    per-decision processing time.  A mechanism that was already on did not react to the detection, so it does not
+    count (None when nothing changed)."""
     log = meta.get("mtd_log") or []
     if not log:
         return None
     t0 = meta["t_capture_start"]
-    ta = (meta.get("t_attack_start") or t0) - t0
+    ta = (attack_start(meta) or t0) - t0
     det = next((e for e in log if e["t_rel"] >= ta and (e.get("cti") or {}).get("technique", "benign") != "benign"), None)
-    act = next((e for e in log if det and e["t_rel"] >= det["t_rel"] and e.get("applied")), None)
+    act = next((e for before, e in zip([{}, *log], log) if det and e["t_rel"] >= det["t_rel"] and _raised(before, e)), None)
     proc = [e.get("infer_ms", 0) + e.get("mtd_step_ms", 0) for e in log]
     return {"attack_to_detection_s": None if det is None else round(det["t_rel"] - ta, 2),
             "detection_to_mtd_s": None if act is None else round(act["t_rel"] - det["t_rel"] + act.get("mtd_step_ms", 0) / 1000, 3),

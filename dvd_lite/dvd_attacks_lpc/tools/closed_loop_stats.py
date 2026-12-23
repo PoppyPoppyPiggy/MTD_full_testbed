@@ -3,7 +3,8 @@
 Significance tests of the closed-loop runs (mtd/closed_loop.py) once every policy has >= 5 repetitions.
 
 Block = (scenario, repetition): the same scenario and attack seed under every policy, so the policies are compared
-paired within blocks.
+paired within blocks.  Runs of different conditions (attacker profile, context, Wi-Fi or wired attacker) are never
+mixed: if the folder holds more than one, --condition picks one.
   objective reached   per policy: rate with Wilson 95 % CI; all policies: Cochran's Q; pairs: exact McNemar
   R_norm, q_min,      per policy: mean with t 95 % CI; all policies: Friedman; pairs: Wilcoxon signed-rank
   loss_area
@@ -28,6 +29,7 @@ from scipy import stats
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs.ci import wilson  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR, RESULTS  # noqa: E402
+from tifs.run_record import invalid_reasons  # noqa: E402
 
 METRICS = ("R_norm", "q_min", "loss_area")
 
@@ -77,7 +79,9 @@ def load(runs_dir, metrics_csv, since=None):
             continue
         rep = int(re.search(r"_r(\d+)$", mf.parent.name).group(1)) if re.search(r"_r(\d+)$", mf.parent.name) else 0
         rows.append({"run_id": m["run_id"], "scenario": m["scenario"], "policy": m["policy"], "rep": rep,
-                     "valid": bool(m.get("valid_run", True)), "reached": bool(m.get("objective_reached")),
+                     "valid": bool(m.get("valid_run")) and not invalid_reasons(m),
+                     "condition": "/".join([m.get("attacker_profile") or "A1", str(m.get("context")),
+                                            "wifi" if m.get("wifi_attacker") else "wired"]), "reached": bool(m.get("objective_reached")),
                      "n_actions": len(m.get("mtd_actions") or [])})
     df = pd.DataFrame(rows)
     if Path(metrics_csv).exists() and not df.empty:
@@ -91,19 +95,24 @@ def main():
     ap.add_argument("--runs", default=str(CLOSED_LOOP_DIR))
     ap.add_argument("--metrics", default=str(RESULTS / "analysis" / "resilience_metrics.csv"))
     ap.add_argument("--since", default="20261216", help="run-id prefix: only runs of this campaign or later")
+    ap.add_argument("--condition", default="", help="attacker profile/context/link, e.g. A1/flight/wired")
     ap.add_argument("--out", default=str(RESULTS / "closed_loop_stats.json"))
     x = ap.parse_args()
     df = load(x.runs, x.metrics, x.since)
     if df.empty:
         print("no closed-loop runs"); return
-    # one run per (scenario, policy, rep): the latest if repeated
-    df = df.sort_values("run_id").drop_duplicates(["scenario", "policy", "rep"], keep="last")
+    conds = sorted(df.condition.unique())
+    if x.condition:
+        df = df[df.condition == x.condition]
+    if df.empty or df.condition.nunique() > 1:
+        raise SystemExit(f"choose one condition with --condition: {', '.join(conds)}")
     excluded = df[~df.valid].run_id.tolist()
-    v = df[df.valid]
+    # one run per (scenario, policy, rep): the latest VALID one (an invalid repeat does not replace a valid run)
+    v = df[df.valid].sort_values("run_id").drop_duplicates(["scenario", "policy", "rep"], keep="last")
     pols = sorted(v.policy.unique())
     blocks = v.pivot_table(index=["scenario", "rep"], columns="policy", values="reached", aggfunc="first")
     complete = blocks.dropna().index
-    res = {"policies": pols, "n_blocks_complete": int(len(complete)), "excluded_invalid": excluded,
+    res = {"condition": df.condition.iloc[0], "policies": pols, "n_blocks_complete": int(len(complete)), "excluded_invalid": excluded,
            "reps_per_policy": v.groupby("policy").size().to_dict(), "per_policy": {}, "omnibus": {}, "pairwise": {}}
     for p in pols:
         g = v[v.policy == p]

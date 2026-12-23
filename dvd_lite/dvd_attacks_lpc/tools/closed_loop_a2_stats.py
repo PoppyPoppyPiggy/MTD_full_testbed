@@ -6,6 +6,9 @@ threshold arm ran); Holm over the two.  Also: per-arm reached k/n with Wilson 95
 block-bootstrap 95 % CI, per-flow table, A2 retry counts, run time, achieved power (tools/mcnemar_power.py with the
 registered psi/delta), and agreement with the simulator's fold-0 A2 prediction (binomial 95 % interval of k).
 
+A run is valid if it was recorded as valid and tifs/run_record.py invalid_reasons finds nothing (EVAL_CRITERIA §18: this
+also leaves out runs whose vehicle preparation failed, which the runs of 2026-12-18/19 did not check).
+
 usage: closed_loop_a2_stats.py RUN_ROOT OUT_PREFIX"""
 import json
 import re
@@ -16,7 +19,9 @@ import numpy as np
 from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
 from mcnemar_power import exact_power  # noqa: E402
+from tifs.run_record import invalid_reasons  # noqa: E402
 
 ROOT, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 ARM = {"ppo": "CTI+PPO", "static_all": "best static", "threshold": "threshold"}
@@ -45,12 +50,14 @@ for m in sorted((ROOT / "data" / "mtd_closed_loop").glob("*_wifi_A2_r[34][0-9][0
     rep = int(re.search(r"_r(\d+)$", j["run_id"]).group(1))
     if rep <= 300:
         continue
-    rows.append({"flow": j["scenario"], "seed": rep, "arm": j["policy"], "valid": bool(j.get("valid_run")),
+    why = invalid_reasons(j) + ([] if j.get("valid_run") else ["recorded as invalid"])
+    span = [j.get("t_capture_start"), j.get("t_capture_end")]
+    rows.append({"flow": j["scenario"], "seed": rep, "arm": j["policy"], "valid": not why, "invalid_reasons": why,
                  "reached": bool(j.get("objective_reached")),
-                 "attempts": sum((s.get("a2") or {}).get("n_attempts", 1) for s in j["steps"]),
+                 "attempts": sum((s.get("a2") or {}).get("n_attempts", 1) for s in j.get("steps") or []),
                  "rescans": sum(d["reason"] == "retry:rediscover_moved_target"
-                                for s in j["steps"] for d in (s.get("a2") or {}).get("decisions", [])),
-                 "dur_s": round(j["t_capture_end"] - j["t_capture_start"], 1),
+                                for s in j.get("steps") or [] for d in (s.get("a2") or {}).get("decisions", [])),
+                 "dur_s": round(span[1] - span[0], 1) if None not in span else None,
                  "mtd_actions": len(j.get("mtd_actions", []))})
 valid = [r for r in rows if r["valid"]]
 B = {}

@@ -38,7 +38,7 @@ from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, 
 from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
 from tifs.config import ATTACKER, STACK  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
-from tifs.run_record import attack_start  # noqa: E402
+from tifs.run_record import attack_start, invalid_reasons  # noqa: E402
 from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
@@ -169,24 +169,6 @@ def run(a):
             setup["meta"].update(error=repr(e), valid_run=False, objective_reached=False)
             (setup["rdir"] / "meta.json").write_text(json.dumps(setup["meta"], indent=1, default=str))
         raise
-
-
-def invalid_reasons(meta) -> list:
-    """Why a run says nothing about the defence (empty = valid).  A step that could not be run or scored leaves the
-    vehicle unchanged, which would otherwise read as a successful defence."""
-    why = []
-    if not meta.get("objective_complete_run"):
-        why.append("not every step was run")
-    why += [k for k in ("error", "attacker_error") if k in meta]
-    if meta.get("attacker_alive_at_end"):
-        why.append("attacker still running at the end")
-    if (meta.get("prepare") or {}).get("ok", True) is False:      # 2026-12-23: stages ok, heartbeat; flight = AUTO
-        why.append("vehicle preparation failed")
-    why += [f"step {s['i']} {s['technique']}: env_error" for s in meta.get("steps") or []
-            if s.get("status") == "env_error"]
-    if any(e.get("ended_early") for e in meta.get("capture_events") or []):
-        why.append("live capture ended early")
-    return why
 
 
 def _run(a, setup):
