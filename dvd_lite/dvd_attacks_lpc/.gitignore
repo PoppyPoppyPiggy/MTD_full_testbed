@@ -1,2 +1,2 @@
-ml/processed_data/*.csv
-ml/processed_data/features_*.csv
+archive/ml/processed_data/*.csv
+archive/ml/processed_data/features_*.csv

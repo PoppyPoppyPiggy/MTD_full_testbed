@@ -1,6 +1,6 @@
 """Re-discovery time h with the fixed recon (recon_v2).
 
-h (tifs/attacker/profiles.rediscover_from_runs) pools the elapsed times of the recon_scan and mavlink_fingerprint
+h_v1 as used until 2026-12-23 (since then rediscover_from_runs uses recon_scan only) pooled the elapsed times of the recon_scan and mavlink_fingerprint
 steps of the 39 x 3 collection, which ran recon_v1. Only recon changed, so:
   h_v1          as used so far (collection, recon_v1)
   h_v2_direct   collection mavlink_fingerprint samples + recon_v2 samples measured now

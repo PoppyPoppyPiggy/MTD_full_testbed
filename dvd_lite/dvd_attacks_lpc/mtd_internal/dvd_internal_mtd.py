@@ -2,7 +2,7 @@
 """
 Internal-asset MTD actuators for the DVD-lite testbed (run on the WSL host as root).
 
-The existing controller (mtd/iptables_mtd_controller.py) only moves network identifiers (VIP shuffle,
+The earlier controller (archive/mtd/iptables_mtd_controller.py) only moves network identifiers (VIP shuffle,
 port hop, decoy IPs, blacklist).  These actuators move assets *inside* the drone system, following the
 what/when/how mapping in docs/LIT_MTD_WHAT_WHEN_HOW_AND_UAV_CTI.md (section 7):
 
