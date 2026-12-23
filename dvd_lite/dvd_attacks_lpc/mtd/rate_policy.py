@@ -582,4 +582,9 @@ def best_myopic(env, budgets, stat_lv, reps=4, mus=None, fine=True):
                     a, x1 = x1, x2; x2 = a + gr * (b - a)
             for x_ in (x1, x2):
                 offer(math.exp(x_))
+    # every price tried, for diagnosis (report: baselines.myopic_rate_f*.mu_trace)
+    env._myopic_trace = [{"mu": float(mu), "feasible": bool(ev["feasible_all"]), "R": float(ev["R"]),
+                          "breach": float(ev["breach"]), "resource_use": ev["resource_use"],
+                          "mean_intensity": ev.get("mean_intensity")}
+                         for mu, (_, ev) in sorted(memo.items())]
     return best[1], best[2]

@@ -1551,7 +1551,8 @@ def main():
                 "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
             mu_my, _ = rp.best_myopic(env, B, lv_s, fine=fine)
             rep["baselines"][f"myopic_rate_f{frac}"] = {
-                "mu": mu_my, "search": x.const_rate_search, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
+                "mu": mu_my, "search": x.const_rate_search, "mu_trace": getattr(env, "_myopic_trace", None),
+                "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
                                              if mu_my is not None else None)}
         res, nets = [], []
         seed_list = [int(v) for v in x.seed_list.split(",")] if x.seed_list else range(x.seeds)
