@@ -157,3 +157,19 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
 - 23 Dec 14:15 KST WSL disk resized 1 TB -> 2 TB (owner request; `wsl --manage Ubuntu --resize 2TB` from a detached Windows script, Desktop\tifs_view\resize_wsl.ps1/.log; e2fsck clean; / now 2.0T, 1.1 TB free). TIFS stack 0 restarted and its Wi-Fi recreated (~/tifs/after_resize.sh: radios over netlink, GCS associated in 5 s, GCS->CC ping 3/3). Other projects' containers and processes were not restarted (list in ~/tifs/before_resize_running.txt).
 - 23 Dec 14:20 KST EXPLORATORY (registered results unchanged): resumed the simulator-fidelity work of PR 2 (branch claude/project-thread-uxtnoi merged here; tests 19/19). Replay only, no training, no testbed run (tools/sim_fidelity_checks.py, results/sim_fidelity/). Fit: q_misid 328/583 = 0.563, p_web_relearn 1/86 = 0.012 (cc_bruteforce never re-scanned, so the per-scan denominator is the 86 pre-step scans). Flight, last-step rule: testbed PPO 0.785 / static 0.777; registered simulator 0.815 / 1.000; corrected simulator 0.567 / 0.733 (in-sample). Leave-one-flow-out inside the observed Wilson interval: static 5/6, PPO 3/6. Sensitivity q in {0, 0.522, 0.563, 0.602}: PPO - static = -0.185 / -0.172 / -0.167 / -0.156, so the simulator keeps ranking PPO above static where the testbed shows a tie. Most of the residual is SC1: the corrected simulator stops all 100 PPO waypoint_inject steps, 68 of them through the rate_limit x waypoint_inject effect-matrix cell, which was measured twice, at level 1.0, on the ground harness; on the testbed PPO had rate_limit 0.5 on during waypoint_inject in 19 of 22 SC1 runs and the step succeeded in 14 of them. Not refitted (same data); a flight-condition re-measurement of that cell is a testbed run and needs approval. docs/SIM_FIDELITY_FIXES.md §7.
 - 23 Dec 14:35 KST data retention (docs/DATA_RETENTION.md, tools/data_retention.py; last step of the s12 runner and of 00_run_all). Applied once: smoke run e2e_smoke_20261217 data/ and results/ (its _superseded_* folder, report, logs and steps kept) and 14 ~/tifs/scratch_* directories, 0.31 GB in all, every path with bytes and sha256 in results/retention/retention_20261223T143538.tsv; no candidate was referenced by a report. Kept and only listed: 1,188 non-selected seed checkpoints (0.81 GB; attacker_compare.py and seed-level replays reload every seed and PPO bit-for-bit reproducibility is unchecked) and 141 identical copies across run records (0.24 GB). Free space 1.1 TB.
+
+## 2026-12-23 저녁: §16, §17b, §17c 측정과 §20 학습 전 빈 칸 점검
+- §16(18:18 끝): a 16회, b 12회, 모두 유효.
+  - 지문 정찰(전체 스캔)은 실제 MAVLink 포트를 8/10 맞혔고, 포트 번호 규칙은 4/10이었다.
+  - 수동 청취는 CTI가 탐지하지 못했다(0/3).
+- §17b(18:41 끝)
+  - flight_termination: mav_port_hop 0/3(차단), rate_limit 3/3, none 3/3.
+  - 지상 W2b: 임무를 다시 써 넣은 6/6이 모두 유효였다. wifi_chan_hop 3/3 성공.
+- §17c(20:19 끝, 57행, 무효 0)
+  - web_port_hop은 cc_bruteforce만 막았다(0/3). 다른 8개 기법은 3/3이었다.
+  - 지상 flight_termination은 MTD 없이도 0/3이었다(무장 해제 상태).
+- effect_corrected는 이제 측정된 무MTD 성공률 0을 보존한다. 예전에는 행을 버려서 "모름"이 되었다.
+- 35f553f5 건식 점검의 빈 칸: 66 → 42 → 6.
+  - 남은 6칸은 wifi_chan_hop / wifi_psk_rot × flight_termination(지상)이다.
+  - 원인은 로더가 기준선을 맥락별로 나누지 않는 것이다.
+  - 처리 방식을 coordinator에게 물었고, 답이 오기 전까지 학습을 시작하지 않는다.
