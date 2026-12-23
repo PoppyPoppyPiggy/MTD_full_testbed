@@ -681,3 +681,14 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - §17 W2는 무효라 넣지 않았다.
 - effect_corrected는 측정된 무MTD 성공률 0을 보존한다. 대상은 link_flood의 비행·지상(0/6)과 flight_termination의 지상(0/3)이다.
 - 건식 점검 결과 빈 칸은 **0**이다. 기록: results/mtd_wifi_path/effect_for_ppo_v2_drycheck.txt.
+
+### §20 추가 3 (2026-12-23 21:2x KST, 학습 전)
+- 시드를 병렬로 돌리려고 얇은 래퍼를 넣었다. 커밋 8bf583b는 35be4155 위의 로컬 커밋이고, PR 4 브랜치에는 push하지 않았다.
+  - `--seed-list`: 지정한 시드만 학습하고, 망과 평가 결과를 저장한다.
+  - `--from-seed-dirs`: 저장된 시드를 학습 대신 불러온다. 시드 선택, 비교, 공격자 수준 평가는 코드 그대로다.
+- 동일성 시험(예산 0.5, 시드 2, iter 3): 순차 run과 "시드별 run + 병합"의 보고서 ppo 블록과 baselines 블록이 **완전히 같았다**.
+- 실행 방식
+  - (변형, 예산, 시드)마다 프로세스 하나다. 변형은 main, periodic, event, member이고, 4 × 2 × 10 = 80개다.
+  - 동시에 최대 16개를 nice 10, CPU로 돌린다.
+  - 그 뒤 변형마다 병합 run을 하나씩 돌린다(--budgets 0.25,0.5).
+- 보정 측정: 1.27 s/iter, 프로세스 고정 시간 약 10.5분, 시드 평가 약 1분이다.
