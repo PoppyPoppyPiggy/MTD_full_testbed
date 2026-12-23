@@ -117,6 +117,16 @@ def test_corrected_effect_missing_baseline_is_missing_not_zero():
     assert res["corrected"]["zero_rate_techniques"][0]["tech"] == "link_flood"
 
 
+def test_corrected_effect_keeps_zero_rate_of_one_context():
+    import effect_corrected as ec
+    new = [_new("none", "flight_termination", True, "flight"), _new("mav_port_hop@1.0", "flight_termination", False, "flight"),
+           _new("none", "flight_termination", False, "ground"), _new("wifi_psk_rot@1.0", "flight_termination", False, "ground")]
+    res, _ = ec.build({"rows": []}, [new], eval_context="flight")
+    none_ctx = sorted(r["context"] for r in res["rows"] if r["mech"] == "none")
+    assert none_ctx == ["flight", "ground"]                                # ground rate 0 kept for the loader
+    assert not any(r["mech"].startswith("wifi_psk_rot") for r in res["rows"])
+
+
 def test_open_outage_counts_to_monitor_end():
     from tifs.probes import max_gap_since
     # heartbeats every 1 s until t=105, flood from t=100, monitor ends at t=130: the open outage is 25 s

@@ -173,3 +173,14 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
   - 남은 6칸은 wifi_chan_hop / wifi_psk_rot × flight_termination(지상)이다.
   - 원인은 로더가 기준선을 맥락별로 나누지 않는 것이다.
   - 처리 방식을 coordinator에게 물었고, 답이 오기 전까지 학습을 시작하지 않는다.
+
+## 2026-12-23 23:3x: §20 이동률 PPO 재학습 결과 (결정 규칙 적용)
+- 코드: 8bf583b + 647cf3d (upstream PR 4 cc294bab와 같음). 시드 80개, 병합 4개. 결과 사본: docs/RATE_RETRAIN_RESULT_20261223.json.
+- **주 결과(main, 예산 0.5, 선택 시드 4): PPO는 두 비교군 모두를 이기지 못했다.**
+  - R: PPO 0.942, constant_rate 0.955(차이 −0.013, 95 % 군집 [−0.016, −0.011]), myopic_rate 0.946(차이 −0.004, [−0.013, +0.010], Holm p 0.48).
+  - 침해율: PPO 0.126, constant 0.116, myopic 0.134.
+  - 최적 고정 이동률은 ip_shuffle 0.05/s, 나머지 0이다. best_static(ip_shuffle 1.0)과 R·침해율이 똑같다.
+- 예산 0.25와 periodic도 PPO가 진다. event는 main과 숫자가 똑같다(아래 주의).
+- member_passive에서는 어떤 정책도 침해를 막지 못했다(0.941 = MTD 없음).
+- 주의 1: `--decision event` run이 main과 모든 값이 같다. 보고서에는 decision=event로 기록되어 있다. 원인을 아직 확인하지 않았다.
+- 주의 2: 첫 실행 스크립트의 rc 표시 오류와 member 입력 형식 이탈은 §20 추가 4에 적었다.

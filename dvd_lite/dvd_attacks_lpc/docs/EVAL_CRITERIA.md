@@ -671,3 +671,54 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 시드 1500. 행은 모두 57개다. §17b가 끝난 뒤 같은 잠금·점검으로 돌린다.
 - 끝나면 v2를 다시 만들고 건식 점검을 한다. 빈 칸이 0일 때만 §20 학습을 시작한다.
 - 빈 칸이 남으면 `--missing-effect zero`나 새 `--exclude`를 쓰지 않는다. 먼저 보고한다.
+
+### §20 추가 2 (2026-12-23 20:4x KST, 학습 전)
+- 학습 코드는 PR 4 head **35be4155**다. 무MTD 성공률을 (기법, 맥락)별로 쓰는 판이다(coordinator 선택지 2).
+  - 기본값 `--missing-effect refuse`를 유지한다.
+  - `--missing-effect zero`와 `--exclude fc_stream_div` 밖의 제외는 쓰지 않는다.
+- 효과 파일 effect_for_ppo_v2.json (sha256 앞자리 655e689acfa17db2) 입력
+  - §13, §17 W1·T1·L1·L2, §17b W2b·T1b, §17c H1·G1
+  - §17 W2는 무효라 넣지 않았다.
+- effect_corrected는 측정된 무MTD 성공률 0을 보존한다. 대상은 link_flood의 비행·지상(0/6)과 flight_termination의 지상(0/3)이다.
+- 건식 점검 결과 빈 칸은 **0**이다. 기록: results/mtd_wifi_path/effect_for_ppo_v2_drycheck.txt.
+
+### §20 추가 3 (2026-12-23 21:2x KST, 학습 전)
+- 시드를 병렬로 돌리려고 얇은 래퍼를 넣었다. 커밋 8bf583b는 35be4155 위의 로컬 커밋이고, PR 4 브랜치에는 push하지 않았다.
+  - `--seed-list`: 지정한 시드만 학습하고, 망과 평가 결과를 저장한다.
+  - `--from-seed-dirs`: 저장된 시드를 학습 대신 불러온다. 시드 선택, 비교, 공격자 수준 평가는 코드 그대로다.
+- 동일성 시험(예산 0.5, 시드 2, iter 3): 순차 run과 "시드별 run + 병합"의 보고서 ppo 블록과 baselines 블록이 **완전히 같았다**.
+- 실행 방식
+  - (변형, 예산, 시드)마다 프로세스 하나다. 변형은 main, periodic, event, member이고, 4 × 2 × 10 = 80개다.
+  - 동시에 최대 16개를 nice 10, CPU로 돌린다.
+  - 그 뒤 변형마다 병합 run을 하나씩 돌린다(--budgets 0.25,0.5).
+- 보정 측정: 1.27 s/iter, 프로세스 고정 시간 약 10.5분, 시드 평가 약 1분이다.
+
+### §20 추가 4 (2026-12-23 22:5x KST): paired-R analysis added before viewing outcomes
+- **paired-R 분석 코드는 결과를 보기 전에 넣었다.** 커밋 647cf3d는 8bf583b 위의 로컬 커밋이다. 시드 학습과 첫 병합의 결과는 아무것도 열지 않았다.
+  - evaluate()가 에피소드별 R(R_ep)도 저장한다.
+  - selected_median과 selected_best에 paired_R_vs 블록이 붙는다.
+    - PPO − 기준선의 R 차이를 비교한다. breach와 같은 paired() 호출(부트스트랩 5000회, 궤적 군집)을 쓴다.
+    - 덧붙여 군집 부트스트랩 양측 p와 97.5 % 군집 구간을 낸다.
+    - **Holm 보정은 주 비교 두 개(constant_rate, myopic_rate)에만 한다.** best_static과 urs는 보조이고 보정하지 않는다.
+  - breach 차이는 비열등 판단에 쓴다.
+  - 저장된 시드에는 R_ep가 없다. 그래서 병합 때 선택된 시드의 탐욕 평가를 같은 CRN으로 다시 계산하고, R과 breach가 저장값과 같은지 assert로 확인한다.
+- 결정 규칙은 RATE_RETRAIN_PLAN §5 그대로다(예산 0.5).
+  - PPO가 둘 다 이긴다고 하려면 다음을 모두 만족해야 한다.
+    - 두 비교 모두 p_holm < 0.05이고, 97.5 % 군집 구간 하한 > 0이다.
+    - 두 차이 모두 ≥ 0.01이다.
+    - PPO가 test 런에서 예산을 지킨다(feasible_all).
+    - breach 차이의 95 % 군집 구간 상한 ≤ +0.02이다.
+- 첫 병합 3개(main, periodic, event)는 결과를 쓰기 전에 멈췄다. 같은 시드로 이 코드에서 다시 병합한다.
+  - 남은 파일(hist, policy 사본)은 runs/rate/_superseded_first_merge/로 옮겼다.
+- **member 변형 이탈**
+  - 시드 20개가 모두 시작 직후 실패했다(KeyError 'samples'). observe_delay.json이 표본 목록이 아니라 측정 원본이기 때문이다.
+  - observe_delay.json의 hops[].d_wire_s 80개를 그대로 옮겨 results/mtd_observe/observe_delay_samples.json을 만들었다(중앙값 1.916 s, 최대 5.174 s).
+  - 이 파일로 member 시드 20개를 다시 돌린 뒤 병합한다.
+- 실행 스크립트의 "rc" 표시는 $(date)가 종료 코드를 덮어써서 항상 0으로 찍혔다. 이제 결과 파일(.pt) 유무로 성공을 확인한다.
+- PR 4 쪽 전달용으로 8bf583b와 647cf3d의 format-patch를 handoff/ppo_rate_r_patch/에 넣었다.
+
+### §20 추가 5 (2026-12-23 22:5x KST)
+- 래퍼와 paired R 패치가 PR 4에 반영되었다(1bc281bf, 885cf67b). PR 4 head **cc294bab**가 이번 run의 코드(로컬 8bf583b + 647cf3d)와 맞는 upstream 커밋이다.
+  - cc294bab의 로더는 observe_delay.json 원본 형식도 받는다. 이번 member run이 쓴 observe_delay_samples.json(같은 d_wire_s 80개)과 동등하다.
+- 진행 중인 §20은 코드를 바꾸지 않고 그대로 마친다.
+- 보고에서 군집 부트스트랩 p가 0이면 "p < 1/5000 (0.0002)"으로 쓴다.
