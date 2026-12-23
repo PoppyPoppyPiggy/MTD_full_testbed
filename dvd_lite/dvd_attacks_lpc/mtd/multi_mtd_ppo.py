@@ -1475,10 +1475,13 @@ def main():
         key = "val_greedy" if env.val_runs else "train_runs_greedy"
         # ties (frequent: few selection episodes) are broken by the lower mean resource use on the selection runs,
         # then by the seed number; the number of seeds tied with the pick is reported (EXPERIMENT_AUDIT finding 6)
-        cand = sorted((r[key]["breach"], float(np.mean(list(r[key]["resource_use"].values()))), i)
+        # the selection metric follows the training objective: breach, or 1 - R when R is the reward (R primary)
+        sel = "breach" if env.reward_kind != "R" else "1-R"
+        crit = (lambda e: e["breach"]) if sel == "breach" else (lambda e: 1.0 - e["R"])
+        cand = sorted((crit(r[key]), float(np.mean(list(r[key]["resource_use"].values()))), i)
                       for i, r in enumerate(res) if r[key]["feasible_all"])
         P = rep["ppo"][str(frac)]
-        P["selection"] = {"rule": f"median {key} breach among {key}-feasible seeds; ties: lower mean use, then seed",
+        P["selection"] = {"rule": f"median {key} {sel} among {key}-feasible seeds; ties: lower mean use, then seed",
                           "n_candidates": len(cand)}
         if cand:
             med = cand[(len(cand) - 1) // 2]
@@ -1486,6 +1489,7 @@ def main():
             P["selection"]["n_tied_with_best"] = int(sum(abs(c[0] - cand[0][0]) < 1e-12 for c in cand))
             for tag, (_, _, i_sel) in (("selected_median", med), ("selected_best", cand[0])):
                 P[tag] = {"seed": i_sel, "selection_breach": res[i_sel][key]["breach"],
+                          "selection_R": res[i_sel][key].get("R"),
                           "heldout_greedy": res[i_sel]["greedy"]["breach"],
                           "heldout_greedy_feasible": res[i_sel]["greedy"]["feasible_all"],
                           "mean_intensity": res[i_sel]["greedy"]["mean_intensity"],
