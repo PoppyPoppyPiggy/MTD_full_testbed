@@ -416,23 +416,71 @@ def rate_grid(env, n=5):
     return [0.0] + list(np.geomspace(env.rho_max / 12.0, env.rho_max, n))
 
 
-def best_constant_rate(env, budgets, stat_lv, reps=4, grid=None, passes=2):
-    """best budget-feasible constant rate vector on the training runs (coordinate search), static mechanisms at the
-    best static vector"""
+def best_constant_rate(env, budgets, stat_lv, reps=4, grid=None, passes=3, fine=True, tune_static=True):
+    """best budget-feasible constant policy on the training runs, by coordinate ascent on the policy's objective:
+    for each moving mechanism, the coarse rate grid, then (fine) the largest feasible rate given the others
+    (bisection, so a binding budget is met exactly) and a golden-section search on [0, that rate]; (tune_static)
+    each static mechanism's level is searched jointly in the same passes, starting from the best static vector.
+    Returns (rates, evaluation, static levels).  Before 2026-12-24 the search used only a 6-point grid with the
+    static levels fixed, which made the baseline too weak whenever the budget binds (EVAL_CRITERIA §22 C2)."""
     grid = grid or rate_grid(env)
-    rho = [1.0 / period(LEVELS[stat_lv[i]]) if stat_lv[i] > 0 else 0.0 for i in env.mov]
     f = objective(env)
-    ev = mm.evaluate(env, constant_rate_policy(rho, stat_lv), runs=env.train_runs, reps=reps, budgets=budgets)
-    best = (f(ev) if ev["feasible_all"] else np.inf, rho, ev)
+    lv = np.asarray(stat_lv, dtype=int).copy()
+    rho = [1.0 / period(LEVELS[lv[i]]) if lv[i] > 0 else 0.0 for i in env.mov]
+    memo = {}
+
+    def J(r, l):
+        key = (tuple(round(v, 12) for v in r), tuple(int(v) for v in l))
+        if key not in memo:
+            ev = mm.evaluate(env, constant_rate_policy(list(r), l), runs=env.train_runs, reps=reps, budgets=budgets)
+            memo[key] = (f(ev) if ev["feasible_all"] else np.inf, ev)
+        return memo[key]
+
+    best = (J(rho, lv)[0], list(rho), lv.copy())
+
+    def offer(r, l):
+        nonlocal best
+        v = J(r, l)[0]
+        if v < best[0] - 1e-9:
+            best = (v, list(r), np.array(l).copy())
+
     for _ in range(passes):
-        for h in range(len(env.mov)):
+        start = best[0]
+        for h, i in enumerate(env.mov):
+            if not any(mk[i, 1:].any() for mk in env._masks.values()):    # never movable in any context
+                continue
             for r in grid:
-                cand = list(best[1]); cand[h] = r
-                ev = mm.evaluate(env, constant_rate_policy(cand, stat_lv), runs=env.train_runs, reps=reps,
-                                 budgets=budgets)
-                if ev["feasible_all"] and f(ev) < best[0] - 1e-9:
-                    best = (f(ev), cand, ev)
-    return best[1], best[2]
+                c = list(best[1]); c[h] = r; offer(c, best[2])
+            if not fine:
+                continue
+            def with_r(r):
+                c = list(best[1]); c[h] = float(r); return c
+            lo, hi = 0.0, env.rho_max                     # largest feasible rate for this mechanism, others fixed
+            if not np.isfinite(J(with_r(hi), best[2])[0]):
+                for _b in range(12):
+                    mid = 0.5 * (lo + hi)
+                    lo, hi = (mid, hi) if np.isfinite(J(with_r(mid), best[2])[0]) else (lo, mid)
+                hi = lo
+            offer(with_r(hi), best[2])
+            a, b = 0.0, hi                                # golden section on the objective in [0, hi]
+            gr = (math.sqrt(5) - 1) / 2
+            x1, x2 = b - gr * (b - a), a + gr * (b - a)
+            for _g in range(14):
+                if b - a < env.rho_max * 1e-3:
+                    break
+                if J(with_r(x1), best[2])[0] <= J(with_r(x2), best[2])[0]:
+                    b, x2 = x2, x1; x1 = b - gr * (b - a)
+                else:
+                    a, x1 = x1, x2; x2 = a + gr * (b - a)
+            for r in (x1, x2):
+                offer(with_r(r), best[2])
+        if tune_static:
+            for i in env.stat:
+                for j in range(L):
+                    l = best[2].copy(); l[i] = j; offer(best[1], l)
+        if best[0] >= start - 1e-9:
+            break
+    return best[1], J(best[1], best[2])[1], best[2]
 
 
 def myopic_rates(env, b, mu, g=STAGE_WAIT_S, S=RESCAN_S, d=RETRY_S, sweeps=20, iters=40):

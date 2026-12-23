@@ -1208,6 +1208,10 @@ def main():
                          "extrapolate the cost line until the fast-hop measurement is in")
     ap.add_argument("--decision", default="tick", choices=["tick", "event"],
                     help="rate: decide every --tick-s windows, or also on a confirmed CTI change (event)")
+    ap.add_argument("--const-rate-search", default="fine", choices=["fine", "grid"],
+                    help="constant-rate baseline: fine (grid + largest feasible rate by bisection + golden section, "
+                         "static levels tuned jointly; default since 2026-12-24) or grid (6-point grid, static levels "
+                         "fixed at the best static vector: EVAL_CRITERIA §20 as registered)")
     ap.add_argument("--tick-s", type=int, default=None,
                     help="rate: decision period in windows. Default 1 with --decision tick; with --decision event the "
                          "fallback period between CTI-triggered decisions, default 12 (mean measured inter-stage wait "
@@ -1538,10 +1542,12 @@ def main():
         if rate:
             # best constant rates (FlipIt-style, no CTI) and the closed-form myopic CTI rate policy, static mechanisms
             # at the best static vector; both chosen on the training runs
-            rho_c, _ = rp.best_constant_rate(env, B, lv_s)
+            fine = x.const_rate_search == "fine"
+            rho_c, _, lv_c = rp.best_constant_rate(env, B, lv_s, fine=fine, tune_static=fine)
             rep["baselines"][f"constant_rate_f{frac}"] = {
-                "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)),
-                "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_s), budgets=B)}
+                "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)), "search": x.const_rate_search,
+                "static_levels": {MECHS[i]: LEVELS[int(lv_c[i])] for i in env.stat},
+                "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
             mu_my, _ = rp.best_myopic(env, B, lv_s)
             rep["baselines"][f"myopic_rate_f{frac}"] = {
                 "mu": mu_my, "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
@@ -1662,7 +1668,7 @@ def main():
             pols = {"no_mtd": static_policy(np.zeros(M, dtype=int)), "best_static": static_policy(lv_s),
                     "ppo": policy_of(nets[i_sel], True), "urs": urs_policy(x.urs_epoch)}
             if rate:
-                pols["constant_rate"] = rp.constant_rate_policy(rho_c, lv_s)
+                pols["constant_rate"] = rp.constant_rate_policy(rho_c, lv_c)
                 if mu_my is not None:
                     pols["myopic_rate"] = rp.myopic_rate_policy(mu_my, lv_s)
             if env.obs_mask is None:

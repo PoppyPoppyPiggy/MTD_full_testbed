@@ -138,11 +138,27 @@ def test_gae_smdp_discounts_by_epoch_length():
 def test_baselines_and_training_smoke():
     env = rate_env(decision="event", tick_s=5)
     B = np.full(len(mm.RESOURCES), 1.0)
-    rho, ev = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), reps=1, grid=[0.0, 0.05], passes=1)
-    assert len(rho) == len(env.mov) and "breach" in ev
+    rho, ev, lv = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), reps=1, grid=[0.0, 0.05], passes=1)
+    assert len(rho) == len(env.mov) and "breach" in ev and len(lv) == M
     mu, _ = rp.best_myopic(env, B, np.zeros(M, dtype=int), reps=1, mus=[0.1, 10.0])
     assert mu in (0.1, 10.0)
     net, hist, lam = rp.train_rate(env, B, iters=2, eps_per_iter=2)
     assert len(hist) == 2 and np.isfinite(hist[-1]["breach"])
     for greedy in (True, False):
         assert 0.0 <= br(env, rp.rate_policy(net, greedy), reps=1) <= 1.0
+
+
+def test_constant_rate_search_meets_a_binding_budget_exactly():
+    """§22 C2: a coarse grid jumps over the feasible boundary; the fine search finds a feasible interior rate"""
+    env = rate_env(rho_max=1.0)
+    for c in env.U:                                               # use grows with the level, so with the rate
+        for j in range(len(mm.LEVELS)):
+            env.U[c][:, j, :] = 0.05 * j
+    env.scale[:] = 1.0                                            # use in absolute units
+    B = np.full(len(mm.RESOURCES), 0.8)                           # rate 1.0 uses 1.64: infeasible; 0.4 uses 0.71
+    h = env.mov.index(IX["mav_port_hop"])
+    kw = dict(reps=3, grid=[0.0, 1.0], passes=1, tune_static=False)
+    r_grid, _, _ = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), fine=False, **kw)
+    r_fine, ev, _ = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), **kw)
+    assert r_grid[h] == 0.0                                       # grid: 1.0 infeasible, so off (breach 1)
+    assert 0.0 < r_fine[h] < 1.0 and ev["feasible_all"] and ev["breach"] < 1.0
