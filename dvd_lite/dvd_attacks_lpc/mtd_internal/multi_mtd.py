@@ -81,7 +81,12 @@ CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_dec
 
 class MultiMTD:
     def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False,
-                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None):
+                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None, event_moves=()):
+        # event_moves (EVAL_CRITERIA 28): these keyed movers never move on their own clock; the rate controller
+        # schedules every move (Poisson) and calls move_now(mech).  The keyed slot is then the move counter, which
+        # the members are told on the control channel (param[mech + "_slot"]) instead of computing floor(t / P).
+        self.event_moves = set(event_moves)
+        self._event_n: Dict[str, int] = {m: 0 for m in self.event_moves}
         self.static_intensity = static_intensity or STATIC_INTENSITY
         if self.static_intensity not in ("registered", "prob"):
             raise ValueError(f"static intensity {self.static_intensity!r} not in ('registered', 'prob')")
@@ -170,6 +175,22 @@ class MultiMTD:
             ns(CC, f"iptables -A {ch} -p tcp -m conntrack --ctstate NEW --ctorigdst {dst} -m multiport "
                    f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
 
+    def _slot(self, mech, P):
+        if mech in self.event_moves:
+            self.param[mech + "_slot"] = self._event_n[mech]
+            return self._event_n[mech]
+        return int(time.time() // P)
+
+    def move_now(self, mech):
+        """event-driven move of an active keyed mover (event_moves): next slot, same rules as a clock move"""
+        if mech not in self.event_moves or mech not in self.active:
+            return None
+        self._event_n[mech] += 1
+        e = self._apply(mech, self.active[mech])
+        self._last_move[mech] = time.time()
+        self._slot_next.pop(mech, None)
+        return e
+
     def ips_alias(self, P, slot):
         """(wired, wifi) alias of a slot, as a key-holding member computes it"""
         lo, n = IPS_RANGES["wired"]
@@ -180,7 +201,7 @@ class MultiMTD:
     def _ips_move(self, a, t0):
         ch = self._chain("ip_shuffle")
         P = period(a)
-        slot = int(time.time() // P)
+        slot = self._slot("ip_shuffle", P)
         new, new_w = self.ips_alias(P, slot)
         cur = self.param.get("ip_shuffle"), self.param.get("ip_shuffle_wifi")
         moved = cur != (new, new_w)
@@ -270,7 +291,7 @@ class MultiMTD:
             # NEW connections that dialled the real port directly are refused; established sessions are kept.
             real = MAV if mech == "mav_port_hop" else WEB
             P = period(a)
-            slot = int(time.time() // P)
+            slot = self._slot(mech, P)
             port = hop_port(HOP_KEY, mech, P, slot)
             prev = self.param.get(mech)
             self._hop_rules(mech, real, [port] + ([prev] if prev and prev != port else []))
@@ -416,7 +437,9 @@ class MultiMTD:
                     # one period of the OLD level away: raising ip_shuffle from 0.5 to 1.0 kept a 120 s wait)
                     if on and abs(ai - self.active[mech]) >= 0.1 and mech in self._last_move and mech not in keyed:
                         self.next_move[mech] = min(self.next_move.get(mech, 0), self._last_move[mech] + period(ai))
-                    if not on or now >= self.next_move.get(mech, 0):
+                    if mech in self.event_moves and on:
+                        pass                               # moves come from move_now() only
+                    elif not on or now >= self.next_move.get(mech, 0):
                         if self._apply(mech, ai)["what"] == "refused":
                             continue
                         self._last_move[mech] = now

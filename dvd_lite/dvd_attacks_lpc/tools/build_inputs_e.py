@@ -66,7 +66,7 @@ def main():
         eff += [dict(r, source="s23_m2") for r in rows]
         src["s23_m2"] = len(rows)
     n = 0
-    for f in sorted((R / "eb25").glob("rows_part*.jsonl")):
+    for f in sorted(list((R / "eb25").glob("rows_part*.jsonl")) + list((R / "eb25").glob("rows_stack*.jsonl"))):
         rows = jl(f)
         eff += [dict(r, source="s25_eb") for r in rows]
         n += len(rows)

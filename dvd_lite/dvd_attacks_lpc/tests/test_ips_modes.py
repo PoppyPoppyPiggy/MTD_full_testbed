@@ -130,6 +130,23 @@ def test_move_mode_revert_restores_route(monkeypatch):
     assert f"ip route del {GCS_WIFI_IP}/32 dev wlan1" in calls
 
 
+def test_event_moves_only_on_move_now(monkeypatch):
+    mm, calls, clk = make(monkeypatch, "move")
+    mm.event_moves, mm._event_n = {"ip_shuffle"}, {"ip_shuffle": 0}
+    mm.step(vec(1.0))                                     # switch-on = the first move, slot 0
+    first = mm.param["ip_shuffle"]
+    assert mm.param["ip_shuffle_slot"] == 0
+    assert first == mm.ips_alias(move_period_s(1.0), 0)[0]
+    for _ in range(10):                                   # 100 s: five periods of the clock schedule, no move
+        clk.sleep(10)
+        mm.step(vec(1.0))
+    assert sum(1 for e in mm.log if e["what"] == "move") == 1
+    e = mm.move_now("ip_shuffle")
+    assert e["what"] == "move" and mm.param["ip_shuffle_slot"] == 1
+    assert mm.param["ip_shuffle"] == mm.ips_alias(move_period_s(1.0), 1)[0]
+    assert mm.move_now("mav_port_hop") is None            # not an event mover
+
+
 def make_static(monkeypatch, si):
     calls = []
     ok = types.SimpleNamespace(returncode=0, stdout="")
