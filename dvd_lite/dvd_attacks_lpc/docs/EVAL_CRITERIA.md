@@ -802,3 +802,207 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - PPO 네트워크는 --from-seed-dirs로 고정한다.
   - 고정 이동률 기준선은 이탈 1과 같은 fine 탐색이며, 결정적이라 바뀌지 않아야 한다.
 - 이전 행(등록 격자, 이탈 1)은 그대로 둔다.
+
+## §23 E-A: 키 기반 ip_shuffle의 비용·재학습·효과 분리 (2026-12-25 05:2x KST 등록, 측정 전)
+
+**배경.** §20의 R 0.955는 ip_shuffle 효과 칸이 아니라 시간 경쟁 모델에서 나왔다. 등록된 ip_shuffle(`TIFS_IPS_MODE=both`, 기본값)은 허용 목록 RETURN과 공개 주소 REJECT를 함께 쓰므로, 이동 효과와 접근 차단 효과가 섞이고 정상 GCS의 추종 비용은 0이다. 그래서 두 변형을 추가했다(c7e92d5).
+- `block`: 차단 규칙만. 별칭도 이동도 없다(정적).
+- `move`: 키 기반 이동. 별칭 = HMAC(키, slot = ⌊t/T⌋)로 유선·Wi-Fi 주소를 정한다. 허용 목록 예외가 없고, 공개 주소와 지난 별칭에는 NEW 연결만 거절한다. 이전 별칭은 겹침 시간(`TIFS_IPS_OVERLAP_S`, 기본 = 포트 이동과 같은 HOP_OVERLAP_S 3.2 s) 동안 열어 둔다. C2 하향 링크는 `ip route replace GCS/32 dev wlan1 src <새 Wi-Fi 별칭>`으로 새 주소에서 나간다.
+- **설계 이탈:** 조정자 안은 SNAT + conntrack flush였다. 호스트와 CC에 conntrack 바이너리가 없고 설치(다운로드)는 승인 범위 밖이라, 경로 src 방식으로 바꿨다. 기존 UDP 흐름의 출발 주소는 경로 선택을 따르므로 같은 효과를 낸다. 측정에서 down_src 전환 시간으로 확인한다.
+- 수준과 주기: T = 220 − 200·u (tifs/config.py), u 1.0/0.75/0.5 → 20/70/120 s.
+
+**M1 정상 추종 비용 (스택 0, 비행).** `measure_ips.py m1`.
+- 정상 측: GCS의 MAVProxy(키 없이, 하향 링크 출발지를 따라감)와 GCS 컨테이너 안의 키 보유 멤버 TCP 클라이언트(0.5 s마다 현재 별칭:5760으로 NEW 연결, 2.5 s 수신 제한, 지속 세션 유지).
+- 수준당 이동 ≥ 30회: 1.0(600 s), 0.75(2100 s) 먼저. 0.5(3600 s)는 M3·M2 뒤에 시간이 남으면 측정하고, 못 하면 보고에 쓴다. 10분 단위 덩어리, 덩어리마다 prepare(flight).
+- 기준 행: `none` 180 s × 2(같은 프로브, 공개 주소 고정).
+- **legit_unavail 정의(등록):** 0.5 s 격자에서 (a) 하트비트 간격 > 2 s 구간(success.py의 C2 손상 기준), (b) 상향 링크가 CC에 없는 주소로 가는 구간, (c) 멤버 프로브 실패 중 하나라도 해당하는 격자 비율. c2_gap_s = 최대 하트비트 간격, ≥ 5 s면 표시. cc_cpu_s, fc_cpu_s, c2_bytes_s(CC wlan1 rx+tx), 이동마다 down/up 추종 지연.
+- **측정 버그 수정(등록 전 발견):** 기존 `link_bytes()`는 nsenter -n 안에서 /sys/class/net을 읽어 호스트 wlan1을 읽었다. 그래서 기존 모든 비용 파일의 c2_bytes_s가 0이었다. /proc/net/dev로 고쳤다. 기존 행은 지우지 않고, 보고에 "c2_bytes_s 기존 값 무효"로 쓴다.
+- 행 형식: PR 4 load_resources 형식(mech `ip_shuffle_move`, level, context, RESOURCES, c2_gap_s).
+- 경로 src 방식의 하향 링크 전환 지연(스모크에서 이동 후 0.1–0.3 s)은 M1의 C2 간격과 legit_unavail에 포함된다(따로 빼지 않는다).
+
+**M3 외부자 재학습 (스택 0, 지상).** `measure_ips.py m3`. 수준마다 n = 10.
+- 무작위 위상 U(0, T)에서 공격자 컨테이너가 `nmap -n -sS -T4 -p 22,554,3000,5760,8554 --open 10.13.0.0/24`.
+- 기록: 탐색 시간, 찾은 별칭, 탐색 중 이동 여부, 탐색 끝에 찾은 별칭이 NEW를 받는지(현재 별칭, 또는 겹침 시간 안의 이전 별칭).
+- 산출: timing_model_v2.json(기존 파일 유지)에 `relearn_s.ip_shuffle.samples`(탐색 시간)와 `p_learn[수준].ip_shuffle` = usable 비율.
+
+**M2 효과 분리 (스택 0, 비행).** `measure_ips.py m2`. 외부자 A2 공격자: 공격 전 재탐색(recon_scan) → learned_endpoints → 기법. 실패하면 새 탐색 후 1회 재시도. h(탐색 시간) 기록.
+- spec: none, ip_shuffle_block@1.0, ip_shuffle_move@{0.5, 0.75, 1.0}, ip_shuffle@1.0(등록 설계).
+- 기법: param_extract, mode_inject, mission_extract, cc_bruteforce, recon_scan. 칸마다 n = 3, 반복마다 칸 순서 섞음(seed 1000+k).
+- recon_scan은 등록 기준(open_ports[CC_IP] 비어 있지 않음)과 별칭 인식 기준(공개 주소 또는 /24 안의 별칭에서 열린 포트)을 함께 보고한다. move 모드에서 등록 기준은 정의상 실패하므로, 해석에는 별칭 인식 기준을 쓴다.
+- **판정(등록):** block@1.0과 move@1.0의 성공률이 모든 기법에서 같으면 "이동만의 추가 효과는 측정되지 않았다"로 쓴다. block이 src_quarantine@1.0과 같은 기법을 막으면 그것도 쓴다.
+
+**M4 (측정 안 함, 가정).** 허용 목록 밖 정상 출발지의 ACL 비용은 구성상 0으로 둔다(이 테스트베드의 정상 출발지는 모두 목록에 있다). 가정으로 명시한다.
+
+**보고.** 수준별 legit_unavail, c2_gap_s, cpu, bytes, 이동 수, 추종 지연(중앙값·최대), M3 usable 비율(Wilson 95 %), M2 칸별 k/n. 0/n은 그대로 쓴다.
+
+## §24 강도 u의 물리적 의미 (2026-12-25 05:2x KST 등록, 측정 전)
+
+소유자 지시 "선택이 아닌 강도 조정 동적"에 따라, 모든 메커니즘의 u ∈ [0, 1]이 물리적으로 다른 설정이 되도록 정한다(PR 4 docs/MTD_MECHANISM_REDESIGN.md §7). 측정 수준은 0.5, 0.75, 1.0이다.
+- ip_shuffle(키 기반 move), mav_port_hop, web_port_hop: 이동 주기 T = 220 − 200·u (20/70/120 s).
+- rate_limit: conn/s = 10(1.5 − u), pps = 400(1.5 − u). 이미 구현되어 있다(10/8/5 ≈ 5/7.5/10 conn/s 순서 확인은 보고에 쓴다).
+- mav_decoy: 비멤버 MAVLink NEW 연결이 디코이로 가는 확률 u. `TIFS_STATIC_INTENSITY=prob`일 때 nat REDIRECT에 `-m statistic --mode random --probability u`. nat는 연결의 첫 패킷만 보므로 연결 단위로 한 번 정해진다.
+- src_quarantine: 비멤버 NEW 연결을 버리는 확률 u. prob 모드에서 u < 1이면 connmark로 연결마다 한 번 추첨(0x100 = drop, 0x200 = pass, mask 0x300)하고, 통과한 연결은 정상 동작하므로 이 수준에서는 출구 DROP이 없다. u = 1.0은 등록된 전체 ACL과 같다.
+- wifi_psk_rot, wifi_chan_hop: 주기(지상만, 비행에서는 안전 규칙으로 꺼짐).
+- fc_stream_div: 제외(폐루프 2에서 572회 이동 중 적용 확인 0, "구현했지만 실현 안 됨"으로 보고).
+- 플래그 기본값(`registered`)은 이전 동작 그대로다. u = 1.0과 기본값의 규칙이 등록 규칙과 같음은 tests/test_ips_modes.py가 확인한다(5f9a7dc).
+- 수준 사이 u는 시뮬레이터에서 측정된 두 수준의 시간 분할로 구현한다(`--static-intensity continuous`, PR 4 §7). 측정하지 않은 중간 설정을 지어내지 않는다.
+
+## §25 E-B: 메커니즘별 수준 효과와 CTI 창별 기록 (2026-12-25 05:4x KST 등록, 측정 전)
+
+**왜.** 커버리지 점검(읽기 전용) 결과, §20 효과 입력의 0.5·0.75 칸은 18쌍 중 2쌍만 측정됐고 나머지는 1.0 값을 대신 썼다. 또 유효한 효과 행의 공격자는 모두 허용 목록 안에 있었다(Wi-Fi 서브넷 전체가 ALLOW_LIST). 그래서 허용 목록 RETURN을 먼저 쓰는 메커니즘(ip_shuffle, rate_limit, src_quarantine, mav_decoy)의 stop은 구성상 0이었다.
+
+**공격자.** 외부자 A2: 유선 공격자 컨테이너(NET3.240, 허용 목록 밖). 공격 전마다 재탐색(recon_scan, 자기 스택의 /24) → learned_endpoints → 기법. 실패하면 새 탐색 후 1회 재시도. 기존 허용 목록 공격자 행은 "내부자(허용 목록) 조건"으로 그대로 둔다.
+
+**칸(비행, n = 3, 반복마다 순서 섞음 seed 2000+k, 반복 0을 먼저 끝냄).** `mtd_internal/measure_levels.py run --plan eb`. `TIFS_STATIC_INTENSITY=prob`(§24).
+- none × 9 기법(recon_scan, cc_bruteforce, mavlink_fingerprint, param_extract, mission_extract, mode_inject, battery_spoof, waypoint_inject, flight_termination).
+- src_quarantine@{0.5, 1.0} × 9.
+- mav_decoy@{0.5, 1.0} × MAVLink 7.
+- rate_limit@{0.5, 0.75, 1.0} × {recon_scan, cc_bruteforce, mavlink_fingerprint}. link_flood는 무공격 성공률이 0이라 제외.
+- mav_port_hop@{0.5, 0.75, 1.0} × {param_extract, mode_inject, waypoint_inject}. 시간 경쟁 모델의 검증용이다.
+- web_port_hop@{0.5, 0.75, 1.0} × cc_bruteforce.
+- ip_shuffle은 §23 M2가 맡는다. wifi_psk_rot, wifi_chan_hop(지상만)은 이번 회차에서 측정하지 않고 1.0 대체를 유지한다. 시간이 남으면 추가하고, 못 하면 보고에 쓴다.
+- 합계 62칸 × 3 = 186회, 스택 1과 2에 반씩(`--part 0/2`, `1/2`).
+
+**칸마다 기록(같은 시계).** br.pcap, wifi.pcap, meta.json(공격 단계마다 기법·시작·끝·성공, 다음 기법), MTD 행동 로그, 강도 벡터 u.
+- `measure_levels.py windows`가 1 s 창마다 tifs/features.py 특징 → 배치된 TCN(cti/live_cti_hier.LiveCTIHier.infer_batch, 인과적이라 라이브 호출과 같다) → pt_/ps_/pn_ 열을 붙인다. 열 이름은 시뮬레이터 관측(export_ppo_pred.py)과 같다. 여기에 u_<메커니즘>, 정답 label/stage, 칸 결과를 붙인다.
+- 추론은 오프라인 재생이다. 라이브 폐루프와 같은 특징 코드와 같은 모델을 쓴다. "배치 모델을 기록 위에서 재생했다"고 쓴다.
+
+**효과 행.** PR 4 load_effect 형식(mech "name@level", tech, context, achieved). stop = 1 − 성공률 / none 성공률. 등록 기준은 첫 시도와 재시도 포함 둘 다 보고하고, 시뮬레이터 입력은 재시도 포함(A2)이다.
+
+**판정(등록).** 수준마다 k/n와 Wilson 95 %를 쓴다. 0.5와 1.0의 차이가 n = 3에서 구분되지 않으면 "이 n에서는 수준 차이를 확인하지 못했다"고 쓴다. 단조성이 깨지면(낮은 수준이 더 많이 막음) 그대로 보고한다.
+
+**스모크 공개.** 등록 전에 스택 1에서 2칸(mav_decoy@0.5 × param_extract: 성공, src_quarantine@0.5 × recon_scan: 성공, 각 1회)을 스크립트 점검용으로 돌렸다. 이 두 행은 results/eb25_smoke_s1에 두고 분석에 쓰지 않는다. 첫 스모크에서 공격자가 스택 0의 서브넷(10.13.0.0/24, attack_lib 기본값)을 탐색하는 버그를 찾아 고쳤다(STACK_ENV). Docker 브리지 격리 때문에 응답은 호스트 게이트웨이(10.13.0.1)에서만 왔고, 그때 스택 0은 공격자 없는 M1 비용 측정 중이었다.
+
+**같이 확인할 것(등록).** rate_limit의 범위(conn/s 10/7.5/5)가 공격 속도(cc_bruteforce 4/s)보다 느슨하면 stop 0이 예상된다. 그 경우 "범위가 공격 속도를 넘지 못한다"고 쓰고, 범위를 바꾸려면 따로 등록한다.
+
+## §26 E-C: 수준별 자원 비용 다시 재기 (2026-12-25 05:5x KST 등록, 측정 전)
+
+**왜.** (1) 기존 c2_bytes_s가 모두 0이었다(§23 측정 버그). (2) 포트 이동 외 행은 n = 1, 60 s라서 0.5와 0.75에서 이동이 1회뿐이다. (3) Wi-Fi 메커니즘의 legit_unavail은 유선 프로브라서 Wi-Fi 경로 끊김을 못 봤다.
+
+**설계.** `measure_mtd_resources.py --member --mover-window --reps 5 --ref-reps 5`, `TIFS_HOP_SCHEDULE=1`, `TIFS_STATIC_INTENSITY=prob`. 공격 없음.
+- 메커니즘·수준: mav_port_hop, web_port_hop, rate_limit 0.5/0.75/1.0. src_quarantine, mav_decoy 0.5/1.0(효과 측정 수준과 같음). 이상 비행. wifi_psk_rot, wifi_chan_hop 0.5/0.75/1.0 지상. 기준 none은 맥락마다 5회.
+- 창: 이동 메커니즘은 3T + 10 s(수준마다 ≥ 3회 이동: 370/220/70 s), 정적 메커니즘은 60 s.
+- ip_shuffle은 §23 M1(키 보유 멤버 추종)이 맡는다. fc_stream_div는 §24대로 제외.
+- 스택 1과 2에 반씩(`--part`), E-B가 끝난 뒤. 출력 파일은 스택마다 따로 둔다.
+- **legit_unavail(등록):** 시뮬레이터 입력은 legit_unavail_any = max(비멤버 프로브 실패율, 멤버 프로브 실패율, C2 끊김 비율)이다. C2 끊김 비율 = Σ(하트비트 간격 > 2 s인 간격 − 1 s) / 창. 각 성분도 따로 보고한다.
+- **§26 이탈 1 (2026-12-25 05:4x KST, 분석 전 발견):** 위 정의에 비멤버 프로브를 넣은 것은 잘못이다. 포트 이동에서 비멤버 프로브는 설계상 항상 실패하므로 legit_unavail_any가 1.0이 된다(첫 행에서 확인). 비멤버 프로브는 정상 사용자가 아니다. 시뮬레이터 입력은 legit_unavail = max(멤버 프로브 실패율, C2 끊김 비율)로 바로잡는다. 행에 있는 필드에서 계산하므로 다시 재지 않는다. 비멤버 실패율은 따로 보고한다.
+- M4 가정(§23)대로, 허용 목록 메커니즘(rate_limit, src_quarantine, mav_decoy)의 정상 출발지는 모두 목록에 있어 구성상 비용 0을 예상한다. 측정값이 0이 아니면 그대로 쓴다.
+
+**격리 확인(등록).** 세 스택이 동시에 돌아 CPU가 섞일 수 있다. 끝난 뒤 행의 약 10 %(정적 1개 수준 × 2, 포트 이동 1.0 × 2, none × 2)를 다른 스택이 쉬는 동안 혼자 다시 잰다. cc_cpu_s의 동시/단독 비율을 보고하고, 차이가 2배를 넘으면 동시 측정 CPU 값을 쓰지 않고 단독 값으로 바꾼다고 미리 정한다.
+
+**행 형식.** PR 4 load_resources(mech, level, context, RESOURCES, c2_gap_s). 기준은 맥락별 none 중앙값.
+
+## §27 E-E: 모든 메커니즘의 연속 강도 PPO 재학습 (2026-12-25 05:5x KST 등록, 학습 전)
+
+출처: PR 4 docs/MTD_MECHANISM_REDESIGN.md §6–8. **학습 코드 = PR 4 head 52494fce**(5f38782f에서 정책 내보내기와 테스트베드 런타임만 더한 커밋, 학습 전에 바꿨다)(~/tifs/wt_rate를 fast-forward, push하지 않음; 05:5x 등록 당시 50828c3e였고 학습 전에 바꿨다). 기본 `--unmeasured-levels mask`: 자기 효과 행이 없는 (메커니즘, 수준)은 가려지고, u는 측정된 수준 사이에서만 시간 분할된다. 가려진 목록은 보고와 한계에 쓴다.
+- **입력 제한(학습 전 결정):** 학습은 §23·§25·§26의 새 행만 쓴다. 허용 목록 공격자의 기존 효과 행과 c2_bytes = 0인 기존 비용 행은 무효로 보고 쓰지 않는다. 아래 '입력'의 기존 행 사용 문장은 이 결정으로 대체된다.
+
+**입력.** 새 효과·비용·시간 세트를 만든다(기존 파일은 그대로).
+- 효과: 기존 유효 행 + §23 M2(ip_shuffle_move@수준, block, 등록 설계) + §25 E-B(외부자 A2) 행. 같은 (spec, tech)에 내부자 행과 외부자 행이 함께 있으면, 주 결과는 외부자 행을 쓴다(위협 모델 = 외부자, timing_model의 attacker_standing과 같다). 내부자 행만 쓴 결과는 부록으로 함께 낸다.
+- 비용: §26 행(새 c2_bytes 포함), ip_shuffle_move는 §23 M1 행. 없는 칸은 기존 행을 쓰되 c2_bytes_s는 무효로 표시한다.
+- 시간: timing_model_v2.json(§23 M3의 relearn_s, p_learn).
+- 커버리지 표: `tools/mechanism_coverage.py EFFECT OUT --mech-rows ip_shuffle=ip_shuffle_move`, 결과와 함께 공개.
+
+**실행.** 모든 실행 = §20 명령 + `--ip-shuffle-design keyed --mech-rows ip_shuffle=ip_shuffle_move`, `--static-intensity continuous`(기본), `--missing-effect refuse`. (run, budget, seed)마다 `--seed-list s` 프로세스 하나, `--from-seed-dirs`로 합친다. 최대 16 프로세스, nice 10.
+- E1: seed 0–9, budget 0.25와 0.5. **주 결과 = E1 budget 0.5**, PR 4 §3 규칙(§20 규칙 + fine 기준선).
+- E1-noCTI: E1 + `--obs-mask cti`, budget 0.5. CTI 연계 검정(같은 paired-R 통계, 부 비교).
+- E2: E1 + `--force-on src_quarantine@1.0`.
+- E3: E1, `--attack-surface member_passive --observe-delay-samples OD`.
+- E4: E1 + `--exclude ip_shuffle`.
+- C-loo / C-one: 6개 메커니즘마다 `--exclude m` / `--only m`, `--seeds 0`(기준선만).
+- 순서: E1, E1-noCTI 먼저, 그다음 나머지.
+
+**미리 정한 규칙.** 메커니즘 하나만으로(C-one) 모든 메커니즘의 R에서 0.01 안에 들면, "이 위협 모델에서는 메커니즘 하나로 충분하다"고 쓴다. 숨기지 않는다. 판정은 결과와 무관하게 그대로 보고한다.
+
+**스모크(E-F 조건).** E1 budget 0.5 seed 0의 학습된 정책이 (a) 오류 없이 평가를 끝내고, (b) 모든 메커니즘의 강도가 [0, 1] 안의 유한한 값인지(메커니즘별 평균·에피소드 안 표준편차를 보고하되, 상수 정책이어도 스모크는 통과), (c) 제약 위반률이 예산 이하인지 확인한다. 셋 다 통과해야 E-F를 시작한다.
+
+### §25 이탈 1 (2026-12-25 05:3x KST, 결과 분석 전): 우선순위 순서와 스택 3·4
+- 이유: 소유자 요청 "실험 각각 3시간 정도로 … 빨리". 칸을 빼지 않고 순서만 바꾼다.
+- §25 plan eb와 §25c plan eb2를 합쳐(112칸 × 3) 공유 대기열 `--plan prio`로 돌린다. 스택마다 칸을 원자적으로 선점한다(claims/<cell_id>).
+- 순서: 반복마다 단계 1 → 단계 2.
+  - 단계 1(결정적): stop이 0과 1 사이일 법한 수준(rate_limit 0.5/0.75, mav_decoy 0.5, src_quarantine 0.5, 이동 메커니즘의 중간 속도 0.75: mav_port_hop, web_port_hop, ip_shuffle_move)과 none 기준선.
+  - 단계 2: 모든 메커니즘의 1.0과 이동 메커니즘의 0.5.
+  - 폐루프 흐름(SC1–7)이 9개 기법을 모두 쓰므로 기법으로는 거르지 않는다.
+- 스택 3·4(tifs-s3/s4: 10.16/10.17.0.0/24 내부, 호스트 포트 없음, netlink 무선, 모듈 재적재 없음, 채널 3/9)를 띄웠다. 띄우기 전 부하는 1.4/32코어, 가용 RAM은 17 GB였다. 스택 하나가 약 0.7 GB다.
+- 비용 격리: E-C는 컨테이너 cgroup과 CC 인터페이스 단위로 잰다. §26의 단독 재측정 규칙(2배)을 그대로 적용한다.
+- 배치: 스택 1·2는 prio. 스택 3·4는 E-C 절반씩(`--part P/2`) 뒤 prio. 스택 0은 E-A → §25b → prio.
+- 공개: 재배치 전 E-B 5칸이 끝났다(행 유지, 같은 cell_id라 다시 돌리지 않음). 진행 중이던 2칸은 중단했고 다시 돈다. 로그로 칸 4개의 성공 여부를 보았지만, 분석은 하지 않았다.
+- **파일럿(§27):** 단계 1의 n = 1이 다 차면 E-E를 seed 3개, budget 0.5로 "pilot, exploratory"로 돌린다. 목적은 구조 문제(가려진 수준, NaN, 예산 불가능, 메커니즘 하나로 붕괴)를 찾는 것이다. 주 판정은 등록된 n ≥ 2 데이터만 쓴다.
+
+- **§25 이탈 2 (2026-12-25 06:29 KST, 결과 분석 전, 순서만 바꿈):** PR 4 head bc374854에서 확인한 바, rate 행동 공간의 시뮬레이터는 이동형 메커니즘(ip_shuffle_move, mav_port_hop, web_port_hop)의 효과 행을 최상위 수준(1.0)에서만 읽는다. 그래서 이동형 1.0 칸을 tier 1로 올리고, 이동형 0.5/0.75 칸은 모든 반복의 tier 1–2가 끝난 뒤 맨 끝에 잰다(논문 표용 추가 칸). 빠지는 칸은 없다. 이동형 비용(E-C, M1)은 ρ에 따라 수준별 비용 행을 구간 선형 보간하므로 세 수준 모두 그대로 잰다. 스택 1·2 실행기를 다시 띄울 때 진행 중이던 칸 2개는 버려지고(행 없음) 대기열에서 다시 잰다.
+
+- **§23 순서 변경 (2026-12-25 06:31 KST, 순서만):** PR 4 bc374854는 이동형 비용 행이 수준마다 있어야 학습한다(ρ에 따른 구간 선형 보간). ip_shuffle@0.5 비용(M1 0.5)이 없어 파일럿이 막히므로, 스택 0에서 진행 중이던 M2를 멈추고 M1 0.5(30회 이동)를 먼저 잰다. M2는 그다음 이어서 잰다(행 단위 재개, 이미 잰 행은 유지, 멈춘 시점의 시도 1건은 다시 잰다).
+
+- **§25 수정 1 (2026-12-25 07:30 KST, 분석 전):** 공격 도구 출력에 결과 필드가 없으면(예: 격리로 응답이 없어 시간 초과) 측정기가 예외로 멈췄다(스택 1에서 같은 칸에서 세 번 멈춤). 이제 시간 초과면 attack_timeout(달성 안 됨, 효과 행으로 씀), 그 밖에는 도구 오류로 기록해 효과 계산에서 뺀다(PR 4 effect_row_use 규칙과 같음).
+
+- **§25 이탈 3 (2026-12-25 08:25 KST, 분석 전, 칸 추가):** ip_shuffle_move@1.0 × {recon_scan, param_extract, mission_extract, mode_inject, cc_bruteforce}는 M2(§23)에서만 재도록 되어 있었다. M2는 스택 0 하나에서 섞인 순서로 한 칸씩 돌아 이 칸들이 몇 시간 뒤에야 나오므로, 같은 칸을 E-B 대기열(tier 1)에도 넣는다. 두 측정기 모두 외부 A2 재탐색 공격자, 같은 keyed 이동 설계라서 행을 함께 쓴다(행마다 source 표시). 또 모든 측정기가 매번 순서의 맨 앞부터 빈 칸을 찾도록 고쳤다(죽은 실행이 놓아준 칸 3개가 남아 있었다).
+
+- **§25 수정 2 (2026-12-25 08:45 KST, 분석 전, 조정자 확인 반영):** 채점 규칙을 분명히 한다. (a) 진짜 도구 오류(메커니즘이 켜져 있지 않거나, 오류가 연결 거부/경로 없음이 아닌 경우)와 환경 오류는 무효 행이며 그 칸을 다시 잰다(칸당 최대 3행). 차단으로 세지 않는다. (b) 이동형이 켜져 있을 때의 연결 거부/경로 없음은 도구 오류가 아니라 메커니즘의 효과다(§11.6, 공격자가 알던 끝점이 사라짐). (c) attack_timeout은 성공 규칙(tifs/attacks/success.py: 시간 초과 = 달성 안 됨)대로 차단으로 센다. 단 같은 기법의 무-MTD 대조군 행이 하나라도 시간 초과면 그 기법의 시간 초과 행은 모두 하네스 실패로 보고 무효로 한다. 08:45 기준: 대조군 15행 모두 ok, 시간 초과 7행(모두 src_quarantine@1.0), 연결 거부 33행(모두 이동형), 진짜 도구 오류 0행.
+
+## §25b E-B 보충: Wi-Fi 메커니즘의 수준 효과 (2026-12-25 06:0x KST 등록, 측정 전)
+
+- §27의 "새 행만" 결정으로 wifi_psk_rot, wifi_chan_hop에는 효과 행이 없어져, mask가 둘을 완전히 끈다. 두 메커니즘은 링크 계층에서 작동하고 허용 목록과 무관하다. 그래서 Wi-Fi 공격자로 새로 잰다.
+- `measure_wifi_path.py --mechs none,wifi_psk_rot@0.5,wifi_psk_rot@0.75,wifi_psk_rot@1.0,wifi_chan_hop@0.5,wifi_chan_hop@0.75,wifi_chan_hop@1.0 --reps 3 --tag _lv25b`, 지상. 기법은 기본 6개(mavlink_fingerprint, param_extract, mission_extract, mode_inject, battery_spoof, cc_bruteforce). 반복마다 순서 섞음(seed 3000+k). 먼저 비는 스택에서 돌린다.
+- 프로토콜은 기존과 같다. 공격자는 이미 연결돼 있고 공개 끝점을 안다. 메커니즘을 켜고 1 s 뒤 기법을 실행한다.
+- **예상(등록):** 켜는 순간 첫 회전/도약이 일어나므로, 새 PSK를 다시 알아내지 못하는 이 공격자에게는 수준 차이가 없을 것으로 예상한다. 차이가 없으면 "수준은 재학습하는 공격자에게만 의미가 있고, 이 공격자 모델에서는 확인되지 않았다"고 쓴다.
+- **임시 입력:** E-E가 §25b를 기다려야 하면, 두 메커니즘에 한해 기존 Wi-Fi 경로 1.0 행을 임시 입력으로 쓴다(링크 계층이라 허용 목록과 무관). §27 보고에 "임시 입력"으로 표시하고, 최종 병합에서는 §25b 행으로 바꾼다.
+
+## §25c 효과 칸 보충과 구조상 무접촉 칸 (2026-12-25 06:1x KST 등록, 측정 전)
+
+**원칙(등록).** 짝 (메커니즘, 기법)은 메커니즘 규칙이 기법의 트래픽(포트, 프로토콜, 인터페이스)과 절대 맞지 않을 때만 무접촉으로 본다. 근거는 file:line으로 적는다. 조금이라도 불확실한 짝은 측정한다. `--missing-effect zero`는 쓰지 않는다. 그래서 loader의 refuse 검사가 진짜 미측정 칸을 계속 막는다.
+
+**무접촉 칸(stop = 0).** tools/build_inputs_e.py STRUCTURAL_NO_CONTACT. 같은 (기법, 맥락)의 none 행을 메커니즘 이름으로 복사하고 source="structural_no_contact"로 표시한다. 그래서 loader가 stop 0을 정확히 계산한다.
+- mav_decoy@{0.5, 1.0} × cc_bruteforce. decoy는 nat REDIRECT가 tcp dport 5760에만 걸린다(multi_mtd.py:305). cc_bruteforce는 CC_WEB :3000으로 curl POST만 보낸다(attack_lib.py:23, 167-168).
+- mav_port_hop@{0.5, 0.75, 1.0} × cc_bruteforce. hop 규칙은 tcp dport 5760과 그 hop 포트에만 걸린다(multi_mtd.py:146-150, 270-276, 284-291).
+- web_port_hop@{0.5, 0.75, 1.0} × MAVLink 7기법. hop 규칙은 3000과 그 hop 포트에만 걸린다(같은 줄). MAVLink 기법은 tcp ROUTER 5760만 쓴다(attack_lib.py:22, 31-36, 279).
+- A2 공격자의 재탐색 단계는 이 메커니즘들과 닿는다. 그러나 learned_endpoints로 바뀌는 것은 해당 서비스의 끝점뿐이고, 기법이 쓰는 끝점은 바뀌지 않는다.
+
+**측정으로 채우는 칸(§25 plan eb2, 비행, n = 3, 반복 순서 우선).**
+- mav_decoy@{0.5, 1.0} × recon_scan. 5760으로 가는 SYN이 디코이로 가므로 닿는다.
+- rate_limit@{0.5, 0.75, 1.0} × 나머지 MAVLink 6기법. hashlimit이 모든 tcp SYN과 모든 패킷에 걸린다(multi_mtd.py:321-324).
+- mav_port_hop@{0.5, 0.75, 1.0} × {recon_scan, mavlink_fingerprint, mission_extract, battery_spoof, flight_termination}.
+- web_port_hop@{0.5, 0.75, 1.0} × recon_scan.
+- ip_shuffle_move@{0.5, 0.75, 1.0} × {mavlink_fingerprint, battery_spoof, waypoint_inject, flight_termination}. §23 M2에 없는 기법이다.
+- 합계 50칸 × 3 = 150회.
+- §25b 기법에 recon_scan과 waypoint_inject를 더한다(Wi-Fi 메커니즘은 모든 Wi-Fi 트래픽에 닿는다). 지상에서 무공격 성공률이 0인 flight_termination은 loader가 건너뛴다.
+
+**순서.** 스택 0: E-A → §25b → E-C 2/3 → eb2 2/3. 스택 1·2: E-B → E-C → eb2. E-E는 E-C가 끝나고 모든 칸이 n ≥ 2일 때 시작한다. 시작 시점의 n은 보고에 쓴다.
+
+## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
+
+**데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
+
+**평가 1, 배치 모델(주).**
+- 창별 기법 정확도와 macro-F1(정답 label, benign 포함), stage 정확도. none 칸과 MTD 칸을 나눠 보고하고, 메커니즘별로도 보고한다.
+- 수동 청취 탐지: mavlink_fingerprint 창 중 pt_mavlink_fingerprint가 argmax인 비율, 그리고 첫 탐지까지 걸린 창 수.
+- 믿음 평탄성: 공격 창 안에서 연속 창 사이 pt의 총변동 거리 중앙값, 공격 단계가 바뀔 때(recon → 기법) argmax가 바뀐 비율.
+- 지난 결과와 비교: 창별 정확도 0.336(이전 보고), ip_shuffle 믿음 평탄, 수동 청취 미탐지.
+
+**평가 2, 재학습(부).**
+- `train_live_cti.py` 방식 그대로, singles 은행에 E-B 칸의 창을 kind = single로 더한다.
+- 평가는 E-B 칸을 셀 단위 2겹(seed 0)으로 나눠, 학습에 쓰지 않은 겹에서 한다. 같은 겹에서 배치 모델과 비교한다(쌍 bootstrap 95 %, 셀 단위 재표집 5000회).
+- GPU(RTX 5090)에서 학습한다. 다른 프로젝트가 GPU를 쓰고 있으면 기다린다.
+
+**판정(등록).** 재학습 모델의 창별 macro-F1이 배치 모델보다 높고 95 % 구간이 0을 넘으면 "MTD 조건 데이터가 CTI를 개선한다"고 쓴다. 아니면 "개선을 확인하지 못했다"고 쓴다. 폐루프(E-F)에는 등록된 배치 모델을 그대로 쓴다. 재학습 모델은 이 판정과 관계없이 E-F에 넣지 않는다(결과를 본 뒤 모델을 바꾸지 않기 위해서다).
+
+**한계로 쓸 것.** 창 라벨은 공격자 패킷이 있는 창 기준이다. 디코이로 간 트래픽도 공격자 패킷으로 센다.
+
+## §28 E-F: 모든 메커니즘 연속 강도 폐루프, 약 3시간 (2026-12-25 05:5x KST 등록, 실행 전)
+
+**시작 조건(조정자 승인 조건 그대로).** (1) 이 절이 먼저 등록된다. (2) n과 검출 가능한 δ를 아래처럼 정직하게 적는다. (3) §27 E1 budget 0.5의 선택 정책이 §27 스모크를 통과한다. 셋 다 충족하면 다시 묻지 않고 시작한다.
+
+**팔(블록마다 3개, 블록 안 순서 무작위).** (1) PPO: §27 E1, budget 0.5에서 선택된 정책. (2) fine 고정 강도: 같은 행동 공간, 같은 예산. (3) 닫힌 형태: 고정 기준선의 정적 강도 위에 myopic 이동률, CTI 믿음 relevance_i = Σ_t b_t · stop_i(t).
+- 세 팔 모두 등록된 배치 TCN(cti_live)을 쓴다. §29의 재학습 모델은 넣지 않는다.
+- 공격자: 외부자 A2(유선, 재탐색 + 재시도), §21.5 하네스(공격 시작 + 600 s 고정 캡처, 멤버 탐침, FC 상태 시계열).
+
+**결과.** 주 결과 R_600(§19 정의). 부 결과 침해율. 검정은 §21.3과 같다: 블록 짝 차이, 블록 부트스트랩 10000회, Wilcoxon, Holm(2개). 결정 규칙도 §21.3과 같다(두 Holm 하한 > 0, 점 차이 ≥ δ, 침해 비열등 +0.05).
+
+**n과 검출 가능 δ(정직하게).**
+- 스택 5개 × 3시간, run 약 12.5분이면 약 70 run, 즉 약 23블록이다.
+- 폐루프 2의 짝 차이 SD 0.386, 검정력 0.8, Holm 최악 α 0.025(양측), Wilcoxon 보정 ×1.05에서 23블록의 최소 검출 차이는 약 **δ = 0.25**다.
+- 시뮬레이터에서 본 R 차이는 이보다 훨씬 작을 가능성이 높다. 그러면 이 폐루프는 **검정력이 부족하다**. 결과는 "차이의 95 % CI"와 시뮬레이터 예측과의 일치 여부로만 보고하고, "PPO가 낫다"는 주장의 근거로 쓰지 않는다.
+- **성격(조정자 지시로 고친 문구):** 이 폐루프는 **가설 검정이 아니라 실행 가능성 확인**이다(CI만 보고, 검출 가능 δ ≈ 0.25). 위의 결정 규칙은 참고용으로만 계산한다.
+- **정책 실행기:** PR 4 head 52494fce의 mtd/rate_runtime.py RateController(관측, 결정 시점, 행동 처리를 RateEnv에서 그대로 가져옴)를 쓴다. 시간 분할 추첨은 테스트베드에서 실시간 난수를 쓴다. 분포는 시뮬레이터와 같지만, 창마다의 값은 같지 않다.
+- 3시간 상한에 닿으면 진행 중인 run만 마치고 멈춘다. 결과를 보고 늘리거나 줄이지 않는다.
+
+**확인할 것.** 시작 전에 스택마다 팔별 스모크 1 run을 돌린다(분석에서 제외). 폐루프 실행기가 연속 강도 정책(가우시안 머리, 모든 메커니즘 동시)을 그대로 적용하는지 로그로 확인한다.

@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""
+EVAL_CRITERIA §25 (E-B): per-level effect of every mechanism against the outsider A2 attacker, with the CTI link
+logged per window.  WSL host, root, the stack's testbed lock held; TIFS_STACK selects the stack.
+
+A cell = (spec "mech@level" or "none", technique, rep).  Per cell: prepare(context); captures (br.pcap, wifi.pcap)
+for the CTI; MultiMTD with TIFS_STATIC_INTENSITY=prob semantics held at the level for the whole cell (moving
+mechanisms keep moving: Stepper); A2 attacker = recon_scan -> learned endpoints -> technique, one retry after a fresh
+recon if it failed.  meta.json carries every attacker step as a ground-truth step, so cti/build_windows.window_rows
+and the deployed TCN (cti/live_cti_hier.LiveCTIHier.infer_batch, causal, identical to the live call) give the
+per-window CTI outputs offline on the same clock (post: `measure_levels.py windows`).
+
+  measure_levels.py run  --plan eb --part 0/2 --reps 3 --out DIR
+  measure_levels.py windows --out DIR            (.venv_gpu python: adds the pt_/ps_/pn_ columns per window)
+"""
+import argparse
+import json
+import random
+import re
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+
+# --------------------------------------------------------------------------------------------------- plan (§25)
+MAV7 = ["mavlink_fingerprint", "param_extract", "mission_extract", "mode_inject", "battery_spoof",
+        "waypoint_inject", "flight_termination"]
+ALL9 = ["recon_scan", "cc_bruteforce"] + MAV7
+PLANS = {
+    "eb": ([("none", t) for t in ALL9]
+           + [(f"src_quarantine@{l}", t) for l in (0.5, 1.0) for t in ALL9]
+           + [(f"mav_decoy@{l}", t) for l in (0.5, 1.0) for t in MAV7]
+           + [(f"rate_limit@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("recon_scan", "cc_bruteforce",
+                                                                          "mavlink_fingerprint")]
+           + [(f"mav_port_hop@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("param_extract", "mode_inject",
+                                                                             "waypoint_inject")]
+           + [(f"web_port_hop@{l}", "cc_bruteforce") for l in (0.5, 0.75, 1.0)]),
+    # §25c: every (mechanism, technique) pair the plan above and §23 M2 leave out and that is not structurally
+    # no-contact (STRUCTURAL_NO_CONTACT in tools/build_inputs_e.py)
+    "eb2": ([(f"mav_decoy@{l}", "recon_scan") for l in (0.5, 1.0)]
+            + [(f"rate_limit@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("param_extract", "mission_extract",
+                                                                           "mode_inject", "battery_spoof",
+                                                                           "waypoint_inject", "flight_termination")]
+            + [(f"mav_port_hop@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("recon_scan", "mavlink_fingerprint",
+                                                                             "mission_extract", "battery_spoof",
+                                                                             "flight_termination")]
+            + [(f"web_port_hop@{l}", "recon_scan") for l in (0.5, 0.75, 1.0)]
+            + [(f"ip_shuffle_move@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("mavlink_fingerprint", "battery_spoof",
+                                                                                "waypoint_inject",
+                                                                                "flight_termination")]
+            # EVAL_CRITERIA 25 deviation 3: the top level against the techniques M2 covers too (M2 runs one spec x
+            # technique at a time in a shuffled order on stack 0 only; the simulator needs these cells before M2 ends)
+            + [("ip_shuffle_move@1.0", t) for t in ("recon_scan", "param_extract", "mission_extract", "mode_inject",
+                                                     "cc_bruteforce")]),
+    "smoke": [("mav_decoy@0.5", "param_extract"), ("src_quarantine@0.5", "recon_scan")],
+}
+DUR = {"recon_scan": 20, "cc_bruteforce": 20}
+RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
+
+
+# §25 deviation 1 (priority order, 2026-12-25): decisive cells first; nothing dropped, only reordered.
+#   tier 1: levels whose stop is plausibly strictly between 0 and 1 (static mechanisms below 1.0, movers at the middle
+#           rate) and the no-MTD baselines every stop is divided by
+#   tier 2: level 1.0 of every mechanism (near-certain 0 or 1 from earlier matrices) and the movers' slowest rate
+#   tier 3: nothing else is left; kept for completeness
+def tier(spec):
+    if spec == "none":
+        return 1
+    m, _, l = spec.partition("@")
+    l = float(l)
+    if m in ("rate_limit", "mav_decoy", "src_quarantine"):
+        return 1 if l < 1.0 else 2
+    if m in ("mav_port_hop", "web_port_hop", "ip_shuffle_move"):
+        # EVAL_CRITERIA 25 deviation 2: in rate mode the simulator reads mover effect rows at the top level only;
+        # the mid levels are paper-table extras, measured after every rep of tiers 1-2 (EXTRA_TIER)
+        return 1 if l == 1.0 else EXTRA_TIER
+    return 3
+
+
+EXTRA_TIER = 9
+PLANS["prio"] = PLANS["eb"] + PLANS["eb2"]
+
+
+def plan_cells(name, reps, part):
+    cells = PLANS[name]
+    out, extra = [], []
+    for k in range(reps):
+        tiers = sorted({tier(s) for s, _ in cells}) if name == "prio" else [None]
+        for tr in tiers:
+            blk = [c for c in cells if tr is None or tier(c[0]) == tr]
+            random.Random(2000 + k + (0 if tr is None else 100 * tr)).shuffle(blk)
+            (extra if tr == EXTRA_TIER else out).extend((s, t, k) for s, t in blk)
+    out += extra
+    i, n = (int(v) for v in part.split("/"))
+    return out[i::n]
+
+
+def claim(out, cid, stack):
+    """work sharing between stacks: a cell is claimed by creating claims/<cid> (atomic); a claim of this stack left
+    by a run that died before writing its row is released when the stack starts again"""
+    d = out / "claims"
+    d.mkdir(exist_ok=True)
+    try:
+        (d / cid).mkdir()
+    except FileExistsError:
+        return False
+    (d / cid / "by").write_text(str(stack))
+    return True
+
+
+def release_stale(out, stack, done):
+    d = out / "claims"
+    if not d.exists():
+        return
+    for c in d.iterdir():
+        f = c / "by"
+        if c.name not in done and f.exists() and f.read_text().strip() == str(stack):
+            f.unlink()
+            c.rmdir()
+
+
+MAX_TRIES = 3
+# the socket errors that mean "the endpoint the attacker knew is gone" (PR 4 multi_mtd_ppo.NET_BLOCK, same pattern)
+NET_BLOCK = re.compile(r"Connection refused|No route to host|Network is unreachable|Errno 11[013]\b|\(11[013],|"
+                       r"\(101,|Connection timed out", re.I)
+
+
+def row_valid(r):
+    """valid effect row: ok / attack_timeout, or a socket refusal under an active mechanism (its effect, §11.6);
+    any other tool error and every env error are invalid and re-measured"""
+    st = r.get("status", "ok")
+    if st in ("ok", "attack_timeout"):
+        return True
+    if st == "tool_error" and r.get("mech") != "none":
+        lg = r.get("attacker_log") if isinstance(r.get("attacker_log"), dict) else {}
+        return bool(NET_BLOCK.search(str(lg.get("error", ""))))
+    return False
+
+
+def cell_id(s, t, k):
+    return f"{s.replace('@', '_')}__{t}__r{k}"
+
+
+def cmd_run(x):
+    import os
+    os.environ.setdefault("TIFS_STATIC_INTENSITY", "prob")
+    import multi_mtd
+    from multi_mtd import MultiMTD
+    from measure_ips import DEFAULT_KNOWN, STACK_ENV, Stepper
+    from tifs.config import ATTACKER, HARNESS_VERSION, MECHS, STACK
+    from tifs.scenario_runner import attack_status, step_achieved
+    from tifs.taxonomy import CHANGES_VEHICLE
+    from tifs.testbed import (fc_state, kill_attacks, learned_endpoints, parse_events, prepare, run_attack, sh,
+                              start_captures, state_changed, stop)
+    import subprocess
+
+    out = Path(x.out)
+    (out / "runs").mkdir(parents=True, exist_ok=True)
+    shared = x.plan == "prio"
+    rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
+
+    def done_cells():
+        """cells with a valid row, or with MAX_TRIES rows (a cell whose every try is a tool / env error stays invalid
+        and is reported, not retried for ever)"""
+        d, n = set(), {}
+        for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
+            for line in f.read_text().splitlines():
+                if line.strip():
+                    r = json.loads(line)
+                    n[r["cell_id"]] = n.get(r["cell_id"], 0) + 1
+                    if row_valid(r):
+                        d.add(r["cell_id"])
+        return d | {c for c, v in n.items() if v >= MAX_TRIES}
+
+    done = done_cells()
+    if shared:
+        release_stale(out, STACK, done)
+    sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py")
+    cells = plan_cells(x.plan, x.reps, x.part)
+
+    def next_cell():
+        # every time from the top of the order: a cell released by a dead run of any stack is taken next, not lost
+        # behind the runners' positions (2026-12-25: three tier-1 cells were left unclaimed that way)
+        dn = done_cells() if shared else done
+        for s, tech, k in cells:
+            cid = cell_id(s, tech, k)
+            if cid in dn or cid in done:
+                continue
+            if shared and not claim(out, cid, STACK):
+                continue
+            return s, tech, k
+        return None
+
+    while True:
+        nx = next_cell()
+        if nx is None:
+            break
+        s, tech, k = nx
+        cid = cell_id(s, tech, k)
+        done.add(cid)
+        mech, _, lvl = s.partition("@")
+        lvl = float(lvl or 0.0)
+        ips_mode = None
+        if mech == "ip_shuffle_move":                 # keyed move variant (§23), mechanism slot ip_shuffle
+            mech, ips_mode = "ip_shuffle", "move"
+        a = [0.0] * len(MECHS)
+        if mech != "none":
+            a[MECHS.index(mech)] = lvl
+        prep = prepare(x.context)
+        rdir = out / "runs" / cid
+        rdir.mkdir(parents=True, exist_ok=True)
+        mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode)
+        mm.revert_all()
+        procs, _br = start_captures(rdir)
+        t_cap0 = time.time()
+        steps, attempts = [], []
+
+        def do_step(t, known):
+            t0 = time.time()
+            gt_before = fc_state() if t in CHANGES_VEHICLE else None
+            timed_out, rc, out_s = False, None, ""
+            try:
+                r = run_attack(t, DUR.get(t, 15), RATE.get(t, 1.0), known=known, extra_env=STACK_ENV)
+                rc, out_s = r.returncode, r.stdout
+            except subprocess.TimeoutExpired as e:
+                timed_out = True
+                out_s = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+                kill_attacks()
+            log = parse_events(out_s)
+            gt = None
+            if gt_before is not None:
+                after = fc_state()
+                gt = {"fc_before": gt_before, "fc_after": after, "vehicle_changed": state_changed(gt_before, after)}
+            try:
+                ok = step_achieved(t, log, gt, False)
+            except KeyError as e:
+                # no result fields: a timed-out attack (e.g. starved by quarantine) did not achieve -> attack_timeout;
+                # otherwise the tool broke -> recorded as an error, so the row is a tool/env error and not an effect
+                ok = False
+                if not timed_out:
+                    log = dict(log, error=f"attacker output has no result fields ({e})")
+            steps.append({"technique": t, "t_start": t0, "t_end": time.time(), "i": len(steps), "achieved": ok})
+            return log, gt, rc, timed_out, ok
+
+        def run():
+            for i in range(2):
+                rlog, _, _, _, rok = do_step("recon_scan", DEFAULT_KNOWN)
+                known = learned_endpoints(rlog, DEFAULT_KNOWN)
+                if tech == "recon_scan":
+                    attempts.append({"achieved": rok, "attacker_log": rlog, "known": known, "status": "ok"})
+                else:
+                    log, gt, rc, to, ok = do_step(tech, known)
+                    attempts.append({"achieved": ok, "attacker_log": log, "ground_truth": gt, "attack_rc": rc,
+                                     "attack_timeout": to, "status": attack_status(rc, to, log), "known": known,
+                                     "recon_open_ports": rlog.get("open_ports")})
+                if attempts[-1]["achieved"]:
+                    break
+
+        t_on = time.time()
+        try:
+            if mech != "none":
+                with Stepper(mm, a):
+                    time.sleep(1.0)
+                    run()
+            else:
+                run()
+        finally:
+            acts = [e for e in mm.log if e["t"] >= t_on - 1]
+            mm.revert_all()
+            time.sleep(1.0)
+            stop(procs)
+        t_cap1 = time.time()
+        for j, st in enumerate(steps):
+            st["next_technique"] = steps[j + 1]["technique"] if j + 1 < len(steps) else "END"
+        meta = {"run_id": f"eb_s{STACK}_{cid}", "attack": tech, "context": x.context, "kind": "eb_cell",
+                "scenario": "none", "path_str": ">".join(st["technique"] for st in steps),
+                "t_capture_start": t_cap0, "t_capture_end": t_cap1,
+                "t_attack_start": steps[0]["t_start"] if steps else None,
+                "t_attack_end": steps[-1]["t_end"] if steps else None, "steps": steps,
+                "spec": s, "mech": mech, "level": lvl, "intensity": dict(zip(MECHS, a)), "t_mtd_on": t_on,
+                "mtd_log": acts, "stack": STACK}
+        (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
+        last = attempts[-1]
+        row = {"cell_id": cid, "mech": s if mech != "none" else "none", "level": lvl, "tech": tech,
+               "context": x.context, "rep": k, "achieved": any(at["achieved"] for at in attempts),
+               "achieved_first": attempts[0]["achieved"], "n_attempts": len(attempts),
+               "h_s": [round(st["t_end"] - st["t_start"], 2) for st in steps if st["technique"] == "recon_scan"],
+               "attacker_log": last.get("attacker_log"), "ground_truth": last.get("ground_truth"),
+               "status": last.get("status", "ok"), "attack_rc": last.get("attack_rc"),
+               "attack_timeout": last.get("attack_timeout", False), "deceived": False, "attempts": attempts,
+               "static_intensity": "prob", "moves": sum(1 for e in acts if e.get("what") == "move"),
+               "harness_version": HARNESS_VERSION, "attacker": "outsider_A2_rescan", "stack": STACK,
+               "prepare": prep, "run_dir": str(rdir), "t": time.time()}
+        with rows_f.open("a") as f:
+            f.write(json.dumps(row, default=str) + "\n")
+        if not row_valid(row):
+            # a tool / env error says nothing about the mechanism: the cell is measured again (up to MAX_TRIES rows)
+            done.discard(cid)
+            if shared:
+                c = out / "claims" / cid
+                (c / "by").unlink(missing_ok=True)
+                c.rmdir()
+        print(json.dumps({kk: row[kk] for kk in ("cell_id", "achieved", "achieved_first", "h_s", "moves",
+                                                  "status")}), flush=True)
+
+
+def cmd_windows(x):
+    """per-window table on one clock: features -> deployed TCN outputs, intensity vector, step/stage, outcome"""
+    import pandas as pd
+    sys.path.insert(0, str(HERE.parent / "cti"))
+    from build_windows import window_rows
+    from live_cti_hier import LiveCTIHier
+    cti = LiveCTIHier(x.model_dir)
+    out = Path(x.out)
+    rows = {}
+    for f in out.glob("rows_part*.jsonl"):
+        for line in f.read_text().splitlines():
+            r = json.loads(line)
+            rows[r["cell_id"]] = r
+    frames = []
+    for cid, r in sorted(rows.items()):
+        d = Path(r["run_dir"])
+        if not (d / "meta.json").exists():
+            continue
+        meta = json.loads((d / "meta.json").read_text())
+        w = window_rows(d)
+        df = pd.DataFrame(w).fillna(0)
+        df = pd.concat([df.reset_index(drop=True), cti.infer_batch(w).reset_index(drop=True)], axis=1)
+        for m, u in meta["intensity"].items():
+            df[f"u_{m}"] = u
+        df["spec"], df["cell_id"], df["cell_achieved"] = meta["spec"], cid, r["achieved"]
+        frames.append(df)
+        print("ok", cid, len(df), flush=True)
+    pd.concat(frames).to_csv(out / "windows_cti.csv", index=False)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("run")
+    a.add_argument("--plan", default="eb", choices=sorted(PLANS))
+    a.add_argument("--part", default="0/1")
+    a.add_argument("--reps", type=int, default=3)
+    a.add_argument("--context", default="flight")
+    a.add_argument("--out", required=True)
+    w = sub.add_parser("windows")
+    w.add_argument("--out", required=True)
+    w.add_argument("--model-dir", default="/home/user/tifs/results/cti_live")
+    x = ap.parse_args()
+    {"run": cmd_run, "windows": cmd_windows}[x.cmd](x)
+
+
+if __name__ == "__main__":
+    main()

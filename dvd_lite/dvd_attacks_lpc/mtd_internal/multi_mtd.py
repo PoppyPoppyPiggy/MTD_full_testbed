@@ -27,6 +27,7 @@ Flight-safety rule: 7 and 8 are refused in flight (they drop the C2 link).
 from __future__ import annotations
 
 import json
+import os
 import random
 import sys
 import threading
@@ -40,10 +41,30 @@ from tifs.config import ALLOW_LIST as ALLOW, CC, CC_IP, DECOY_PORT as DECOY, MAV
 from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, move_period_s as period  # noqa: E402
 from tifs.testbed import ns, sh  # noqa: E402
 
-from tifs.config import CC_WIFI_IP, HARNESS_V3, NET3, SSH_PORT  # noqa: E402
-from tifs.hop import HOP_KEY, HOP_OVERLAP_S, HOP_SCHEDULE, hop_port  # noqa: E402
+from tifs.config import CC_WIFI_IP, FC_IP, GCS_WIFI_IP, HARNESS_V3, NET3, SIM_IP, SSH_PORT  # noqa: E402
+from tifs.hop import HOP_KEY, HOP_OVERLAP_S, HOP_SCHEDULE, IPS_RANGES, hop_port, ip_alias, load_key  # noqa: E402
 
 CC_WIFI_DEV = "wlan1"                               # hostapd interface of the CC (infra: start.sh --wifi)
+# ip_shuffle variants (2026-12-25, docs/MTD_MECHANISM_REDESIGN.md, EVAL_CRITERIA §23).  Per process, never for a queue:
+#   both  (default) the registered design: published-IP REJECT for non-members + a random alias nobody legitimate uses
+#   block           the published-IP REJECT for non-members only, no alias (a static ACL on the service ports)
+#   move            keyed move, no block: the alias of slot floor(t / P) is derived from the hop key (tifs/hop.py
+#                   ip_alias), the GCS follows it (also the C2 downlink, via the route source address), the published
+#                   IP refuses NEW connections from every client, the previous alias stays open for IPS_OVERLAP_S and
+#                   keeps its established sessions until the next move
+IPS_MODES = ("both", "block", "move")
+IPS_MODE = os.environ.get("TIFS_IPS_MODE", "both")
+IPS_OVERLAP_S = float(os.environ.get("TIFS_IPS_OVERLAP_S", HOP_OVERLAP_S))
+# move mode exempts only testbed infrastructure that is not a C2 client (FC, simulator, the CC's own Wi-Fi address,
+# loopback); the GCS (wired and Wi-Fi) is NOT exempt
+IPS_INFRA = [FC_IP, SIM_IP, CC_WIFI_IP, "127.0.0.0/8"]
+# intensity of mav_decoy and src_quarantine (2026-12-25, docs/MTD_MECHANISM_REDESIGN.md, EVAL_CRITERIA §24).
+#   registered (default): the level does not change the rule (on = every non-member redirected / dropped)
+#   prob: level u = probability that a non-member NEW connection is redirected to the decoy / dropped, decided once
+#         per connection (decoy: nat sees only the first packet; quarantine: the draw is stored in the connmark, so
+#         SYN retransmissions of the same connection get the same decision).  u = 1.0 is the registered rule.
+STATIC_INTENSITY = os.environ.get("TIFS_STATIC_INTENSITY", "registered")
+QMARK_DROP, QMARK_PASS, QMARK_MASK = "0x100", "0x200", "0x300"
 
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
@@ -59,7 +80,22 @@ CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_dec
 
 
 class MultiMTD:
-    def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False):
+    def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False,
+                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None, event_moves=()):
+        # event_moves (EVAL_CRITERIA 28): these keyed movers never move on their own clock; the rate controller
+        # schedules every move (Poisson) and calls move_now(mech).  The keyed slot is then the move counter, which
+        # the members are told on the control channel (param[mech + "_slot"]) instead of computing floor(t / P).
+        self.event_moves = set(event_moves)
+        self._event_n: Dict[str, int] = {m: 0 for m in self.event_moves}
+        self.static_intensity = static_intensity or STATIC_INTENSITY
+        if self.static_intensity not in ("registered", "prob"):
+            raise ValueError(f"static intensity {self.static_intensity!r} not in ('registered', 'prob')")
+        self.ips_mode = ips_mode or IPS_MODE
+        if self.ips_mode not in IPS_MODES:
+            raise ValueError(f"ip_shuffle mode {self.ips_mode!r} not in {IPS_MODES}")
+        self._ips_key = load_key() if self.ips_mode == "move" else ""
+        self._ips_prev = None                         # move mode: (wired, wifi) alias of the previous slot
+        self._ips_prev_open_until = 0.0
         self.im = InternalMTD()
         self.in_flight = in_flight
         self.async_decoy = async_decoy                 # closed loop: do not hold the other mechanisms for ~1.4 s
@@ -119,6 +155,85 @@ class MultiMTD:
         ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
                f"--ctorigdstport {real} -j REJECT --reject-with tcp-reset")
 
+    # ------------------------------------------------------------------ ip_shuffle variants (§23)
+    def _ips_block_rules(self, ch):
+        """the registered published-IP REJECT for non-members (no --ctstate: established sessions are cut too)"""
+        self._allow_rules(ch, "")
+        ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_IP} -p tcp -m multiport --dports {SERVICES},{DECOY} "
+               f"-j REJECT --reject-with tcp-reset")
+        if HARNESS_V3:
+            ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_WIFI_IP} -p tcp -m multiport "
+                   f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
+
+    def _ips_move_rules(self, ch, closed=()):
+        """move mode: NEW connections to the published addresses and to retired aliases are refused for every client
+        but the testbed infrastructure; established sessions are kept (as the port hops)"""
+        self._flush("ip_shuffle")
+        for a in IPS_INFRA:
+            ns(CC, f"iptables -A {ch} -s {a} -j RETURN")
+        for dst in [CC_IP] + ([CC_WIFI_IP] if HARNESS_V3 else []) + [d for d in closed if d]:
+            ns(CC, f"iptables -A {ch} -p tcp -m conntrack --ctstate NEW --ctorigdst {dst} -m multiport "
+                   f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
+
+    def _slot(self, mech, P):
+        if mech in self.event_moves:
+            self.param[mech + "_slot"] = self._event_n[mech]
+            return self._event_n[mech]
+        return int(time.time() // P)
+
+    def move_now(self, mech):
+        """event-driven move of an active keyed mover (event_moves): next slot, same rules as a clock move"""
+        if mech not in self.event_moves or mech not in self.active:
+            return None
+        self._event_n[mech] += 1
+        e = self._apply(mech, self.active[mech])
+        self._last_move[mech] = time.time()
+        self._slot_next.pop(mech, None)
+        return e
+
+    def ips_alias(self, P, slot):
+        """(wired, wifi) alias of a slot, as a key-holding member computes it"""
+        lo, n = IPS_RANGES["wired"]
+        w = ip_alias(self._ips_key, "wired", P, slot, NET3, lo, n)
+        lo, n = IPS_RANGES["wifi"]
+        return w, ip_alias(self._ips_key, "wifi", P, slot, "192.168.13", lo, n)
+
+    def _ips_move(self, a, t0):
+        ch = self._chain("ip_shuffle")
+        P = period(a)
+        slot = self._slot("ip_shuffle", P)
+        new, new_w = self.ips_alias(P, slot)
+        cur = self.param.get("ip_shuffle"), self.param.get("ip_shuffle_wifi")
+        moved = cur != (new, new_w)
+        if moved:
+            old2 = self._ips_prev                       # the alias before the previous one: its sessions end here
+            ns(CC, f"ip addr add {new}/24 dev {self.cc_dev}", check=False)
+            if HARNESS_V3:
+                ns(CC, f"ip addr add {new_w}/24 dev {CC_WIFI_DEV}", check=False)
+                # C2 downlink: mavlink-routerd sends from unconnected sockets bound to 0.0.0.0, so the source
+                # address follows the route; the GCS's MAVProxy (udpin) replies to the latest source
+                ns(CC, f"ip route replace {GCS_WIFI_IP}/32 dev {CC_WIFI_DEV} src {new_w}", check=False)
+            if old2:
+                for addr, dev in ((old2[0], self.cc_dev), (old2[1], CC_WIFI_DEV)):
+                    if addr and addr not in (new, new_w) and addr not in cur:
+                        ns(CC, f"ip addr del {addr}/24 dev {dev}", check=False)
+            self._ips_prev = cur if cur[0] else None
+            self._ips_prev_open_until = time.time() + IPS_OVERLAP_S
+            self._ips_move_rules(ch)                     # previous alias open (overlap)
+            self.param["ip_shuffle"], self.param["ip_shuffle_wifi"] = new, new_w
+        self.param["ip_shuffle_period"] = P             # told to the members (control channel)
+        self._slot_next["ip_shuffle"] = (slot + 1) * P
+        return self._rec("ip_shuffle", "move" if moved else "hold", mode="move", service_ip=new, wifi_service_ip=new_w, slot=slot,
+                         period_s=P, overlap_prev=self._ips_prev, overlap_s=IPS_OVERLAP_S,
+                         apply_s=round(time.time() - t0, 3))
+
+    def _ips_expire(self):
+        if self._ips_prev and self._ips_prev_open_until and time.time() >= self._ips_prev_open_until:
+            self._ips_prev_open_until = 0.0
+            if "ip_shuffle" in self.active:
+                self._ips_move_rules(self._chain("ip_shuffle"), closed=self._ips_prev)
+                self._rec("ip_shuffle", "overlap_end", closed=self._ips_prev)
+
     def _expire_overlap(self):
         now = time.time()
         for mech, t_exp in list(self._hop_prev.items()):
@@ -136,6 +251,13 @@ class MultiMTD:
     def _apply(self, mech, a):
         ch = self._chain(mech)
         t0 = time.time()
+        if mech == "ip_shuffle" and self.ips_mode == "move":
+            return self._ips_move(a, t0)
+        if mech == "ip_shuffle" and self.ips_mode == "block":
+            self._flush(mech)
+            self._ips_block_rules(ch)
+            self.param[mech] = "block"
+            return self._rec(mech, "set", mode="block", apply_s=round(time.time() - t0, 3))
         if mech == "ip_shuffle":
             old = self.param.get(mech)
             new = f"{NET3}.{random.choice([x for x in range(100, 200) if f'{NET3}.{x}' != old])}"
@@ -169,7 +291,7 @@ class MultiMTD:
             # NEW connections that dialled the real port directly are refused; established sessions are kept.
             real = MAV if mech == "mav_port_hop" else WEB
             P = period(a)
-            slot = int(time.time() // P)
+            slot = self._slot(mech, P)
             port = hop_port(HOP_KEY, mech, P, slot)
             prev = self.param.get(mech)
             self._hop_rules(mech, real, [port] + ([prev] if prev and prev != port else []))
@@ -199,9 +321,12 @@ class MultiMTD:
                 # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
                 for src in ALLOW:
                     ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
-                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
+                prob = self.static_intensity == "prob" and a < 0.999
+                stat = f"-m statistic --mode random --probability {a:.4f} " if prob else ""
+                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} {stat}-j REDIRECT --to-ports {DECOY}")
                 self.param[mech] = DECOY
-                return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
+                return self._rec(mech, "move", decoy_port=DECOY, p_redirect=(round(a, 4) if prob else 1.0),
+                                 apply_s=round(time.time() - t0, 3))
             if self.async_decoy and not self.param.get(mech):
                 # redirect installed once the decoy listens (logged then, with its own time stamp)
                 self._decoy_thread = threading.Thread(target=start, daemon=True)
@@ -223,6 +348,16 @@ class MultiMTD:
         if mech == "src_quarantine":
             self._flush(mech)
             self._allow_rules(ch, "")
+            if self.static_intensity == "prob" and a < 0.999:
+                # a non-member NEW connection is dropped with probability a, decided once (connmark); connections
+                # that drew "pass" work normally, so there is no egress drop at this level
+                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
+                       f"-m statistic --mode random --probability {a:.4f} -j CONNMARK --set-xmark {QMARK_DROP}/{QMARK_MASK}")
+                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
+                       f"-j CONNMARK --set-xmark {QMARK_PASS}/{QMARK_MASK}")
+                ns(CC, f"iptables -A {ch} -m connmark --mark {QMARK_DROP}/{QMARK_MASK} -j DROP")
+                self.param[mech] = {"p_drop": round(a, 4)}
+                return self._rec(mech, "set", p_drop=round(a, 4), apply_s=round(time.time() - t0, 3))
             ns(CC, f"iptables -A {ch} -j DROP")
             if HARNESS_V3:                             # both directions: no reply / retransmission to a non-member
                 for d in ALLOW:
@@ -249,10 +384,17 @@ class MultiMTD:
             self._decoy_thread.join(timeout=30)        # a decoy still starting would re-install its redirect
             self._decoy_thread = None
         self._flush(mech)
-        if mech == "ip_shuffle" and self.param.get(mech):
+        if mech == "ip_shuffle" and self.param.get(mech) and self.param[mech] != "block":
             ns(CC, f"ip addr del {self.param[mech]}/24 dev {self.cc_dev}", check=False)
         if mech == "ip_shuffle" and self.param.get("ip_shuffle_wifi"):
             ns(CC, f"ip addr del {self.param.pop('ip_shuffle_wifi')}/24 dev {CC_WIFI_DEV}", check=False)
+        if mech == "ip_shuffle" and self.ips_mode == "move":
+            for addr, dev in zip(self._ips_prev or (), (self.cc_dev, CC_WIFI_DEV)):
+                if addr:
+                    ns(CC, f"ip addr del {addr}/24 dev {dev}", check=False)
+            self._ips_prev, self._ips_prev_open_until = None, 0.0
+            ns(CC, f"ip route del {GCS_WIFI_IP}/32 dev {CC_WIFI_DEV}", check=False)   # C2 source back to the CC
+            self._slot_next.pop(mech, None)
         if mech == "mav_decoy":
             sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
             self.im.state["decoy"] = False
@@ -275,11 +417,16 @@ class MultiMTD:
         now = time.time()
         if self._hop_prev:
             self._expire_overlap()
+        if self._ips_prev_open_until:
+            self._ips_expire()
+        keyed = {"ip_shuffle"} if self.ips_mode == "move" else set()
+        if HOP_SCHEDULE:
+            keyed |= {"mav_port_hop", "web_port_hop"}
         for mech in APPLY_ORDER:
             ai = float(a[MECHS.index(mech)])
             on = mech in self.active
             if (not on and ai > ON) or (on and ai > OFF):
-                if mech in STATIC:
+                if mech in STATIC or (mech == "ip_shuffle" and self.ips_mode == "block"):
                     # static mechanisms have nothing to re-randomise: (re)apply only when switched on or when the
                     # intensity changes, and do it at once (the active level is what the policy observes)
                     if not on or abs(ai - self.active[mech]) >= 0.1:
@@ -288,10 +435,11 @@ class MultiMTD:
                 else:
                     # 2026-12-17: a changed intensity takes effect from the last move (before, the next move stayed
                     # one period of the OLD level away: raising ip_shuffle from 0.5 to 1.0 kept a 120 s wait)
-                    if on and abs(ai - self.active[mech]) >= 0.1 and mech in self._last_move and \
-                            not (HOP_SCHEDULE and mech in ("mav_port_hop", "web_port_hop")):
+                    if on and abs(ai - self.active[mech]) >= 0.1 and mech in self._last_move and mech not in keyed:
                         self.next_move[mech] = min(self.next_move.get(mech, 0), self._last_move[mech] + period(ai))
-                    if not on or now >= self.next_move.get(mech, 0):
+                    if mech in self.event_moves and on:
+                        pass                               # moves come from move_now() only
+                    elif not on or now >= self.next_move.get(mech, 0):
                         if self._apply(mech, ai)["what"] == "refused":
                             continue
                         self._last_move[mech] = now
@@ -313,6 +461,7 @@ class MultiMTD:
         for mech in CHAINS:
             self._flush(mech)
         ns(CC, f"iptables -F {QUAR_OUT}", check=False)       # harmless when the chain does not exist (v1/v2)
+        ns(CC, f"ip route del {GCS_WIFI_IP}/32 dev {CC_WIFI_DEV}", check=False)    # keyed ip_shuffle C2 source
         sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
         dev = ns(CC, "ip -o -4 addr show", check=False).stdout
         for line in dev.splitlines():                          # stale alias IPs from an aborted run

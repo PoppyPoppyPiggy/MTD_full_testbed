@@ -27,8 +27,17 @@ import hashlib, hmac
 def hop_port(key_hex, mech, period_s, slot):
     d = hmac.new(bytes.fromhex(key_hex), f"{mech}|{float(period_s):.3f}|{int(slot)}".encode(), hashlib.sha256).digest()
     return 20000 + int.from_bytes(d[:4], "big") % 40000
+def ip_alias(key_hex, seg, period_s, slot, prefix, lo, n):
+    d = hmac.new(bytes.fromhex(key_hex), f"ip_shuffle|{seg}|{float(period_s):.3f}|{int(slot)}".encode(),
+                 hashlib.sha256).digest()
+    return f"{prefix}.{lo + int.from_bytes(d[:4], 'big') % n}"
 '''
 exec(HOP_PORT_SRC)
+
+# keyed ip_shuffle (TIFS_IPS_MODE=move, 2026-12-25, docs/MTD_MECHANISM_REDESIGN.md D2): the service alias of slot
+# floor(t / P) on each segment is ip_alias(key, seg, P, slot, prefix, lo, n); the same key file as the port hops.
+# Alias ranges: the ones the registered ip_shuffle already used (wired .100-.199, Wi-Fi .150-.199).
+IPS_RANGES = {"wired": (100, 100), "wifi": (150, 50)}
 
 
 def load_key() -> str:
