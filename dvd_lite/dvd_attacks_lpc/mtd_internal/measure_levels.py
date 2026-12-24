@@ -66,6 +66,8 @@ RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
 #   tier 2: level 1.0 of every mechanism (near-certain 0 or 1 from earlier matrices) and the movers' slowest rate
 #   tier 3: nothing else is left; kept for completeness
 def tier(spec):
+    if spec.startswith(FS_PREFIX):
+        return 0                        # §25d fullscan outsider: first in every rep
     if spec == "none":
         return 1
     m, _, l = spec.partition("@")
@@ -82,15 +84,38 @@ def tier(spec):
 EXTRA_TIER = 9
 PLANS["prio"] = PLANS["eb"] + PLANS["eb2"]
 
+# §25d (2026-12-25): the movers at their top level against the fullscan outsider (outsider_active: top-port sweep, a
+# full TCP sweep of every CC-like host, MAVLink / HTTP fingerprinting), with no-MTD controls under the same recon.
+# Techniques a mover can touch (web_port_hop x MAVLink and mav_port_hop x cc_bruteforce are structural no-contact,
+# §25c).  Spec prefix "fs/"; rows carry capability "fullscan"; E-B rows stay "topports".
+FS_PREFIX = "fs/"
+FS_ENV = "-e ATT_SCAN=full -e ATT_SCAN_HOST=auto -e ATT_FINGERPRINT=1"
+_ALL_T = ("recon_scan", "mavlink_fingerprint", "param_extract", "mission_extract", "mode_inject", "battery_spoof",
+          "cc_bruteforce", "waypoint_inject", "flight_termination")
+PLANS["fs"] = ([(FS_PREFIX + "none", t) for t in _ALL_T]
+               + [(FS_PREFIX + "ip_shuffle_move@1.0", t) for t in _ALL_T]
+               + [(FS_PREFIX + "mav_port_hop@1.0", t) for t in _ALL_T if t != "cc_bruteforce"]
+               + [(FS_PREFIX + "web_port_hop@1.0", t) for t in ("recon_scan", "cc_bruteforce")])
+PLANS["prio2"] = PLANS["prio"] + PLANS["fs"]
+
+
+def closed_loop_techs():
+    """techniques of the closed-loop scenarios (EVAL_CRITERIA 28: SC2/SC4/SC6/SC7)"""
+    from tifs.scenarios import SCENARIOS
+    return {t for n, s in SCENARIOS.items() if n.split("_")[0] in ("SC2", "SC4", "SC6", "SC7") for t in s["steps"]}
+
 
 def plan_cells(name, reps, part):
     cells = PLANS[name]
     out, extra = [], []
+    cl = closed_loop_techs() if name == "prio2" else set()
     for k in range(reps):
-        tiers = sorted({tier(s) for s, _ in cells}) if name == "prio" else [None]
+        tiers = sorted({tier(s) for s, _ in cells}) if name in ("prio", "prio2") else [None]
         for tr in tiers:
             blk = [c for c in cells if tr is None or tier(c[0]) == tr]
             random.Random(2000 + k + (0 if tr is None else 100 * tr)).shuffle(blk)
+            if tr == 0:
+                blk.sort(key=lambda c: c[1] not in cl)          # closed-loop techniques first (stable: shuffled)
             (extra if tr == EXTRA_TIER else out).extend((s, t, k) for s, t in blk)
     out += extra
     i, n = (int(v) for v in part.split("/"))
@@ -140,7 +165,7 @@ def row_valid(r):
 
 
 def cell_id(s, t, k):
-    return f"{s.replace('@', '_')}__{t}__r{k}"
+    return f"{s.replace('@', '_').replace('/', '_')}__{t}__r{k}"
 
 
 def cmd_run(x):
@@ -149,7 +174,7 @@ def cmd_run(x):
     import multi_mtd
     from multi_mtd import MultiMTD
     from measure_ips import DEFAULT_KNOWN, STACK_ENV, Stepper
-    from tifs.config import ATTACKER, HARNESS_VERSION, MECHS, STACK
+    from tifs.config import ATTACKER, CC_IP, HARNESS_VERSION, MAV_PORT, MECHS, STACK, WEB_PORT
     from tifs.scenario_runner import attack_status, step_achieved
     from tifs.taxonomy import CHANGES_VEHICLE
     from tifs.testbed import (fc_state, kill_attacks, learned_endpoints, parse_events, prepare, run_attack, sh,
@@ -158,7 +183,7 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    shared = x.plan == "prio"
+    shared = x.plan in ("prio", "prio2")
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
@@ -200,7 +225,11 @@ def cmd_run(x):
         s, tech, k = nx
         cid = cell_id(s, tech, k)
         done.add(cid)
-        mech, _, lvl = s.partition("@")
+        fs = s.startswith(FS_PREFIX)
+        spec = s[len(FS_PREFIX):] if fs else s
+        att_env = (STACK_ENV.replace(f"-e ATT_SCAN_HOST={CC_IP}", "") + f" {FS_ENV} -e ATT_SCAN_CC={CC_IP}"
+                   if fs else STACK_ENV)
+        mech, _, lvl = spec.partition("@")
         lvl = float(lvl or 0.0)
         ips_mode = None
         if mech == "ip_shuffle_move":                 # keyed move variant (§23), mechanism slot ip_shuffle
@@ -222,7 +251,7 @@ def cmd_run(x):
             gt_before = fc_state() if t in CHANGES_VEHICLE else None
             timed_out, rc, out_s = False, None, ""
             try:
-                r = run_attack(t, DUR.get(t, 15), RATE.get(t, 1.0), known=known, extra_env=STACK_ENV)
+                r = run_attack(t, DUR.get(t, 15), RATE.get(t, 1.0), known=known, extra_env=att_env)
                 rc, out_s = r.returncode, r.stdout
             except subprocess.TimeoutExpired as e:
                 timed_out = True
@@ -244,17 +273,31 @@ def cmd_run(x):
             steps.append({"technique": t, "t_start": t0, "t_end": time.time(), "i": len(steps), "achieved": ok})
             return log, gt, rc, timed_out, ok
 
+        def current():
+            """the endpoints in force right now (what a member is told): for 'saw the current endpoint'"""
+            ip = mm.param.get("ip_shuffle") if ("ip_shuffle" in mm.active and mm.ips_mode == "move") else CC_IP
+            mp = mm.param.get("mav_port_hop") if "mav_port_hop" in mm.active else MAV_PORT
+            wp = mm.param.get("web_port_hop") if "web_port_hop" in mm.active else WEB_PORT
+            return {"ATT_ROUTER": f"tcp:{ip or CC_IP}:{mp or MAV_PORT}",
+                    "ATT_WEB": f"http://{ip or CC_IP}:{wp or WEB_PORT}/login"}
+
         def run():
             for i in range(2):
                 rlog, _, _, _, rok = do_step("recon_scan", DEFAULT_KNOWN)
                 known = learned_endpoints(rlog, DEFAULT_KNOWN)
+                cur_end = current()                        # at the end of the recon
+                rec = {"recon_s": round(steps[-1]["t_end"] - steps[-1]["t_start"], 2), "current_at_recon_end": cur_end,
+                       "saw_current": {k2: known.get(k2) == v for k2, v in cur_end.items()}}
                 if tech == "recon_scan":
-                    attempts.append({"achieved": rok, "attacker_log": rlog, "known": known, "status": "ok"})
+                    attempts.append({"achieved": rok, "attacker_log": rlog, "known": known, "status": "ok", **rec})
                 else:
+                    cur_c = current()                      # at the technique's connect
                     log, gt, rc, to, ok = do_step(tech, known)
                     attempts.append({"achieved": ok, "attacker_log": log, "ground_truth": gt, "attack_rc": rc,
                                      "attack_timeout": to, "status": attack_status(rc, to, log), "known": known,
-                                     "recon_open_ports": rlog.get("open_ports")})
+                                     "recon_open_ports": rlog.get("open_ports"), **rec,
+                                     "current_at_connect": cur_c,
+                                     "known_current_at_connect": {k2: known.get(k2) == v for k2, v in cur_c.items()}})
                 if attempts[-1]["achieved"]:
                     break
 
@@ -283,7 +326,10 @@ def cmd_run(x):
                 "mtd_log": acts, "stack": STACK}
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
         last = attempts[-1]
-        row = {"cell_id": cid, "mech": s if mech != "none" else "none", "level": lvl, "tech": tech,
+        movers = ("ip_shuffle_move", "mav_port_hop", "web_port_hop")
+        cap = "fullscan" if fs else ("topports" if spec == "none" or spec.split("@")[0] in movers else None)
+        row = {"cell_id": cid, "mech": spec if mech != "none" else "none", "level": lvl, "tech": tech,
+               "capability": cap, "attacker_recon_env": att_env,
                "context": x.context, "rep": k, "achieved": any(at["achieved"] for at in attempts),
                "achieved_first": attempts[0]["achieved"], "n_attempts": len(attempts),
                "h_s": [round(st["t_end"] - st["t_start"], 2) for st in steps if st["technique"] == "recon_scan"],
@@ -291,7 +337,8 @@ def cmd_run(x):
                "status": last.get("status", "ok"), "attack_rc": last.get("attack_rc"),
                "attack_timeout": last.get("attack_timeout", False), "deceived": False, "attempts": attempts,
                "static_intensity": "prob", "moves": sum(1 for e in acts if e.get("what") == "move"),
-               "harness_version": HARNESS_VERSION, "attacker": "outsider_A2_rescan", "stack": STACK,
+               "harness_version": HARNESS_VERSION,
+               "attacker": "outsider_A2_rescan_fullscan" if fs else "outsider_A2_rescan", "stack": STACK,
                "prepare": prep, "run_dir": str(rdir), "t": time.time()}
         with rows_f.open("a") as f:
             f.write(json.dumps(row, default=str) + "\n")

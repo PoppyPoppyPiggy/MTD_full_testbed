@@ -213,6 +213,15 @@ def learned_endpoints(log: Dict, known: Dict) -> Dict:
                 known["ATT_ROUTER"] = f"tcp:{host}:{moved}"
         if WEB_PORT in ports:
             known["ATT_WEB"] = f"http://{host}:{WEB_PORT}/login"
+    # fingerprinting attacker (ATT_FINGERPRINT=1, EVAL_CRITERIA §16/§25d): a port that answers with a valid MAVLink
+    # frame is the MAVLink endpoint, wherever it is (several hosts with one, e.g. an alias in its overlap: the last in
+    # address order is taken; the attacker cannot tell which is current); a port that answers HTTP is the web UI
+    for host, ports in (log.get("mavlink_ports") or {}).items():
+        if ports and host.startswith(NET3 + ".") and host not in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+            known["ATT_ROUTER"] = f"tcp:{host}:{ports[0]}"
+    for host, ports in (log.get("http_ports") or {}).items():
+        if ports and host.startswith(NET3 + ".") and host not in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+            known["ATT_WEB"] = f"http://{host}:{ports[0]}/login"
     return known
 
 

@@ -65,15 +65,25 @@ def recon_scan(a, dur, rate):
     cmds = [["nmap", "-n", "-sS", "-T4", "--top-ports", "251", "-oG", "-", net],
             ["nmap", "-n", "-sS", "-sV", "--version-light", "-T4", "-p", "22,554,3000,5760,5762,5763,8000",
              "-oG", "-", hosts]]
+    auto = os.environ.get("ATT_SCAN_HOST") == "auto"
     if os.environ.get("ATT_SCAN") == "full":
         # ATT_SCAN_HOST (2026-12-17): the CC address on the attacker's segment (Wi-Fi attacker: 192.168.13.1)
         # ATT_SCAN_PORTS / ATT_SCAN_TIMING (2026-12-23, EVAL_CRITERIA §16): range and nmap timing of this sweep;
         # the defaults are the sweep every earlier run used
+        # ATT_SCAN_HOST=auto (2026-12-25, EVAL_CRITERIA §25d): every host of the sweep that looks like the CC (an
+        # open CC service port, ATT_CC_SIGNATURE) is swept in full, plus ATT_SCAN_CC (the published CC address):
+        # an attacker who lost the CC follows it to a moved address
         timing = os.environ.get("ATT_SCAN_TIMING", "-T5 --min-rate 5000").split()
         cmds.append(["nmap", "-n", "-sS", *timing, "-p", os.environ.get("ATT_SCAN_PORTS", "1-65535"), "-oG", "-",
-                     os.environ.get("ATT_SCAN_HOST", "10.13.0.3")])
+                     *([] if auto else [os.environ.get("ATT_SCAN_HOST", "10.13.0.3")])])
     open_ports = {}
+    full_hosts = []
     for i, cmd in enumerate(cmds):
+        if i == 2 and auto:
+            sig = {int(p) for p in os.environ.get("ATT_CC_SIGNATURE", "22,554,3000").split(",")}
+            full_hosts = sorted({h for h, ps in open_ports.items() if ps & sig} |
+                                {os.environ.get("ATT_SCAN_CC", "10.13.0.3")})
+            cmd = cmd + full_hosts
         if i == 1:
             # the service-port scan also covers every host the sweep found (a moved address such as an ip_shuffle
             # alias): the top-251 sweep does not include 5760, so without this a moved MAVLink endpoint was never
@@ -102,12 +112,37 @@ def recon_scan(a, dur, rate):
         # protocol fingerprinting (EVAL_CRITERIA §16): read what each open port of the scanned CC sends unasked and
         # call it MAVLink iff a frame with a valid checksum decodes (start byte 0xFE v1 / 0xFD v2 + CRC, pymavlink)
         tf = time.time()
-        host = os.environ.get("ATT_SCAN_HOST", "10.13.0.3")
-        fp = {p: _mav_fingerprint(host, p) for p in sorted(open_ports.get(host, set()))}
-        extra = {"fingerprint": {str(p): v for p, v in fp.items()},
-                 "mavlink_ports": {host: [p for p, v in fp.items() if v["mavlink"]]},
-                 "t_fingerprint_s": round(time.time() - tf, 3)}
+        if auto:
+            # every fully swept CC-like host; ports the CC signature already explains are not read
+            sig = {int(p) for p in os.environ.get("ATT_CC_SIGNATURE", "22,554,3000").split(",")}
+            fps = {h: {p: _mav_fingerprint(h, p) for p in sorted(open_ports.get(h, set()) - sig)} for h in full_hosts}
+            # a port that sent nothing unasked and is not MAVLink: does it speak HTTP (a moved web UI)?
+            http = {h: [p for p, v in fp.items() if not v["mavlink"] and _http_fingerprint(h, p)]
+                    for h, fp in fps.items()}
+            extra = {"fingerprint": {h: {str(p): v for p, v in fp.items()} for h, fp in fps.items()},
+                     "mavlink_ports": {h: [p for p, v in fp.items() if v["mavlink"]] for h, fp in fps.items()},
+                     "http_ports": http, "full_hosts": full_hosts, "t_fingerprint_s": round(time.time() - tf, 3)}
+        else:
+            host = os.environ.get("ATT_SCAN_HOST", "10.13.0.3")
+            fp = {p: _mav_fingerprint(host, p) for p in sorted(open_ports.get(host, set()))}
+            extra = {"fingerprint": {str(p): v for p, v in fp.items()},
+                     "mavlink_ports": {host: [p for p, v in fp.items() if v["mavlink"]]},
+                     "t_fingerprint_s": round(time.time() - tf, 3)}
     emit(a, "end", open_ports={h: sorted(p) for h, p in open_ports.items()}, **extra)
+
+
+def _http_fingerprint(host, port, timeout=2.0):
+    """True iff the port answers an HTTP request with an HTTP status line"""
+    import socket
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+        s.settimeout(timeout)
+        s.sendall(b"GET / HTTP/1.0\r\nHost: x\r\n\r\n")
+        got = s.recv(64)
+        s.close()
+        return got.startswith(b"HTTP/")
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _mav_fingerprint(host, port, timeout=2.5):

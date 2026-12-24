@@ -875,6 +875,22 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 **같이 확인할 것(등록).** rate_limit의 범위(conn/s 10/7.5/5)가 공격 속도(cc_bruteforce 4/s)보다 느슨하면 stop 0이 예상된다. 그 경우 "범위가 공격 속도를 넘지 못한다"고 쓰고, 범위를 바꾸려면 따로 등록한다.
 
+## §25d 이동형 메커니즘 × 전 포트 스캔 외부 공격자 (E-B의 능력 변형, 2026-12-25 08:55 KST 등록, 측정 전)
+
+**왜:** §25 E-B의 외부 공격자 재탐색은 상위 251 포트 훑기와 고정 서비스 목록뿐이다(ATT_SCAN 없음). 그래서 mav_port_hop은 어떤 주기에서도 옮겨진 포트를 찾을 수 없고, ip_shuffle은 별칭을 찾지만 서비스 스캔 전에 별칭이 바뀐다. 이 행들은 "찾지 못함" 능력(topports)을 잰 것이다. 시뮬레이터의 주 공격자는 outsider_active(전 포트 스캔 + 지문 식별, §16)이므로 이동형 칸을 그 공격자로 다시 잰다.
+
+**공격자 (outsider_active, fullscan):** 같은 외부 A2 재탐색(재탐색 1회 + 재시도 1회). 재탐색마다 (1) 상위 251 포트 훑기, (2) 서비스 목록 스캔, (3) CC처럼 보이는 모든 호스트(22, 554, 3000 중 하나가 열림)와 공개 CC 주소에 대한 전 TCP 포트 스캔(-T5 --min-rate 5000, §16과 같음), (4) 그 호스트들의 나머지 열린 포트 지문: MAVLink 프레임(체크섬 유효)이면 MAVLink, HTTP 상태줄이면 웹 UI(cti/attack_lib.py ATT_SCAN_HOST=auto). 공격자는 지문으로 찾은 끝점을 쓴다(tifs/testbed.py learned_endpoints).
+
+**칸:** 최상위 수준만(§25 이탈 2). ip_shuffle_move@1.0 × 9개 기법, mav_port_hop@1.0 × cc_bruteforce를 뺀 8개, web_port_hop@1.0 × {recon_scan, cc_bruteforce}(나머지는 §25c 구조적 무접촉), 같은 재탐색의 무-MTD 대조군 × 9개. 칸당 3회 = 84칸. 비행 상황, §25와 같은 하네스.
+
+**순서:** 반복마다 §25d 칸이 먼저 온다(tier 0). 그 안에서는 폐루프 시나리오(SC2/SC4/SC6/SC7)의 기법이 먼저다. 나머지 §25 칸은 그 뒤로 그대로 이어진다(대기열 prio2 = prio + fs, 같은 claim 디렉터리).
+
+**기록:** 행마다 capability="fullscan"(§25 이동형 행과 그 대조군은 "topports", 정적 메커니즘 행은 태그 없음, 공유). 시도마다 재탐색 시간(recon_s), 재탐색이 끝난 때와 기법이 접속하는 때의 현재 끝점, 공격자가 현재 끝점을 알았는지(saw_current, known_current_at_connect). 이 값은 timing 파일의 p_learn.fullscan[mech], 재탐색 시간, ip_shuffle relearn_s로 간다.
+
+**채점:** §25 수정 2와 같다. 연결 거부는 재시도 뒤에만, 그리고 공격자가 마지막으로 현재 끝점을 본 뒤에 이동이 있었을 때만 차단으로 센다(이 기록으로 확인한다). 그 밖의 거부는 무효로 보고 다시 잰다.
+
+**쓰임:** E-E 본 학습은 fullscan 행을 쓴다(`--recon-capability fullscan --effect-capability fullscan`). 파일럿은 topports 행으로 돌리고 그렇게 표시한다. topports 행은 따로 남기고 fullscan 행과 섞지 않는다.
+
 ## §26 E-C: 수준별 자원 비용 다시 재기 (2026-12-25 05:5x KST 등록, 측정 전)
 
 **왜.** (1) 기존 c2_bytes_s가 모두 0이었다(§23 측정 버그). (2) 포트 이동 외 행은 n = 1, 60 s라서 0.5와 0.75에서 이동이 1회뿐이다. (3) Wi-Fi 메커니즘의 legit_unavail은 유선 프로브라서 Wi-Fi 경로 끊김을 못 봤다.
