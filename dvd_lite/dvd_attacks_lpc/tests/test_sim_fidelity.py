@@ -370,3 +370,14 @@ def test_force_on_is_a_floor_every_arm_has():
     forced = mm.evaluate(env, mm.static_policy(np.zeros(len(mm.MECHS), dtype=int)), reps=1)
     assert none["breach"] == 1.0 and forced["breach"] == 0.0
     assert forced["mean_intensity"]["src_quarantine"] > 0
+
+
+def test_measured_relearn_time_replaces_the_port_rescan_for_that_mechanism():
+    env = make_env(SC2)
+    env.timing = timing_for(env)
+    env.reset(env.all_runs[0])
+    i, j = mm.MECHS.index("ip_shuffle"), mm.MECHS.index("mav_port_hop")
+    g_ip, g_mav = env._retry_gap(i), env._retry_gap(j)
+    env.timing["relearn_s"] = {"ip_shuffle": {"samples": [2.5]}}
+    env.reset(env.all_runs[0])
+    assert g_ip != 2.5 and env._retry_gap(i) == 2.5 and env._retry_gap(j) == g_mav

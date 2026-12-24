@@ -326,6 +326,7 @@ class TraceEnv:
     U_BASE, U_STOP, U_RETRY, U_PHASE, U_LEARN, U_RX, U_AMB, U_WEB, U_AMB_RECON = 1, 2, 3, 4, 5, 6, 7, 8, 9
     U_RELEARN, U_D, U_RX_RETRY = 10, 11, 12         # attack-surface profile only
     U_MOVE, U_EXPO = 13, 14                         # move-rate policy only (mtd/rate_policy.py)
+    U_RELEARN_S = 15                                # measured per-mechanism relearn time (timing "relearn_s")
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -378,6 +379,8 @@ class TraceEnv:
         D = self._D()
         if D is not None:
             gap = D
+        elif MECHS[i] in getattr(self, "_relearn_ep", {}):
+            gap = self._relearn_ep[MECHS[i]]
         else:
             rt = self._recon_times()
             a = self.timing["a"]["address" if MECHS[i] == "ip_shuffle" else "port"]
@@ -616,6 +619,13 @@ class TraceEnv:
             ex = self.timing.get("recon_extra_samples") or [0.0]
             self.recon_extra = ex[min(len(ex) - 1, int(self._u(self.U_RX) * len(ex)))]
             self._D_ep = None
+            # measured time to relearn a moved endpoint, per mechanism (e.g. the /24 alias sweep for ip_shuffle,
+            # MTD_MECHANISM_REDESIGN §4 M3): replaces the port re-scan in the retry gap of that mechanism
+            self._relearn_ep = {}
+            for j, (m, d) in enumerate(sorted((self.timing.get("relearn_s") or {}).items())):
+                smp = d["samples"] if isinstance(d, dict) else d
+                if smp:
+                    self._relearn_ep[m] = float(smp[min(len(smp) - 1, int(self._u(self.U_RELEARN_S, j) * len(smp)))])
             if self.surface is not None:
                 exr = self.timing.get("recon_extra_retry_samples") or [0.0]
                 self.recon_extra_retry = exr[min(len(exr) - 1, int(self._u(self.U_RX_RETRY) * len(exr)))]
@@ -1382,7 +1392,7 @@ def main():
                              f"(e.g. {miss[:3]}): their port hops would never work")
         env.timing = {"a": tm["a"], "recon": tm["recon"], "p_learn_used": pl, "recon_extra_samples": extra,
                       "moving": moving, "observe_delay_s": x.observe_delay, "overlap_s": x.hop_overlap,
-                      "move_model": x.move_model}
+                      "move_model": x.move_model, "relearn_s": tm.get("relearn_s")}
         h_src["timing_model"] = {"file": x.timing_model, "a": tm["a"], "recon_capability": x.recon_capability,
                                  "p_learn": pl, "attacker_standing": x.attacker_standing,
                                  "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
