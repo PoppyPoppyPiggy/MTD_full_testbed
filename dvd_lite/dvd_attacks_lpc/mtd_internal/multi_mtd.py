@@ -58,6 +58,13 @@ IPS_OVERLAP_S = float(os.environ.get("TIFS_IPS_OVERLAP_S", HOP_OVERLAP_S))
 # move mode exempts only testbed infrastructure that is not a C2 client (FC, simulator, the CC's own Wi-Fi address,
 # loopback); the GCS (wired and Wi-Fi) is NOT exempt
 IPS_INFRA = [FC_IP, SIM_IP, CC_WIFI_IP, "127.0.0.0/8"]
+# intensity of mav_decoy and src_quarantine (2026-12-25, docs/MTD_MECHANISM_REDESIGN.md, EVAL_CRITERIA §24).
+#   registered (default): the level does not change the rule (on = every non-member redirected / dropped)
+#   prob: level u = probability that a non-member NEW connection is redirected to the decoy / dropped, decided once
+#         per connection (decoy: nat sees only the first packet; quarantine: the draw is stored in the connmark, so
+#         SYN retransmissions of the same connection get the same decision).  u = 1.0 is the registered rule.
+STATIC_INTENSITY = os.environ.get("TIFS_STATIC_INTENSITY", "registered")
+QMARK_DROP, QMARK_PASS, QMARK_MASK = "0x100", "0x200", "0x300"
 
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
@@ -74,7 +81,10 @@ CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_dec
 
 class MultiMTD:
     def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False,
-                 ips_mode: Optional[str] = None):
+                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None):
+        self.static_intensity = static_intensity or STATIC_INTENSITY
+        if self.static_intensity not in ("registered", "prob"):
+            raise ValueError(f"static intensity {self.static_intensity!r} not in ('registered', 'prob')")
         self.ips_mode = ips_mode or IPS_MODE
         if self.ips_mode not in IPS_MODES:
             raise ValueError(f"ip_shuffle mode {self.ips_mode!r} not in {IPS_MODES}")
@@ -290,9 +300,12 @@ class MultiMTD:
                 # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
                 for src in ALLOW:
                     ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
-                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} -j REDIRECT --to-ports {DECOY}")
+                prob = self.static_intensity == "prob" and a < 0.999
+                stat = f"-m statistic --mode random --probability {a:.4f} " if prob else ""
+                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} {stat}-j REDIRECT --to-ports {DECOY}")
                 self.param[mech] = DECOY
-                return self._rec(mech, "move", decoy_port=DECOY, apply_s=round(time.time() - t0, 3))
+                return self._rec(mech, "move", decoy_port=DECOY, p_redirect=(round(a, 4) if prob else 1.0),
+                                 apply_s=round(time.time() - t0, 3))
             if self.async_decoy and not self.param.get(mech):
                 # redirect installed once the decoy listens (logged then, with its own time stamp)
                 self._decoy_thread = threading.Thread(target=start, daemon=True)
@@ -314,6 +327,16 @@ class MultiMTD:
         if mech == "src_quarantine":
             self._flush(mech)
             self._allow_rules(ch, "")
+            if self.static_intensity == "prob" and a < 0.999:
+                # a non-member NEW connection is dropped with probability a, decided once (connmark); connections
+                # that drew "pass" work normally, so there is no egress drop at this level
+                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
+                       f"-m statistic --mode random --probability {a:.4f} -j CONNMARK --set-xmark {QMARK_DROP}/{QMARK_MASK}")
+                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
+                       f"-j CONNMARK --set-xmark {QMARK_PASS}/{QMARK_MASK}")
+                ns(CC, f"iptables -A {ch} -m connmark --mark {QMARK_DROP}/{QMARK_MASK} -j DROP")
+                self.param[mech] = {"p_drop": round(a, 4)}
+                return self._rec(mech, "set", p_drop=round(a, 4), apply_s=round(time.time() - t0, 3))
             ns(CC, f"iptables -A {ch} -j DROP")
             if HARNESS_V3:                             # both directions: no reply / retransmission to a non-member
                 for d in ALLOW:

@@ -130,6 +130,59 @@ def test_move_mode_revert_restores_route(monkeypatch):
     assert f"ip route del {GCS_WIFI_IP}/32 dev wlan1" in calls
 
 
+def make_static(monkeypatch, si):
+    calls = []
+    ok = types.SimpleNamespace(returncode=0, stdout="")
+    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.append(cmd) or ok)
+    monkeypatch.setattr(multi_mtd, "sh", lambda cmd, check=False: calls.append(cmd) or ok)
+    im = types.SimpleNamespace(state={}, _start_decoy=lambda: None)
+    monkeypatch.setattr(multi_mtd, "InternalMTD", lambda: im)
+    mm = multi_mtd.MultiMTD(in_flight=True, static_intensity=si)
+    mm.cc_dev = "eth0"
+    return mm, calls
+
+
+def one(mech, level):
+    a = [0.0] * len(MECHS)
+    a[MECHS.index(mech)] = level
+    return a
+
+
+def test_static_registered_level_is_noop(monkeypatch):
+    for lv in (0.5, 1.0):
+        mm, calls = make_static(monkeypatch, None)
+        mm.step(one("src_quarantine", lv))
+        mm.step(one("mav_decoy", lv))
+        assert not any("statistic" in c for c in calls)
+        assert any(c.endswith("-j DROP") and "TM_SRC_QUARANTI" in c for c in calls)
+
+
+def test_static_prob_quarantine_per_connection(monkeypatch):
+    mm, calls = make_static(monkeypatch, "prob")
+    mm.step(one("src_quarantine", 0.5))
+    draw = [c for c in calls if "statistic" in c]
+    assert len(draw) == 1 and "--probability 0.5000" in draw[0] and "CONNMARK" in draw[0]
+    assert any(f"--mark {multi_mtd.QMARK_DROP}/{multi_mtd.QMARK_MASK} -j DROP" in c for c in calls)
+    assert not any(c.startswith(f"iptables -A {multi_mtd.QUAR_OUT} -j DROP") for c in calls)   # no egress drop
+    assert any(f"-s {GCS_IP} " in c and "RETURN" in c for c in calls)                          # members exempt
+    n = len(calls)
+    mm.step(one("src_quarantine", 1.0))                       # level change: re-applied as the full ACL
+    new = calls[n:]
+    assert not any("statistic" in c for c in new)
+    assert any(c.endswith("-j DROP") and "TM_SRC_QUARANTI" in c for c in new)
+
+
+def test_static_prob_decoy(monkeypatch):
+    mm, calls = make_static(monkeypatch, "prob")
+    mm.step(one("mav_decoy", 0.75))
+    red = [c for c in calls if "REDIRECT" in c and "TM_MAV_DECOY" in c]
+    assert red and "--probability 0.7500" in red[-1]
+    assert mm.log[-1]["p_redirect"] == 0.75
+    mm.step(one("mav_decoy", 1.0))
+    red = [c for c in calls if "REDIRECT" in c and "TM_MAV_DECOY" in c]
+    assert "statistic" not in red[-1]
+
+
 def test_ip_alias_deterministic_and_in_range():
     for slot in range(50):
         a = hop.ip_alias(KEY, "wired", 20.0, slot, NET3, 100, 100)
