@@ -391,3 +391,17 @@ def test_unmeasured_levels_can_be_masked():
     env.level_measured = lm
     mk = env.mask(False)
     assert not mk[i, 1:-1].any() and mk[i, -1]
+
+
+def test_effect_rows_of_another_capability_are_not_pooled(tmp_path):
+    rows = ([{"mech": "none", "tech": "mode_inject", "achieved": True}] * 2
+            + [{"mech": "mav_port_hop@1.0", "tech": "mode_inject", "achieved": False, "capability": "topports"}] * 2
+            + [{"mech": "mav_port_hop@1.0", "tech": "mode_inject", "achieved": True, "capability": "fullscan"}] * 2)
+    f = tmp_path / "eff.json"
+    f.write_text(json.dumps({"rows": rows}))
+    assert mm.load_effect(str(f))[0][("mav_port_hop", 1.0, "mode_inject")] == 0.5          # pooled
+    mm.EFFECT_CAPABILITY = "fullscan"
+    try:
+        assert mm.load_effect(str(f))[0][("mav_port_hop", 1.0, "mode_inject")] == 0.0
+    finally:
+        mm.EFFECT_CAPABILITY = None

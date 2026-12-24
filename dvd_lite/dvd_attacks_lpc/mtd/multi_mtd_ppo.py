@@ -140,6 +140,9 @@ def effect_row_use(r):
 # slot's own rows are dropped, so one action slot can be re-measured under a corrected design without changing
 # the action space.  Set by --mech-rows.
 MECH_ROWS = {}
+# effect rows can carry the attacker's recon capability ("capability": "topports" | "fullscan" | ...); rows of
+# another capability are dropped, untagged rows are kept (shared).  Set by --effect-capability.
+EFFECT_CAPABILITY = None
 
 
 def _map_mech(name):
@@ -158,6 +161,9 @@ def _effect_df(path):
     for r in json.loads(Path(path).read_text())["rows"]:
         mech = _map_mech(r["mech"])
         if mech is None:
+            continue
+        cap = r.get("capability")
+        if EFFECT_CAPABILITY is not None and cap is not None and cap != EFFECT_CAPABILITY:
             continue
         r = {**r, "mech": mech}
         u = effect_row_use(r)
@@ -1221,6 +1227,9 @@ def main():
     ap.add_argument("--missing-effect", default="refuse", choices=["refuse", "zero"],
                     help="a choosable mechanism x technique cell with no measured effect: refuse to run (default) or "
                          "take effect 0 (listed under attacker_model.missing_effect_cells)")
+    ap.add_argument("--effect-capability", default="",
+                    help="use only effect rows whose 'capability' tag is this (e.g. fullscan) plus untagged rows; "
+                         "rows measured with another recon capability (e.g. topports) are not pooled in")
     ap.add_argument("--mech-rows", default="",
                     help="slot=variant,...: use the effect and resource rows of a measured variant for a mechanism "
                          "slot, e.g. ip_shuffle=ip_shuffle_move (docs/MTD_MECHANISM_REDESIGN.md)")
@@ -1347,6 +1356,15 @@ def main():
                          "rows embed the allow-list block (docs/MTD_MECHANISM_REDESIGN.md §1)")
     if any(k not in MECHS for k in MECH_ROWS):
         raise SystemExit(f"--mech-rows: unknown slot in {x.mech_rows} (slots: {MECHS})")
+    global EFFECT_CAPABILITY
+    EFFECT_CAPABILITY = x.effect_capability or None
+    caps = {r.get("capability") for r in json.loads(Path(x.effect).read_text())["rows"]} - {None}
+    if len(caps) > 1 and EFFECT_CAPABILITY is None:
+        raise SystemExit(f"effect file has rows of several recon capabilities {sorted(caps)}: choose one with "
+                         f"--effect-capability (they must not be pooled)")
+    if EFFECT_CAPABILITY and x.timing_model and EFFECT_CAPABILITY != x.recon_capability:
+        raise SystemExit(f"--effect-capability {EFFECT_CAPABILITY} but --recon-capability {x.recon_capability}: "
+                         "the timing race and the effect rows would assume different attackers")
     S, base = load_effect(x.effect)
     if x.scenarios:
         missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
@@ -1489,6 +1507,7 @@ def main():
     h_src["forced_on"] = x.force_on or None
     h_src["mech_rows"] = MECH_ROWS or None
     h_src["ip_shuffle_design"] = x.ip_shuffle_design
+    h_src["effect_capability"] = x.effect_capability or None
     if x.unmeasured_levels is None:
         x.unmeasured_levels = "mask" if (x.action_space == "rate" and x.static_intensity == "continuous") else "fallback"
     if x.unmeasured_levels == "mask":
