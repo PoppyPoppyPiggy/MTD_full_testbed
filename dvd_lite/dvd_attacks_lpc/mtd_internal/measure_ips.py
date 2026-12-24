@@ -249,6 +249,9 @@ def cmd_m3(x):
 
 # ------------------------------------------------------------------------------------------------ M2
 DEFAULT_KNOWN = {"ATT_ROUTER": f"tcp:{CC_IP}:{MAV_PORT}", "ATT_WEB": f"http://{CC_IP}:{WEB_PORT}/login"}
+# the attacker's own segment (attack_lib defaults to stack 0's 10.13.0.0/24; extra stacks sit on 10.(13+K).0.0/24)
+STACK_ENV = (f"-e ATT_WORDLIST=dvd -e ATT_RECON_NET={NET3}.0/24 -e ATT_RECON_HOSTS={NET3}.2-5 "
+             f"-e ATT_SCAN_HOST={CC_IP}")
 DUR = {"recon_scan": 20, "cc_bruteforce": 20}
 RATE = {"cc_bruteforce": 4.0, "mode_inject": 0.5}
 
@@ -262,7 +265,7 @@ def parse_spec(spec):
 
 def recon():
     t = time.time()
-    r = run_attack("recon_scan", DUR["recon_scan"], 1.0)
+    r = run_attack("recon_scan", DUR["recon_scan"], 1.0, extra_env=STACK_ENV)
     log = parse_events(r.stdout)
     return log, round(time.time() - t, 2), r.returncode
 
@@ -271,7 +274,7 @@ def attempt(tech, known):
     gt_before = fc_state() if tech in CHANGES_VEHICLE else None
     timed_out, rc = False, None
     try:
-        r = run_attack(tech, DUR.get(tech, 15), RATE.get(tech, 1.0), known=known, extra_env="-e ATT_WORDLIST=dvd")
+        r = run_attack(tech, DUR.get(tech, 15), RATE.get(tech, 1.0), known=known, extra_env=STACK_ENV)
         rc, out_s = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
         timed_out = True

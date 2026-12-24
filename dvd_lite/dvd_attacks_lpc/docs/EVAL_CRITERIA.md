@@ -845,3 +845,31 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - fc_stream_div: 제외(폐루프 2에서 572회 이동 중 적용 확인 0, "구현했지만 실현 안 됨"으로 보고).
 - 플래그 기본값(`registered`)은 이전 동작 그대로다. u = 1.0과 기본값의 규칙이 등록 규칙과 같음은 tests/test_ips_modes.py가 확인한다(5f9a7dc).
 - 수준 사이 u는 시뮬레이터에서 측정된 두 수준의 시간 분할로 구현한다(`--static-intensity continuous`, PR 4 §7). 측정하지 않은 중간 설정을 지어내지 않는다.
+
+## §25 E-B: 메커니즘별 수준 효과와 CTI 창별 기록 (2026-12-25 05:4x KST 등록, 측정 전)
+
+**왜.** 커버리지 점검(읽기 전용) 결과, §20 효과 입력의 0.5·0.75 칸은 18쌍 중 2쌍만 측정됐고 나머지는 1.0 값을 대신 썼다. 또 유효한 효과 행의 공격자는 모두 허용 목록 안에 있었다(Wi-Fi 서브넷 전체가 ALLOW_LIST). 그래서 허용 목록 RETURN을 먼저 쓰는 메커니즘(ip_shuffle, rate_limit, src_quarantine, mav_decoy)의 stop은 구성상 0이었다.
+
+**공격자.** 외부자 A2: 유선 공격자 컨테이너(NET3.240, 허용 목록 밖). 공격 전마다 재탐색(recon_scan, 자기 스택의 /24) → learned_endpoints → 기법. 실패하면 새 탐색 후 1회 재시도. 기존 허용 목록 공격자 행은 "내부자(허용 목록) 조건"으로 그대로 둔다.
+
+**칸(비행, n = 3, 반복마다 순서 섞음 seed 2000+k, 반복 0을 먼저 끝냄).** `mtd_internal/measure_levels.py run --plan eb`. `TIFS_STATIC_INTENSITY=prob`(§24).
+- none × 9 기법(recon_scan, cc_bruteforce, mavlink_fingerprint, param_extract, mission_extract, mode_inject, battery_spoof, waypoint_inject, flight_termination).
+- src_quarantine@{0.5, 1.0} × 9.
+- mav_decoy@{0.5, 1.0} × MAVLink 7.
+- rate_limit@{0.5, 0.75, 1.0} × {recon_scan, cc_bruteforce, mavlink_fingerprint}. link_flood는 무공격 성공률이 0이라 제외.
+- mav_port_hop@{0.5, 0.75, 1.0} × {param_extract, mode_inject, waypoint_inject}. 시간 경쟁 모델의 검증용이다.
+- web_port_hop@{0.5, 0.75, 1.0} × cc_bruteforce.
+- ip_shuffle은 §23 M2가 맡는다. wifi_psk_rot, wifi_chan_hop(지상만)은 이번 회차에서 측정하지 않고 1.0 대체를 유지한다. 시간이 남으면 추가하고, 못 하면 보고에 쓴다.
+- 합계 62칸 × 3 = 186회, 스택 1과 2에 반씩(`--part 0/2`, `1/2`).
+
+**칸마다 기록(같은 시계).** br.pcap, wifi.pcap, meta.json(공격 단계마다 기법·시작·끝·성공, 다음 기법), MTD 행동 로그, 강도 벡터 u.
+- `measure_levels.py windows`가 1 s 창마다 tifs/features.py 특징 → 배치된 TCN(cti/live_cti_hier.LiveCTIHier.infer_batch, 인과적이라 라이브 호출과 같다) → pt_/ps_/pn_ 열을 붙인다. 열 이름은 시뮬레이터 관측(export_ppo_pred.py)과 같다. 여기에 u_<메커니즘>, 정답 label/stage, 칸 결과를 붙인다.
+- 추론은 오프라인 재생이다. 라이브 폐루프와 같은 특징 코드와 같은 모델을 쓴다. "배치 모델을 기록 위에서 재생했다"고 쓴다.
+
+**효과 행.** PR 4 load_effect 형식(mech "name@level", tech, context, achieved). stop = 1 − 성공률 / none 성공률. 등록 기준은 첫 시도와 재시도 포함 둘 다 보고하고, 시뮬레이터 입력은 재시도 포함(A2)이다.
+
+**판정(등록).** 수준마다 k/n와 Wilson 95 %를 쓴다. 0.5와 1.0의 차이가 n = 3에서 구분되지 않으면 "이 n에서는 수준 차이를 확인하지 못했다"고 쓴다. 단조성이 깨지면(낮은 수준이 더 많이 막음) 그대로 보고한다.
+
+**스모크 공개.** 등록 전에 스택 1에서 2칸(mav_decoy@0.5 × param_extract: 성공, src_quarantine@0.5 × recon_scan: 성공, 각 1회)을 스크립트 점검용으로 돌렸다. 이 두 행은 results/eb25_smoke_s1에 두고 분석에 쓰지 않는다. 첫 스모크에서 공격자가 스택 0의 서브넷(10.13.0.0/24, attack_lib 기본값)을 탐색하는 버그를 찾아 고쳤다(STACK_ENV). Docker 브리지 격리 때문에 응답은 호스트 게이트웨이(10.13.0.1)에서만 왔고, 그때 스택 0은 공격자 없는 M1 비용 측정 중이었다.
+
+**같이 확인할 것(등록).** rate_limit의 범위(conn/s 10/7.5/5)가 공격 속도(cc_bruteforce 4/s)보다 느슨하면 stop 0이 예상된다. 그 경우 "범위가 공격 속도를 넘지 못한다"고 쓰고, 범위를 바꾸려면 따로 등록한다.
