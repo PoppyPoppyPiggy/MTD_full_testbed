@@ -83,6 +83,9 @@ def load_resources(path):
     worst C2 heartbeat gap with the mechanism at that level, gap[ctx][m, level].  A context that was not measured
     borrows the other one (recorded in `measured_in`)."""
     rows = pd.DataFrame(json.loads(Path(path).read_text())["rows"])
+    if MECH_ROWS:
+        rows["mech"] = rows["mech"].map(_map_mech)
+        rows = rows[rows["mech"].notna()]
     U = {c: np.zeros((M, L, len(RESOURCES))) for c in CONTEXTS}
     gap = {c: np.zeros((M, L)) for c in CONTEXTS}
     have = {c: np.zeros((M, L), dtype=bool) for c in CONTEXTS}
@@ -132,9 +135,31 @@ def effect_row_use(r):
     return "drop"
 
 
+# measured variants of a mechanism (2026-12-24, docs/MTD_MECHANISM_REDESIGN.md): {slot: row name}.  Effect and
+# resource rows named after the variant (e.g. ip_shuffle_move@1.0) are used for the slot (ip_shuffle@1.0) and the
+# slot's own rows are dropped, so one action slot can be re-measured under a corrected design without changing
+# the action space.  Set by --mech-rows.
+MECH_ROWS = {}
+
+
+def _map_mech(name):
+    """row mechanism name -> slot name, or None to drop the row (a slot whose rows come from a variant)"""
+    base, at, lvl = str(name).partition("@")
+    for slot, var in MECH_ROWS.items():
+        if base == var:
+            return slot + at + lvl
+        if base == slot:
+            return None
+    return name
+
+
 def _effect_df(path):
     rows = []
     for r in json.loads(Path(path).read_text())["rows"]:
+        mech = _map_mech(r["mech"])
+        if mech is None:
+            continue
+        r = {**r, "mech": mech}
         u = effect_row_use(r)
         if u == "blocked":
             r = {**r, "achieved": False}
@@ -267,6 +292,7 @@ class TraceEnv:
         # review 2026-12-23: before this, A2 never retried a base failure (breach too low for every arm);
         # --legacy-a2-base restores the registered behaviour for reproduction
         self.retry_base_failures = True
+        self.forced = None                   # --force-on: minimum level per mechanism in every arm (None: none)
         self.crn, self._draw = None, {}
         # simulator-testbed fidelity options (2026-12-20, docs/SIM_FIDELITY_FIXES.md).  Defaults reproduce every
         # registered number; each option corrects one structural difference found in docs/SIM_REAL_GAP_A2.md.
@@ -615,6 +641,8 @@ class TraceEnv:
 
     def step(self, lv):
         lv = np.where(self._mk[np.arange(M), lv], lv, 0)
+        if self.forced is not None:                        # --force-on: a posture every arm has (e.g. the ACL)
+            lv = np.maximum(lv, np.where(self._mk[np.arange(M), self.forced], self.forced, 0))
         self.lv = lv
         use = self._use(lv)
         self.t += 1                                        # the action acts on the NEXT window
@@ -949,6 +977,8 @@ def urs_policy(epoch_s=1):
         if env.t == 0 or env.t % max(1, int(epoch_s)) == 0 or getattr(env, "_urs_lv", None) is None:
             allowed = [np.flatnonzero(env._mk[i]) for i in range(M)]
             lv = np.array([a[int(rng.integers(len(a)))] for a in allowed])
+            fz = env.forced if env.forced is not None else np.zeros(M, dtype=int)
+            lv = np.maximum(lv, np.where(env._mk[np.arange(M), fz], fz, 0))
             B = getattr(env, "budgets", None)
             Uc = env.U[env.ctx]
             while B is not None:
@@ -957,13 +987,13 @@ def urs_policy(epoch_s=1):
                 if not len(over):
                     break
                 k = over[np.argmax(use[over] - B[over])]
-                act = [i for i in np.flatnonzero(lv > 0) if Uc[i, lv[i], k] > 0]
+                act = [i for i in np.flatnonzero(lv > fz) if Uc[i, lv[i], k] > 0]
                 if not act:
                     break
                 i = act[int(rng.integers(len(act)))]
                 # next lower level the context mask allows (allowed levels need not be contiguous) that saves on k
                 lower = [j for j in range(lv[i] - 1, 0, -1) if env._mk[i, j] and Uc[i, j, k] < Uc[i, lv[i], k]]
-                lv[i] = lower[0] if lower else 0
+                lv[i] = max(lower[0] if lower else 0, int(fz[i]))
             env._urs_lv = lv
         return env._urs_lv
     return pol
@@ -1171,6 +1201,16 @@ def main():
     ap.add_argument("--missing-effect", default="refuse", choices=["refuse", "zero"],
                     help="a choosable mechanism x technique cell with no measured effect: refuse to run (default) or "
                          "take effect 0 (listed under attacker_model.missing_effect_cells)")
+    ap.add_argument("--mech-rows", default="",
+                    help="slot=variant,...: use the effect and resource rows of a measured variant for a mechanism "
+                         "slot, e.g. ip_shuffle=ip_shuffle_move (docs/MTD_MECHANISM_REDESIGN.md)")
+    ap.add_argument("--ip-shuffle-design", default="legacy", choices=["legacy", "keyed"],
+                    help="legacy: as registered (allow-listed sources exempt, keep the published address; non-members "
+                         "refused there). keyed: every client follows a key-derived address (MT6D-style), no exemption, "
+                         "old address kept for the overlap; needs --mech-rows ip_shuffle=<measured variant>")
+    ap.add_argument("--force-on", default="",
+                    help="mech@level,...: a posture every arm has and no policy can lower (cost charged to every "
+                         "arm), e.g. src_quarantine@1.0 for the allow-list ACL baseline")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
@@ -1269,6 +1309,13 @@ def main():
         keep = set(x.scenarios.split(","))
         sc = pred.groupby("run_id").apply(run_scenario)
         pred = pred[pred["run_id"].map(sc).isin(keep)].reset_index(drop=True)
+    global MECH_ROWS
+    MECH_ROWS = dict(kv.split("=", 1) for kv in x.mech_rows.split(",") if kv)
+    if x.ip_shuffle_design == "keyed" and "ip_shuffle" not in MECH_ROWS:
+        raise SystemExit("--ip-shuffle-design keyed needs --mech-rows ip_shuffle=<variant>: the registered ip_shuffle "
+                         "rows embed the allow-list block (docs/MTD_MECHANISM_REDESIGN.md §1)")
+    if any(k not in MECHS for k in MECH_ROWS):
+        raise SystemExit(f"--mech-rows: unknown slot in {x.mech_rows} (slots: {MECHS})")
     S, base = load_effect(x.effect)
     if x.scenarios:
         missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
@@ -1324,8 +1371,8 @@ def main():
         # (none: wifi_path_v3_allowdev, 7/7 achieved) and only the port hops follow the timing race; an outsider
         # (not allow-listed, the timing race's wired attacker) also races ip_shuffle
         moving = dict(TraceEnv.ENDPOINT_MOVING)
-        if x.attacker_standing == "member":
-            moving.pop("ip_shuffle")
+        if x.attacker_standing == "member" and x.ip_shuffle_design == "legacy":
+            moving.pop("ip_shuffle")                   # keyed design: no exemption, the member races it too
         if x.observe_delay is not None:
             pl.update({m: 1.0 for m in moving})        # an observer learns the moved endpoint from the traffic
         miss = sorted(str(g["run_id"].iloc[0]) for g in env.all_runs
@@ -1396,6 +1443,16 @@ def main():
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
     env.exclude = set(m for m in x.exclude.split(",") if m)
+    if x.force_on:
+        env.forced = np.zeros(M, dtype=int)
+        for spec in x.force_on.split(","):
+            m, _, l = spec.partition("@")
+            if m not in MECHS or float(l or 1.0) not in LEVELS or m in env.exclude:
+                raise SystemExit(f"--force-on {spec}: unknown or excluded mechanism / level")
+            env.forced[MECHS.index(m)] = LEVELS.index(float(l or 1.0))
+    h_src["forced_on"] = x.force_on or None
+    h_src["mech_rows"] = MECH_ROWS or None
+    h_src["ip_shuffle_design"] = x.ip_shuffle_design
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
     env.base_ctx = load_effect_base_ctx(x.effect)
@@ -1416,6 +1473,9 @@ def main():
     rate = x.action_space == "rate"
     if x.tick_s is None:
         x.tick_s = 12 if x.decision == "event" else 1
+    if rate and env.forced is not None and any(env.forced[i] > 0 and MECHS[i] in MOVING for i in range(M)):
+        raise SystemExit("--force-on with --action-space rate: only static mechanisms can be forced (a moving one "
+                         "takes its rate from the policy)")
     if rate and x.decision == "event" and x.tick_s <= x.confirm:
         raise SystemExit(f"--decision event with --tick-s {x.tick_s} <= --confirm {x.confirm}: the fallback tick fires "
                          "before any CTI change can be confirmed, so event decisions equal tick decisions")

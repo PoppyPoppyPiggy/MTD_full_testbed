@@ -345,3 +345,28 @@ def test_no_mtd_rate_is_per_context(tmp_path):
     masks = {"ground": np.ones((len(mm.MECHS), len(mm.LEVELS)), dtype=bool)}
     assert mm.missing_effect_cells(S, base, {"flight_termination"}, masks, bc) == []
     assert mm.missing_effect_cells(S, base, {"flight_termination"}, masks)           # pooled 0.5: would be flagged
+
+
+def test_mech_rows_use_a_measured_variant_for_a_slot(tmp_path):
+    rows = ([{"mech": "none", "tech": "mode_inject", "achieved": True}] * 2
+            + [{"mech": "ip_shuffle@1.0", "tech": "mode_inject", "achieved": False}] * 2          # legacy: blocks
+            + [{"mech": "ip_shuffle_move@1.0", "tech": "mode_inject", "achieved": True}] * 2)    # move only: not
+    f = tmp_path / "eff.json"
+    f.write_text(json.dumps({"rows": rows}))
+    assert mm.load_effect(str(f))[0][("ip_shuffle", 1.0, "mode_inject")] == 1.0
+    mm.MECH_ROWS = {"ip_shuffle": "ip_shuffle_move"}
+    try:
+        S, _ = mm.load_effect(str(f))
+    finally:
+        mm.MECH_ROWS = {}
+    assert S[("ip_shuffle", 1.0, "mode_inject")] == 0.0 and not any(k[0] == "ip_shuffle_move" for k in S)
+
+
+def test_force_on_is_a_floor_every_arm_has():
+    env = make_env(SC2, S={("src_quarantine", 1.0, "mode_inject"): 1.0})
+    none = mm.evaluate(env, mm.static_policy(np.zeros(len(mm.MECHS), dtype=int)), reps=1)
+    env.forced = np.zeros(len(mm.MECHS), dtype=int)
+    env.forced[mm.MECHS.index("src_quarantine")] = mm.LEVELS.index(1.0)
+    forced = mm.evaluate(env, mm.static_policy(np.zeros(len(mm.MECHS), dtype=int)), reps=1)
+    assert none["breach"] == 1.0 and forced["breach"] == 0.0
+    assert forced["mean_intensity"]["src_quarantine"] > 0
