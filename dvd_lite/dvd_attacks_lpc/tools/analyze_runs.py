@@ -52,7 +52,9 @@ def one(args):
         out = {"network": [dict(ident, **r) for r in net_rows], "resilience": res}
         sfile.parent.mkdir(parents=True, exist_ok=True)
         series.to_csv(sfile, index=False)
-        jfile.write_text(json.dumps(out, default=float))
+        tmp = jfile.with_suffix(".tmp")                 # a half-written file would be taken for a finished run
+        tmp.write_text(json.dumps(out, default=float))
+        tmp.replace(jfile)
         return out
     except Exception:
         return {"error": f"{run_dir.name}: {traceback.format_exc(limit=2)}"}

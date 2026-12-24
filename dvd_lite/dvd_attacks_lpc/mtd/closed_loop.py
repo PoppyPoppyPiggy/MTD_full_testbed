@@ -38,6 +38,7 @@ from tifs.config import CLOSED_LOOP_DIR as OUT, CTI_EVAL_DIR, FS_GCS_TIMEOUT_S, 
 from tifs.config import NETWORK_MECHS as NETWORK, POLICY_DIR, WIFI_MECHS  # noqa: E402
 from tifs.config import ATTACKER, STACK  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
+from tifs.run_record import attack_end, attack_start, invalid_reasons  # noqa: E402
 from tifs.scenario_runner import objective_reached, run_steps  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
@@ -76,7 +77,8 @@ class LiveCTI:
 
 
 class NumpyPolicy:
-    def __init__(self, path, layout):
+    def __init__(self, path, layout, cti_masked=False):
+        self.cti_masked = cti_masked
         sd = {k: np.array(v) for k, v in json.loads(Path(path).read_text()).items()}
         self.W = [(sd["body.0.weight"], sd["body.0.bias"]), (sd["body.2.weight"], sd["body.2.bias"])]
         self.out = (sd["pi.weight"], sd["pi.bias"])
@@ -88,8 +90,10 @@ class NumpyPolicy:
                [k for k in L["pn"] if k not in pn]
         if miss:                                    # a policy trained on another CTI output must not run on zeros
             raise ValueError(f"PPO obs layout does not match the CTI output, missing {miss[:5]} ({len(miss)})")
-        return np.array([pt.get(k, 0.0) for k in L["pt"]] + [ps.get(k, 0.0) for k in L["ps"]] +
-                        [pn.get(k, 0.0) for k in L["pn"]] + [flight] + list(active), dtype=float)
+        cti = [pt[k] for k in L["pt"]] + [ps[k] for k in L["ps"]] + [pn[k] for k in L["pn"]]
+        if self.cti_masked:
+            cti = [0.0] * len(cti)
+        return np.array(cti + [flight] + list(active), dtype=float)
 
     def level_probs(self, o, mask):
         """per mechanism: probability of each intensity level (masked: levels the drone may not afford)"""
@@ -128,15 +132,19 @@ def attacker_thread(scen, rng, meta, done_evt, wifi=None, profile="A1", retries=
         done_evt.set()
 
 
-def level_mask(flight: bool, report: Path) -> np.ndarray:
+def level_mask(flight: bool, report: Path, excluded=()) -> np.ndarray:
     """Levels the drone may use: in flight none whose measured C2 heartbeat gap reaches FS_GCS_TIMEOUT and no
-    Wi-Fi mechanism (both would trip the GCS failsafe)."""
+    Wi-Fi mechanism (both would trip the GCS failsafe).  Fails closed: a level whose gap was not measured (missing,
+    null, NaN) is not allowed in flight.  excluded: mechanisms removed when the policy was trained."""
     mask = np.ones((len(MECHS), len(LEVELS)), dtype=bool)
-    gaps = json.loads(report.read_text())["measured"]["c2_gap_s"] if report.exists() else {}
+    for m in excluded:
+        mask[MECHS.index(m), 1:] = False
     if flight:
+        gaps = json.loads(report.read_text())["measured"]["c2_gap_s"] if report.exists() else {}
         for i, m in enumerate(MECHS):
             for j, lv in enumerate(LEVELS[1:], start=1):
-                if m in WIFI_MECHS or (gaps.get(m, {}).get(str(lv)) or 0) >= FS_GCS_TIMEOUT_S:
+                gap = gaps.get(m, {}).get(str(lv))
+                if m in WIFI_MECHS or gap is None or not gap < FS_GCS_TIMEOUT_S:
                     mask[i, j] = False
     return mask
 
@@ -150,6 +158,20 @@ def flow_path(name):
 
 
 def run(a):
+    """One closed-loop run.  Whatever fails, also during the set-up, the captures are stopped and a meta.json with
+    valid_run = false is left behind: a folder without one is skipped by the runners as "already done"."""
+    setup = {"procs": [], "rdir": None, "meta": None}
+    try:
+        return _run(a, setup)
+    except BaseException as e:
+        stop(setup["procs"])
+        if setup["rdir"] is not None and not (setup["rdir"] / "meta.json").exists():
+            setup["meta"].update(error=repr(e), valid_run=False, objective_reached=False)
+            (setup["rdir"] / "meta.json").write_text(json.dumps(setup["meta"], indent=1, default=str))
+        raise
+
+
+def _run(a, setup):
     rng = random.Random(a.seed)
     prof = "" if a.attacker_profile == "A1" else "_" + a.attacker_profile
     tag = f"{a.scenario}_{a.context}_{a.policy}{'_wifi' if a.wifi_attacker_ip else ''}{prof}_r{a.rep}"
@@ -164,6 +186,7 @@ def run(a):
             "path_str": ">".join(path), "attack": "campaign", "steps": [], "mtd_log": [],
             "attacker_profile": a.attacker_profile, "retries": a.retries if a.attacker_profile == "A2" else 0,
             "harness_version": HARNESS_VERSION, "benign_s": BENIGN_S, "stack": STACK}
+    setup.update(rdir=rdir, meta=meta)
     meta["prepare"] = prepare(a.context)
     wifi = None
     if a.wifi_attacker_ip:
@@ -193,11 +216,17 @@ def run(a):
     else:
         cti = LiveCTI(a.model)
     meta["cti"] = {"kind": a.cti, "model": a.cti_dir if a.cti == "hier" else a.model}
-    pol = None
+    pol, excluded = None, ()
     if a.policy == "ppo":
-        layout = json.loads((Path(a.ppo).parent / "multi_mtd_ppo_report.json").read_text())["obs_layout"]
-        pol = NumpyPolicy(a.ppo, layout)
+        trained = json.loads((Path(a.ppo).parent / "multi_mtd_ppo_report.json").read_text())
+        cond = trained.get("attacker_model") or {}
+        # deploy the policy as it was trained: mechanisms it never could use stay off, and a policy trained without
+        # CTI input (--obs-mask cti) gets the same zeros
+        excluded = cond.get("excluded_mechanisms") or ()
+        pol = NumpyPolicy(a.ppo, trained["obs_layout"], cti_masked=cond.get("obs_mask") == "cti")
+        meta["ppo_trained_with"] = {"excluded_mechanisms": list(excluded), "obs_mask": cond.get("obs_mask")}
     procs, br = start_captures(rdir)                       # files, for the record and offline re-analysis
+    setup["procs"] = procs
     t0 = time.time()
     meta["t_capture_start"] = t0
     fz, lock, stop_evt = Featurizer(t0), threading.Lock(), threading.Event()
@@ -218,8 +247,12 @@ def run(a):
     t_attack = t0 + BENIGN_S
     flight = float(a.context == "flight")
     active = np.zeros(len(MECHS))
-    report = (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json"
-    mask = level_mask(bool(flight), report)
+    report = (Path(a.policy_report) if a.policy_report else
+              (Path(a.ppo).parent if a.ppo else POLICY_DIR) / "multi_mtd_ppo_report.json")
+    meta["policy_report"] = str(report)
+    if flight and a.policy != "none" and not report.exists():
+        raise SystemExit(f"{report} not found: without the measured C2 gaps no mechanism may be used in flight")
+    mask = level_mask(bool(flight), report, excluded)
     decode = (json.loads(report.read_text()).get("decode", "argmax") if report.exists() else "argmax")
     meta["ppo_decode"] = decode if a.policy == "ppo" else None
     if a.policy == "ppo" and decode not in ("argmax", "on_mass"):
@@ -331,15 +364,13 @@ def run(a):
         stop_evt.set()
         stop(procs)
         meta["t_capture_end"] = time.time()
-        meta["t_attack_start"] = meta["steps"][0]["t_start"] if meta["steps"] else None
-        meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
+        meta["t_attack_start"] = attack_start(meta)
+        meta["t_attack_end"] = attack_end(meta)
         meta["objective_complete_run"] = len(meta["steps"]) == len(path)
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
         # a run counts in the evaluation only if loop and attacker both ran to the end without errors
-        meta["valid_run"] = (meta["objective_complete_run"] and "error" not in meta and
-                             "attacker_error" not in meta and not meta["attacker_alive_at_end"]
-                             # 2026-12-23: the vehicle must have been prepared (stages ok, heartbeat; flight = AUTO)
-                             and meta["prepare"].get("ok", True) is not False)
+        meta["invalid_reasons"] = invalid_reasons(meta)
+        meta["valid_run"] = not meta["invalid_reasons"]
         meta["mtd_actions"] = mm.log
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return meta
@@ -363,6 +394,9 @@ def main():
                     help="rf = cti_model.pkl (v1 runs); hier = hierarchical TCN, run with the .venv_gpu python")
     ap.add_argument("--cti-dir", default="/home/user/tifs/results/cti_live")
     ap.add_argument("--ppo", default="")
+    ap.add_argument("--policy-report", default="",
+                    help="multi_mtd_ppo_report.json with the measured C2 gaps and the decoding rule (default: next to "
+                         "--ppo, else POLICY_DIR); every policy but 'none' needs it in flight")
     ap.add_argument("--wifi-attacker-ip", default="",
                     help="run the attacker over the drone Wi-Fi from this address (must be in TIFS_EXTRA_ALLOW)")
     ap.add_argument("--rep", type=int, default=0)

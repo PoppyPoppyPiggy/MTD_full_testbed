@@ -83,6 +83,8 @@ class Attacker:
                  recorded_dur: Sequence[int], U: np.ndarray, h: float = 60.0, retries: int = 2, stop_p_gap=None,
                  counter: Optional[dict] = None):
         assert profile in ("A1", "A2", "A3")
+        if profile != "A1" and not (h is not None and math.isfinite(h)):
+            raise ValueError(f"profile {profile} waits h seconds for a re-discovery: h must be finite, got {h}")
         self.profile, self.base, self.stop_p, self.h = profile, base, stop_p, h
         self.counter = (counter or {}) if profile != "A1" else {}
         self.neutralized: set = set()
@@ -146,7 +148,10 @@ class Attacker:
             p = self._p(MECHS[i], LEVELS[lv_idx[i]], c)
             p0 = c["drawn"][i]
             if p > p0:
-                if c["alive"] and c["u"][i] < (p - p0) / max(1e-9, 1 - p0):
+                # one uniform draw per mechanism and attempt: it already passed p0, so u < p has the conditional
+                # probability (p - p0) / (1 - p0).  Comparing u with that ratio stopped too few attempts
+                # (levels 0.5 -> 0.8 of stop probability gave 0.49 instead of 0.8).
+                if c["alive"] and c["u"][i] < p:
                     c["alive"], c["cause"] = False, MECHS[i]
                 c["drawn"][i] = p
         c["left"] -= 1
@@ -247,9 +252,10 @@ def technique_durations(pred) -> Dict[str, int]:
     return {t: int(np.median(v)) for t, v in d.items()}
 
 
-def rediscover_from_runs(dirs, techniques=("recon_scan", "mavlink_fingerprint")) -> Optional[dict]:
+def rediscover_from_runs(dirs, techniques=("recon_scan",)) -> Optional[dict]:
     """re-discovery time h from measured recon steps (meta.json of the 39 x 3 collection): median and p95 of
-    the elapsed seconds; None when there is no measured run yet"""
+    the elapsed seconds; None when there is no measured run yet.  Only recon_scan: that is what the testbed attacker
+    re-runs (tifs/scenario_runner.py); pooling the much shorter mavlink_fingerprint made h too small"""
     import json
     from pathlib import Path
     v = []

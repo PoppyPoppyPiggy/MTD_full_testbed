@@ -8,7 +8,7 @@ attacker's sight of it and the connection.  Sight time = recon start + a * recon
 
 1. fit a (address, port) on the measured timing race (results/mtd_timing/timing_recon2.json, 27 trials, actual move
    times known): the a that makes "no move in (sight, connection]" agree with the observed outcome in the most
-   trials (midpoint of the best interval on a 0.01 grid);
+   trials (midpoint of the longest unbroken best interval on a 0.01 grid);
 2. recon start / end (s from capture start = window index) of every run in the CTI prediction file, from its meta;
 3. validation on the closed-loop runs (actual moves from mtd_actions): per attack step that uses a moved endpoint,
    predicted "stale" vs the observed step failure, and the phase-averaged probability (what the simulator uses) for
@@ -41,6 +41,8 @@ def fit(rows):
     out, best = {}, {}
     for cls, pre in (("address", "ip_shuffle"), ("port", "mav_port_hop")):
         R = [r for r in rows if r["spec"].startswith(pre)]
+        if not R:
+            raise SystemExit(f"no scored timing-race trial of {pre}: the {cls} sight time cannot be fitted")
         grid = np.round(np.arange(0, 1.0001, 0.01), 2)
         score = []
         for a in grid:
@@ -51,7 +53,9 @@ def fit(rows):
                 ok += int(pred == bool(r["achieved"]))
             score.append(ok)
         score = np.array(score)
-        top = grid[score == score.max()]
+        # the best values need not be one interval; the mean over several can be a value that is not among the best
+        idx = np.flatnonzero(score == score.max())
+        top = grid[max(np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1), key=len)]
         best[cls] = float(np.round(top.mean(), 2))
         out[cls] = {"n": len(R), "agree_max": int(score.max()), "a_interval": [float(top.min()), float(top.max())],
                     "a": best[cls], "agree_at_a_0": int(score[0]), "agree_at_a_1": int(score[-1])}
@@ -105,6 +109,8 @@ def validate(a, cl_dirs):
             continue
         if m.get("harness_version") != "v3":           # the condition the simulator models (members only allowed)
             continue
+        if m.get("wifi_attacker"):                     # a member: exempt from ip_shuffle, another recon
+            continue
         acts = m.get("mtd_actions") or []
         rs, re_ = st[0]["t_start"], st[0]["t_end"]
         for s in st[1:]:
@@ -116,7 +122,6 @@ def validate(a, cl_dirs):
                     continue
                 ts = rs + a["address" if mech == "ip_shuffle" else "port"] * (re_ - rs)
                 mv = [x["t"] for x in acts if x.get("mech") == mech and x.get("what") == "move"]
-                on = [x for x in acts if x.get("mech") == mech and x.get("what") in ("move", "set")]
                 off = [x["t"] for x in acts if x.get("mech") == mech and x.get("what") == "off"]
                 # in force at the connection: last move before it and no 'off' between that move and it
                 before = [t for t in mv if t <= s["t_start"]]
@@ -163,14 +168,15 @@ def main():
     ap.add_argument("--closed-loop", default="/home/user/tifs/data/mtd_closed_loop")
     ap.add_argument("--out", required=True)
     x = ap.parse_args()
-    rows = [r for r in json.loads(Path(x.timing).read_text())["rows"] if r["spec"] != "none"]
+    trials = [r for r in json.loads(Path(x.timing).read_text())["rows"] if "error" not in r]
+    rows = [r for r in trials if r["spec"] != "none" and r.get("achieved") is not None]     # None: tool error, unscored
     a, fit_info = fit(rows)
     # full-scan attacker (the timing race: ATT_SCAN=full + unknown-port rule): P(recon learns the moved endpoint)
     p_learn_full = {}
     for mech in ("ip_shuffle", "mav_port_hop"):
         R = [r for r in rows if r["spec"].startswith(mech)]
         lr = [bool(learned({"attacker_endpoints": r.get("learned") or {}}, mech)) for r in R]
-        p_learn_full[mech] = {"n_runs": len(lr), "learned": int(sum(lr)), "p": round(sum(lr) / max(1, len(lr)), 3)}
+        p_learn_full[mech] = {"n_runs": len(lr), "learned": int(sum(lr)), "p": round(sum(lr) / len(lr), 3)}
     P = pd.read_csv(x.pred, usecols=["run_id", "w", "latest_step"])
     ids = sorted(P.run_id.unique())
     tab, _ = recon_table(ids, [x.data])
@@ -221,8 +227,11 @@ def main():
         s0 = (mm_.get("steps") or [{}])[0]
         if mm_.get("harness_version") == "v3" and not mm_.get("wifi_attacker") and "t_end" in s0:
             base_rc.append(s0["t_end"] - s0["t_start"])
-    full_rc = [r["t_recon_end"] - r["t_recon_start"] for r in json.loads(Path(x.timing).read_text())["rows"]]
-    med = float(np.median(base_rc)) if base_rc else 0.0
+    full_rc = [r["t_recon_end"] - r["t_recon_start"] for r in trials]
+    if not base_rc:
+        raise SystemExit(f"no v3 wired closed-loop run with a recon step in {x.closed_loop}: the extra time of a full "
+                         "scan has no reference")
+    med = float(np.median(base_rc))
     extra = {"samples": [round(max(0.0, v - med), 2) for v in full_rc], "base_median_s": round(med, 2),
              "n_base": len(base_rc), "full_median_s": round(float(np.median(full_rc)), 2), "n_full": len(full_rc)}
     res = {"a": a, "fit": fit_info, "recon_extra_fullscan_s": extra, "p_learn": {"topports": p_learn, "fullscan": p_learn_full},

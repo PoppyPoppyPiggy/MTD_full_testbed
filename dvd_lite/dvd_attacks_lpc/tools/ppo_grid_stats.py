@@ -12,12 +12,16 @@ Per arm: breach, trajectory-cluster bootstrap 95 % CI (clusters = measured runs,
 Paired comparisons (A1, A2: same runs, same common-random-number table, episodes aligned and checked):
   CTI+PPO vs best static, CTI+PPO vs threshold, CTI+PPO vs PPO without CTI ->
   difference, cluster bootstrap 95 % CI, exact McNemar p, trajectory-level Wilcoxon signed-rank p (§1.2).
-A3 (each policy against its own best-response scenario): unpaired -> Fisher exact p, unpaired cluster bootstrap CI.
+  Decision p (§1.2): replays of one trajectory are not independent, so when the episode test and the trajectory test
+  disagree at 0.05 the trajectory result counts.
+A3 (each policy against its own best-response scenario): unpaired -> Fisher exact p, unpaired cluster bootstrap CI, and
+the trajectory-level Mann-Whitney p with the same decision rule (§1.2 registered it for the paired tests only; for A3
+it was added on 2026-12-23, because Fisher treats the ~20 replays of each trajectory as independent).
 Seeds: held-out greedy breach (A1) of every seed: median and IQR, feasible-seed share (greedy, held-out) and the
 share of seeds feasible on validation (the selection pool), per standing x arm x budget.
 Multiplicity: Holm over the main family = member standing, budget 0.5, p = 0 (main condition, §0 and the 15:10
 registration), 3 comparisons x {A1, A2, A3} = 9 tests.  Holm was NOT in the registration: it is added here and is
-the more conservative reading; every other cell is reported unadjusted as secondary.
+the more conservative reading; it is computed on the decision p.  Every other cell is reported unadjusted as secondary.
 
 usage: ppo_grid_stats.py PPO_DIR OUT_PREFIX      (writes OUT_PREFIX.json and OUT_PREFIX.md)
 """
@@ -71,6 +75,11 @@ def mcnemar(a, b):
     n = n01 + n10
     p = 1.0 if n == 0 else float(min(1.0, 2 * stats.binom.cdf(min(n01, n10), n, 0.5)))
     return n01, n10, p
+
+
+def decision_p(p_episode, p_traj, alpha=0.05):
+    """EVAL_CRITERIA §1.2: the trajectory-level test wins when the two disagree"""
+    return p_episode if (p_episode < alpha) == (p_traj < alpha) else p_traj
 
 
 def holm(ps):
@@ -143,15 +152,18 @@ for key in sorted(cells):
             nz = [t for t in traj if abs(t) > 1e-12]
             wp = float(stats.wilcoxon(nz).pvalue) if len(nz) >= 1 else 1.0
             cmp.update(test="exact McNemar (paired, CRN)", ci95_cluster=ci, cti_only_breached=n01,
-                       ref_only_breached=n10, p=p, wilcoxon_traj_p=wp, n_traj=len(traj))
+                       ref_only_breached=n10, p=p, wilcoxon_traj_p=wp, p_traj=wp, n_traj=len(traj))
         else:
             k_a, k_b = int(ya.sum()), int(yb.sum())
             p = float(stats.fisher_exact([[k_a, len(ya) - k_a], [k_b, len(yb) - k_b]])[1])
-            cmp.update(test="Fisher exact (unpaired: own best-response scenario)",
+            ta, tb = ([y[cl == k].mean() for k in np.unique(cl)] for y, cl in ((ya, ca), (yb, cb)))
+            cmp.update(test="Fisher exact (unpaired: own best-response scenario)", n_traj=[len(ta), len(tb)],
+                       p_traj=float(stats.mannwhitneyu(ta, tb, alternative="two-sided").pvalue),
                        ci95_cluster=unpaired_cluster_ci(ya, ca, yb, cb), p=p)
+        cmp["p_decision"] = decision_p(cmp["p"], cmp["p_traj"])
         out["comparisons"]["cti_ppo_vs_" + ref] = cmp
         if standing == "member" and b == "0.5":
-            res["main_family"].append({"cell": f"{standing} b{b} {lv}", "comparison": "cti_ppo_vs_" + ref, "p": cmp["p"]})
+            res["main_family"].append({"cell": f"{standing} b{b} {lv}", "comparison": "cti_ppo_vs_" + ref, "p": cmp["p_decision"]})
     res["cells"][f"{standing}|{b}|{lv}"] = out
 adj = holm([t["p"] for t in res["main_family"]])
 for t, a in zip(res["main_family"], adj):
@@ -190,15 +202,16 @@ for k, c in res["cells"].items():
                      f"{a['n_episodes']} | {a['n_trajectories']} | {len(a['folds'])} | "
                      f"{'ok' if (a['ci95_cluster'][1] - a['ci95_cluster'][0]) / 2 <= 0.05 and a['n_episodes'] >= 400 and a['n_trajectories'] >= 20 else 'below'} |")
 L += ["", "## Comparisons (CTI+PPO minus reference; negative = CTI+PPO breached less)", "",
-      "| standing | budget | attacker | reference | diff | 95% CI (cluster) | test | p | p (Holm, main family) | "
-      "discordant (CTI+PPO only / ref only) | trajectory Wilcoxon p | folds |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+      "| standing | budget | attacker | reference | diff | 95% CI (cluster) | test | p (episodes) | "
+      "p (trajectories) | p used (§1.2) | p used, Holm (main family) | discordant (CTI+PPO only / ref only) | folds |",
+      "|" + "---|" * 13]
 for k, c in res["cells"].items():
     s_, b_, lv = k.split("|")
     for nm, t in c["comparisons"].items():
         disc = f"{t['cti_only_breached']} / {t['ref_only_breached']}" if "cti_only_breached" in t else "-"
         L.append(f"| {s_} | {b_} | {lv} | {NAMES[nm.replace('cti_ppo_vs_', '')]} | {t['diff']:+.3f} | "
-                 f"{ci(t['ci95_cluster'])} | {t['test'].split(' (')[0]} | {pf(t['p'])} | {pf(t.get('p_holm'))} | {disc} | "
-                 f"{pf(t.get('wilcoxon_traj_p'))} | {len(t['folds'])} |")
+                 f"{ci(t['ci95_cluster'])} | {t['test'].split(' (')[0]} | {pf(t['p'])} | {pf(t['p_traj'])} | "
+                 f"{pf(t['p_decision'])} | {pf(t.get('p_holm'))} | {disc} | {len(t['folds'])} |")
 L += ["", "## Seeds (held-out greedy breach against A1, all seeds of all folds)", "",
       "| standing | arm | budget | seeds | median | IQR | feasible (held-out) | feasible (validation) | folds without selected policy |",
       "|---|---|---|---|---|---|---|---|---|"]

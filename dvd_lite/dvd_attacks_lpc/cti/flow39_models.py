@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from typing import Dict, List
+from typing import List
 
 import numpy as np
 import torch

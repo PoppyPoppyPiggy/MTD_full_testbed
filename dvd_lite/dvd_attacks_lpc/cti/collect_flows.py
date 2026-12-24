@@ -25,6 +25,7 @@ from tifs.config import ATTACKER_IP, DATA  # noqa: E402
 from tifs import netprobe  # noqa: E402
 from tifs.flow_graph import FLOWS  # noqa: E402
 from tifs.provenance import provenance  # noqa: E402
+from tifs.run_record import attack_end, attack_start  # noqa: E402
 from tifs.scenario_runner import run_steps  # noqa: E402
 from tifs.testbed import fc_state, post, prepare, sh, start_captures, stop  # noqa: E402
 
@@ -43,18 +44,15 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
     meta = {"run_id": rid, "attack": "campaign", "kind": "campaign", "flow": fid,
             "scenario": fid if fid.startswith("SC") else None, "context": context, "attacker_ip": ATTACKER_IP,
             "path": steps, "path_str": ">".join(steps), "steps": [], "provenance": provenance()}
-    meta["prepare"] = prepare(context)
-    meta["fc_initial"] = fc_state()
-    procs, meta["bridge"] = start_captures(rdir)
-    meta["t_capture_start"] = time.time()
     meta["net_probe"] = dict(PROBE_CFG, enabled=PROBE)
-    probe = netprobe.start(rdir, PROBE_CFG["command_every_s"]) if PROBE else None
-    logs = []
+    procs, probe, logs = [], None, []
     live = threading.Event()
 
     def progress():                          # for the live dashboard: steps finished so far, step under way
         while not live.wait(3):
             done = list(meta["steps"])
+            if "t_capture_start" not in meta:        # still preparing
+                continue
             cur = steps[len(done)] if len(done) < len(steps) and time.time() - meta["t_capture_start"] >= PRE_S else None
             (rdir / "progress.json").write_text(json.dumps(
                 {"run_id": rid, "flow": fid, "context": context, "path": steps, "t_capture_start": meta["t_capture_start"],
@@ -63,9 +61,14 @@ def run_flow(out: Path, rid: str, fid: str, context: str, rng: random.Random) ->
                            for s in done]}, default=str))
     threading.Thread(target=progress, daemon=True).start()
     try:
+        meta["prepare"] = prepare(context)
+        meta["fc_initial"] = fc_state()
+        procs, meta["bridge"] = start_captures(rdir)
+        meta["t_capture_start"] = time.time()
+        probe = netprobe.start(rdir, PROBE_CFG["command_every_s"]) if PROBE else None
         time.sleep(PRE_S)
         run_steps(steps, rng, meta["steps"], logs)
-        meta["t_attack_start"], meta["t_attack_end"] = meta["steps"][0]["t_start"], meta["steps"][-1]["t_end"]
+        meta["t_attack_start"], meta["t_attack_end"] = attack_start(meta), attack_end(meta)
         time.sleep(POST_S)
     except Exception as e:  # noqa: BLE001  a crashed run is recorded and collected again
         meta["error"] = repr(e)
@@ -92,7 +95,8 @@ def run_status(meta: dict, n_steps: int) -> str:
     bad = [s.get("status", "ok") for s in meta["steps"] if s.get("status", "ok") != "ok"]
     if bad:
         return bad[0]
-    if not (meta.get("prepare") or {}).get("hb", True):
+    prep = meta.get("prepare") or {}
+    if not (prep.get("ok", True) and prep.get("hb", True)):       # records before 2026-12-23 have no "ok"
         return "env_error"
     return "ok"
 

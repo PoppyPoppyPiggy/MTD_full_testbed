@@ -117,8 +117,9 @@ def cmd_probecheck(a):
         reasons.append("heartbeat-gap p95 more than 0.5 s worse with the probe")
     if on["steps"] and off["steps"] and on["steps_achieved"] / on["steps"] < off["steps_achieved"] / off["steps"] - 0.2:
         reasons.append("attack-step success more than 20 points lower with the probe")
-    if not on["runs"]:
-        reasons.append("no valid run with the probe")
+    for tag, r in out.items():                          # nothing to compare is not "no difference"
+        if not any(v is not None for v in r["hb_gap_s_max_per_run"]) or not r["steps"]:
+            reasons.append(f"{tag}: no run with heartbeat gaps and attack steps")
     out["probe_ok"], out["reasons"] = not reasons, reasons
     Path(a.out).write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))

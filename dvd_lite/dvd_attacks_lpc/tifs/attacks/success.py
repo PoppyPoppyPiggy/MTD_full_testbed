@@ -2,7 +2,8 @@
 The single definition of "a technique achieved its real effect" (steps 02, 06, 08 and the flow collection).
 
 Order of evidence
-  1. state-changing techniques with a ground-truth FC state read: the state really changed
+  1. state-changing techniques with a ground-truth FC state read: the tool reached the autopilot and the state
+     really changed (waypoint_inject: the mission holds the attacker's waypoints)
   2. the MAVLink decoy logged the attacker during the step: not achieved (it only got fake data)
   3. the tool failed (error / refused connection / timeout): not achieved
   4. the tool's own result, per technique, from the key that tool writes
@@ -12,17 +13,35 @@ battery_spoof was scored "failed" for every run (its tool writes only "msgs").
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional
+from typing import Dict, Optional
 
-from ..config import CC_IP
+from ..config import CC_IP, CC_WIFI_IP, NET3
 
 # techniques whose effect is visible in the FC state that testbed.fc_state() reads (mode / armed / mission count)
 STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
 C2_IMPAIRED_GAP_S = 2.0       # 1 Hz heartbeat: two consecutive heartbeats missing at the GCS
 
+
+
+def cc_open_ports(log: Dict) -> list:
+    """Open ports the scan found on the companion computer: at its published address (wired or Wi-Fi), else at an
+    ip_shuffle alias (mtd_internal/multi_mtd.py: NET3.100-199, 192.168.13.150-199).  One rule for both attackers:
+    a scan that finds the moved address did find the drone."""
+    ports = log["open_ports"] or {}
+    for host in (CC_IP, CC_WIFI_IP):
+        if ports.get(host):
+            return ports[host]
+    for host, found in ports.items():
+        net, _, last = host.rpartition(".")
+        low = {NET3: 100, "192.168.13": 150}.get(net)
+        if found and low is not None and low <= int(last) <= 199:
+            return found
+    return []
+
+
 # technique -> (key the attack tool writes, test on the log)
 RESULT: Dict[str, tuple] = {
-    "recon_scan": ("open_ports", lambda log: bool((log["open_ports"] or {}).get(CC_IP))),
+    "recon_scan": ("open_ports", lambda log: bool(cc_open_ports(log))),
     "mavlink_fingerprint": ("msg_types", lambda log: (log["msg_types"] or 0) > 0),
     "cc_bruteforce": ("success", lambda log: bool(log["success"])),
     "param_extract": ("params", lambda log: (log["params"] or 0) > 0 or bool(log.get("has_batt"))),
@@ -67,6 +86,10 @@ def achieved(tech: str, log: Dict, gt: Optional[Dict] = None, deceived: bool = F
             raise HarnessError("mission held the attacker's waypoints before the attack: reset the vehicle per cell")
         if a is not None and b is not None:
             return a
+    # a tool that never reached the autopilot cannot have changed it: a mission that ended in a landing, or a
+    # failsafe during the step, is not the attacker's effect
+    if tech in STATE_VISIBLE and log.get("connected") is False:
+        return False
     if tech in STATE_VISIBLE and gt is not None and gt.get("vehicle_changed") is not None:
         return bool(gt["vehicle_changed"])
     if deceived:

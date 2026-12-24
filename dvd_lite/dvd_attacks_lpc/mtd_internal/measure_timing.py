@@ -145,8 +145,10 @@ def main():
     summ = {}
     for spec in sorted(set(plan)):
         rr = [r for r in res["rows"] if r["spec"] == spec and "error" not in r]
+        scored = [r for r in rr if r["achieved"] is not None]
         if rr:
-            summ[spec] = {"n": len(rr), "achieved": sum(r["achieved"] for r in rr) / len(rr),
+            summ[spec] = {"n": len(rr), "n_unscored": len(rr) - len(scored),
+                          "achieved": sum(r["achieved"] for r in scored) / len(scored) if scored else None,
                           "predicted_mean": None if rr[0].get("predicted_p") is None else
                           round(sum(r["predicted_p"] for r in rr) / len(rr), 3),
                           "move_between": sum(r["move_between_recon_and_attack"] for r in rr)}

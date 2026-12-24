@@ -27,6 +27,7 @@ cl() {
   echo "$(date +%T) >>> $SC $POL $PROF r$REP"
   TIFS_HOP_SCHEDULE=1 TIFS_EXTRA_ALLOW=$WIFI_ATT nice -n 5 $GPY mtd/closed_loop.py --scenario $SC --context flight \
     --policy $POL --cti hier --cti-dir $R/cti_live_pooled --wifi-attacker-ip $WIFI_ATT --attacker-full-scan \
+    --policy-report $RD/multi_mtd_ppo_report.json \
     --attacker-profile $PROF --retries 2 --rep $REP --seed $REP "$@"
   echo "$(date +%T) <<< $SC $POL $PROF r$REP rc=$?"
 }

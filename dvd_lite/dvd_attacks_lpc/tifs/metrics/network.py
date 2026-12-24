@@ -26,10 +26,11 @@ from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
-from scapy.all import IP, TCP, UDP, PcapReader, Raw
+from scapy.all import IP, TCP, UDP, Raw
 
 from ..config import FS_GCS_TIMEOUT_S, GCS_UDP_PORT
 from ..features import PROBE_PORTS, FlowParser
+from ..run_record import attack_end, attack_start
 
 FC_SRC = (1, 1)
 REF_MSG = "ATTITUDE"
@@ -50,7 +51,7 @@ def read_capture(pcap: Path, cap: str) -> tuple[pd.DataFrame, pd.DataFrame]:
         l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
         if l4 is not None and (l4.sport in PROBE_PORTS or l4.dport in PROBE_PORTS):
             continue                                # latency probe traffic (tifs/netprobe.py) is not link load
-        pk.append((t, cap, len(pkt)))
+        pk.append((t, cap, getattr(pkt, "wirelen", None) or len(pkt)))     # captures are cut at the snap length
         if IP not in pkt or Raw not in pkt:
             continue
         if l4 is None:
@@ -150,15 +151,24 @@ def seq_loss(c2: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
-def nominal_rate(ls: pd.DataFrame) -> Optional[float]:
-    """median FC packets per second on the C2 link over the capture (the expected delivery rate)"""
+def stream_rate_change(meta: Dict) -> float:
+    """time of the first MTD move that really changed the FC's telemetry rates (inf: none).  From then on fewer packets
+    per second are the defence's intention, not a loss, so the run's nominal rate no longer applies."""
+    return min([float(e["t"]) for e in meta.get("mtd_actions") or []
+                if e.get("mech") == "fc_stream_div" and e.get("what") == "move" and e.get("acked")], default=np.inf)
+
+
+def nominal_rate(ls: pd.DataFrame, until: float = np.inf) -> Optional[float]:
+    """median FC packets per second on the C2 link before `until` (the expected delivery rate)"""
+    ls = ls[ls.t < until]
     if ls.empty:
         return None
     per_s = ls.groupby((ls.t // 1).astype(int)).size()
     return float(per_s.median())
 
 
-def per_second(pk: pd.DataFrame, c2: pd.DataFrame, tr: pd.DataFrame, ls: pd.DataFrame, t0: float, n: int) -> pd.DataFrame:
+def per_second(pk: pd.DataFrame, c2: pd.DataFrame, tr: pd.DataFrame, ls: pd.DataFrame, t0: float, n: int,
+               t_rates: float = np.inf) -> pd.DataFrame:
     """1 s series for plotting and for the resilience curve."""
     idx = pd.RangeIndex(n, name="w")
     out = pd.DataFrame(index=idx)
@@ -177,7 +187,7 @@ def per_second(pk: pd.DataFrame, c2: pd.DataFrame, tr: pd.DataFrame, ls: pd.Data
     lw = ((ls.t - t0) // 1).astype(int)
     out["fc_rx"] = ls.groupby(lw).size().reindex(idx).fillna(0).astype(int)
     out["fc_lost"] = ls.groupby(lw).lost_before.sum().reindex(idx).fillna(0).astype(int)
-    out["fc_nominal"] = nominal_rate(ls) or 0.0
+    out["fc_nominal"] = np.where(ends <= t_rates, nominal_rate(ls, t_rates) or 0.0, 0.0)     # 0 = no expectation
     out["t_rel"] = idx.to_numpy()
     return out.reset_index(drop=True)
 
@@ -192,7 +202,7 @@ def _q(x, prefix, scale=1.0) -> Dict[str, Optional[float]]:
     return r
 
 
-def phase_summary(pk, c2, tr, ls, t_a: float, t_b: float) -> Dict:
+def phase_summary(pk, c2, tr, ls, t_a: float, t_b: float, t_rates: float = np.inf) -> Dict:
     """All metrics restricted to capture times in [t_a, t_b)."""
     inw = lambda d: d[(d.t >= t_a) & (d.t < t_b)]  # noqa: E731
     dur = max(1e-9, t_b - t_a)
@@ -217,7 +227,7 @@ def phase_summary(pk, c2, tr, ls, t_a: float, t_b: float) -> Dict:
     r["loss_pct"] = round(100.0 * r["fc_lost"] / exp, 3) if exp else None
     # sequence gaps cannot see an outage longer than 32 packets (or 2 s): also report the delivery deficit
     # against the run's nominal FC rate (median packets / s over the whole capture)
-    nominal = nominal_rate(ls)
+    nominal = nominal_rate(ls, t_rates) if t_b <= t_rates else None      # None: rates changed within the phase
     r["fc_rate_nominal"] = nominal
     r["fc_delivery_deficit_pct"] = round(100.0 * max(0.0, 1 - len(lo) / (nominal * dur)), 3) if nominal else None
     for cap in ("br", "wifi"):
@@ -230,7 +240,7 @@ def phase_summary(pk, c2, tr, ls, t_a: float, t_b: float) -> Dict:
 
 def phases(meta: Dict) -> Dict[str, tuple]:
     t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
-    ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
+    ta, tb = attack_start(meta), attack_end(meta)
     if ta is None:
         return {"all": (t0, t1)}
     return {"pre": (t0, ta), "attack": (ta, tb), "post": (tb, t1), "all": (t0, t1)}
@@ -250,10 +260,11 @@ def analyse_run(run_dir: Path) -> tuple[pd.DataFrame, list]:
     n = int(meta["t_capture_end"] - t0)                  # complete 1 s windows only
     if c2.empty:
         raise ValueError("no FC traffic on the C2 capture (wifi.pcap missing or empty): run not analysable")
-    series = per_second(pk, c2, tr, ls, t0, n)
+    t_rates = stream_rate_change(meta)
+    series = per_second(pk, c2, tr, ls, t0, n, t_rates)
     rows = []
     for ph, (a, b) in phases(meta).items():
         r = {"run_id": meta["run_id"], "phase": ph}
-        r.update(phase_summary(pk, c2, tr, ls, a, b))
+        r.update(phase_summary(pk, c2, tr, ls, a, b, t_rates))
         rows.append(r)
     return series, rows

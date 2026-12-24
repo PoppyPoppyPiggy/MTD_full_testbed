@@ -2,7 +2,7 @@
 """
 Internal-asset MTD actuators for the DVD-lite testbed (run on the WSL host as root).
 
-The existing controller (mtd/iptables_mtd_controller.py) only moves network identifiers (VIP shuffle,
+The earlier controller (archive/mtd/iptables_mtd_controller.py) only moves network identifiers (VIP shuffle,
 port hop, decoy IPs, blacklist).  These actuators move assets *inside* the drone system, following the
 what/when/how mapping in docs/LIT_MTD_WHAT_WHEN_HOW_AND_UAV_CTI.md (section 7):
 
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import random
+import shlex
 import sys
 import time
 from dataclasses import dataclass, field
@@ -38,11 +39,12 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tifs.config import CC, DECOY_PORT, FC, GCS, MAV_PORT as ROUTER_PORT  # noqa: E402,F401
+from tifs.config import CC, DECOY_PORT, FC, GCS, MAV_PORT as ROUTER_PORT, WIFI_CHANNEL  # noqa: E402,F401
 from tifs.testbed import ns, pid, sh  # noqa: E402,F401
 
 ENDPOINT_POOL = list(range(20000, 60000, 7))
-PSK_DEFAULT, CHANNEL_DEFAULT = "1234567890", 6
+PSK_DEFAULT, CHANNEL_DEFAULT = "1234567890", WIFI_CHANNEL
+DECOY_START_S = 5.0                # the decoy (a python process) must listen within this time
 CHAIN = "TIFS_MAVEP"               # nat/filter chains owned by this module inside the CC netns
 SAFE_PARAMS = {                    # telemetry stream rates only (Hz); never flight-control parameters
     "SR0_POSITION": (1, 10), "SR0_EXTRA1": (2, 10), "SR0_EXTRA2": (2, 10), "SR0_EXT_STAT": (1, 5),
@@ -96,7 +98,14 @@ class InternalMTD:
         from tifs.config import HARNESS_V3       # v3: a passive reader of the decoy also counts as deceived
         flag = " --log-connects" if HARNESS_V3 else ""
         sh(f"docker exec -d {CC} python3 /tmp/mavlink_decoy.py --port {DECOY_PORT}{flag}", check=True)
-        time.sleep(1.0)
+        # docker exec -d returns 0 even when the script crashes: a redirect to a dead port refuses connections, which
+        # was then credited to deception
+        t_end = time.time() + DECOY_START_S
+        while time.time() < t_end:
+            if f":{DECOY_PORT}" in ns(CC, f"ss -Hltn sport = :{DECOY_PORT}", check=False).stdout:
+                return
+            time.sleep(0.2)
+        raise RuntimeError(f"decoy is not listening on {DECOY_PORT} after {DECOY_START_S:.0f} s")
 
     def mav_endpoint_restore(self) -> Dict:
         for table in ("nat", "filter"):
@@ -151,17 +160,24 @@ class InternalMTD:
         code = ("from pymavlink import mavutil as m\n"
                 "c=m.mavlink_connection('tcp:127.0.0.1:5760',source_system=255,source_component=191)\n"
                 "c.wait_heartbeat(timeout=10)\n"
+                "c.target_system,c.target_component=1,1\n"        # the first heartbeat may be the GCS's, not the FC's
                 f"rates={json.dumps(rates)}\n"
                 "ok=0\n"
                 "for k,v in rates.items():\n"
                 "    c.param_set_send(k,float(v))\n"
-                "    r=c.recv_match(type='PARAM_VALUE',blocking=True,timeout=2)\n"
-                "    ok+=int(r is not None)\n"
+                "    r=c.recv_match(type='PARAM_VALUE',condition=f'PARAM_VALUE.param_id==\"{k}\"',blocking=True,timeout=2)\n"
+                "    ok+=int(r is not None and abs(r.param_value-v)<0.5)\n"
                 "print(ok)")
         t0 = time.time()
-        r = sh(f"docker exec {CC} python3 -c \"{code}\"", timeout=60)
-        self.state["rates"] = rates
-        return self._rec("fc_stream_randomize", rates=rates, acked=r.stdout.strip(), apply_s=round(time.time() - t0, 3))
+        # shlex.quote: inside double quotes the shell removed the quotes of the JSON, so until 2026-12-23 this script
+        # died with a NameError and no rate was ever changed, while every call was logged as a move
+        r = sh(f"docker exec {CC} python3 -c {shlex.quote(code)}", timeout=60)
+        acked = int(r.stdout.strip()) if r.stdout.strip().isdigit() else 0
+        if acked:
+            self.state["rates"] = rates
+        return self._rec("fc_stream_randomize", rates=rates, acked=acked, ok=acked == len(rates),
+                         **({} if acked == len(rates) else {"error": r.stderr[-200:]}),
+                         apply_s=round(time.time() - t0, 3))
 
     # ------------------------------------------------------------- revert
     def revert_all(self) -> List[Dict]:

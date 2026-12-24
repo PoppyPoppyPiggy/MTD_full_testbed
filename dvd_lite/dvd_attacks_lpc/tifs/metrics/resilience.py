@@ -8,7 +8,7 @@ Performance curve (per 1 s window, all components measured, no weights):
             vehicle state changed (mode, armed, mission count read on the CC), 0 afterwards.
   Q(t)      = Q_c2(t) * Q_int(t)
 
-Metrics over the attack horizon [t_a, t_attack_end + 15 s] (t_a = first attack step start):
+Metrics over the attack horizon [t_a, t_b + 15 s] (first attempt's start to the end of the last attempt or re-scan):
   loss_area     sum (1 - Q) dt          resilience-triangle loss, Bruneau et al. 2003 (Q on a 0-1 scale)
   R_norm        sum Q dt / sum 1 dt     performance-ratio form, Ouyang et al. 2012 (target performance = 1)
   R_hrm         (Q(t_end) - Q_d) / (Q_0 - Q_d)   recovery / loss ratio, Henry & Ramirez-Marquez 2012;
@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import FS_GCS_TIMEOUT_S, HEARTBEAT_HZ
+from ..run_record import attack_end, attack_start
 
 RECOVER_FRAC, RECOVER_HOLD_S = 0.95, 5
 POST_S = 15
@@ -40,7 +41,8 @@ def q_c2(series: pd.DataFrame) -> np.ndarray:
     cont = np.where(np.isnan(age), 0.0, cont)
     rx, lost = series.fc_rx.to_numpy(dtype=float), series.fc_lost.to_numpy(dtype=float)
     # expected packets in the second: sequence-based count, but at least 90 % of the run's nominal rate, so an
-    # outage that sequence gaps cannot see (> 32 packets or > 2 s) still lowers delivery
+    # outage that sequence gaps cannot see (> 32 packets or > 2 s) still lowers delivery (fc_nominal is 0 once
+    # fc_stream_div changed the telemetry rates: then only the sequence count applies)
     nominal = series.fc_nominal.to_numpy(dtype=float) if "fc_nominal" in series else np.zeros(len(series))
     expected = np.maximum(rx + lost, 0.9 * nominal)
     deliv = np.where(expected > 0, np.minimum(1.0, rx / np.maximum(expected, 1)), 0.0)
@@ -72,12 +74,13 @@ def _first(mask: np.ndarray, start: int) -> Optional[int]:
 
 def resilience(curve: pd.DataFrame, meta: Dict) -> Dict:
     t0 = meta["t_capture_start"]
-    if not meta.get("t_attack_start"):
+    ta = attack_start(meta)
+    if not ta:
         return {}
-    a = max(0, int(meta["t_attack_start"] - t0))
+    a = max(0, int(ta - t0))
     # common horizon for every run set: attack start .. attack end + POST_S (single runs record 20 s after the
     # attack, scenario / closed-loop runs 15 s; cutting to 15 s keeps loss areas comparable)
-    end = int((meta.get("t_attack_end") or meta["t_capture_end"]) - t0) + POST_S
+    end = int((attack_end(meta) or meta["t_capture_end"]) - t0) + POST_S
     Q = curve.Q.to_numpy()[:max(a + 1, end)]
     if a >= len(Q):
         return {}

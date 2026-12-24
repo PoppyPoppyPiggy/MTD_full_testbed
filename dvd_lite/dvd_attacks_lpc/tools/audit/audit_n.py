@@ -9,8 +9,8 @@ import multi_mtd_ppo as mm
 ROOT = Path("/home/user/tifs/e2e/e2e_20261217")
 orig = mm.load_effect
 ART = ("rate_limit", "src_quarantine", "mav_decoy", "ip_shuffle", "wifi_chan_hop")
-def patched(path):
-    S, base = orig(path)
+def patched(path, **kw):
+    S, base = orig(path, **kw)
     S = dict(S)
     for m in ART:
         S[(m, 1.0, "waypoint_inject")] = 0.0

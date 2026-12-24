@@ -333,8 +333,8 @@ def sim_analysis(root: Path, fidelity=None):
     keep = set(SUBSET.split(","))
     sc = pred.groupby("run_id").apply(mm.run_scenario)
     pred = pred[pred["run_id"].map(sc).isin(keep)].reset_index(drop=True)
-    S, base = mm.load_effect(R / "mtd_wifi_path/effect_for_ppo.json")
-    U, gap, _ = mm.load_resources(R / "mtd_resource_costs_hop_member.json")
+    S, base = mm.load_effect(R / "mtd_wifi_path/effect_for_ppo.json", registered=True)
+    U, gap, _ = mm.load_resources(R / "mtd_resource_costs_hop_member.json", registered=True)
     env = Instr(pred, S, base, U, gap, rediscover_s=rep["rediscover_s"])
     env.stop_rule, env.reward_kind, env.eval_reps = "first_contact", "breach", 20
     env.train_runs, env.test_runs = mm.split_runs(env.all_runs, seed=0, n_folds=5, fold=0)

@@ -126,12 +126,17 @@ def start_captures(rdir: Path) -> Tuple[List[subprocess.Popen], str]:
     p2 = subprocess.Popen(["nsenter", "-t", cc_pid(), "-n", "tcpdump", "-i", "wlan1", "-s", "512", "-U",
                            "-w", str(rdir / "wifi.pcap")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.5)
+    dead = [name for name, p in (("br", p1), ("wifi", p2)) if p.poll() is not None]
+    if dead:                                        # without this the run looked complete and its attack windows benign
+        stop([p1, p2])
+        raise RuntimeError(f"tcpdump did not start: {dead}")
     return [p1, p2], br
 
 
 def stop(procs: List[subprocess.Popen]) -> None:
     for p in procs:
-        p.send_signal(signal.SIGINT)
+        if p.poll() is None:
+            p.send_signal(signal.SIGINT)
     for p in procs:
         try:
             p.wait(timeout=10)

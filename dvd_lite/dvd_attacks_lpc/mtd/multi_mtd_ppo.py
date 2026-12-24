@@ -68,6 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tifs.config import FS_GCS_TIMEOUT_S as FS_GCS_TIMEOUT, LEVELS, MECHS, RESOURCES  # noqa: E402
 from tifs.config import MOVING_MECHS as MOVING, NETWORK_MECHS as NETWORK, WIFI_MECHS as WIFI  # noqa: E402
 from tifs.config import move_period_s as period  # noqa: E402,F401
+from tifs.taxonomy import TECHNIQUES  # noqa: E402
 
 M = len(MECHS)
 L = len(LEVELS)
@@ -78,11 +79,20 @@ LEVELS_A = np.array(LEVELS)
 CONTEXTS = ("flight", "ground")
 
 
-def load_resources(path):
+def load_resources(path, registered=False):
     """Per context: extra usage per second over that context's no-MTD reference, U[ctx][m, level, k], and the
     worst C2 heartbeat gap with the mechanism at that level, gap[ctx][m, level].  A context that was not measured
-    borrows the other one (recorded in `measured_in`)."""
+    borrows the other one (recorded in `measured_in`).
+
+    A level without a usable measurement in either context gets gap = inf, which TraceEnv.mask does not allow: a
+    level with zero cost only because nobody measured it must not be free.  Not usable: a heartbeat gap or a resource
+    that is missing, a trial in which the mechanism failed to act ("failed" not empty), and fc_stream_div rows from before 2026-12-23 (they have no "failed" field), when the mechanism
+    did not write a single parameter.  registered=True keeps the reading of the registered runs (missing = 0)."""
     rows = pd.DataFrame(json.loads(Path(path).read_text())["rows"])
+    if not registered:
+        failed = rows["failed"] if "failed" in rows else pd.Series(None, index=rows.index, dtype=object)
+        recorded = failed.map(lambda v: isinstance(v, list))
+        rows = rows[~(recorded & failed.astype(bool)) & (recorded | (rows.mech != "fc_stream_div"))]
     U = {c: np.zeros((M, L, len(RESOURCES))) for c in CONTEXTS}
     gap = {c: np.zeros((M, L)) for c in CONTEXTS}
     have = {c: np.zeros((M, L), dtype=bool) for c in CONTEXTS}
@@ -97,6 +107,8 @@ def load_resources(path):
                 gl = g[np.isclose(g.level.astype(float), l)]
                 if gl.empty:
                     continue
+                if not registered and gl[["c2_gap_s", *RESOURCES]].isna().any(axis=None):
+                    continue
                 U[ctx][i, j] = np.clip(gl[RESOURCES].astype(float).median().values - r0.values, 0, None)
                 gap[ctx][i, j] = float(gl["c2_gap_s"].astype(float).max())
                 have[ctx][i, j] = True
@@ -104,6 +116,11 @@ def load_resources(path):
         fill = ~have[a] & have[b]
         U[a][fill] = U[b][fill]
         gap[a][fill] = gap[b][fill]
+    if not registered:
+        none = ~have["flight"] & ~have["ground"]
+        none[:, 0] = False                            # level 0 = off
+        for c in CONTEXTS:
+            gap[c][none] = np.inf
     measured_in = {m: {str(l): [c for c in CONTEXTS if have[c][i, j]] for j, l in enumerate(LEVELS)}
                    for i, m in enumerate(MECHS)}
     return U, gap, measured_in
@@ -115,27 +132,37 @@ NET_BLOCK = re.compile(r"Connection refused|No route to host|Network is unreacha
                        r"\(101,|Connection timed out", re.I)
 
 
-def effect_row_use(r):
+# techniques a mechanism can stop with such an error (docs/SIM_FIDELITY_FIXES.md): a port hop or the decoy only touches
+# its own service, fc_stream_div touches no connection.  A socket error elsewhere is a fault of the run.
+WEB_TECHS = {"cc_bruteforce"}
+MAVLINK_TECHS = set(TECHNIQUES) - WEB_TECHS - {"recon_scan"}
+CONNECTION_REACH = {"web_port_hop": WEB_TECHS, "mav_port_hop": MAVLINK_TECHS, "mav_decoy": MAVLINK_TECHS,
+                    "fc_stream_div": set()}            # not listed: every technique
+
+
+def effect_row_use(r, registered=False):
     """'use' | 'blocked' | 'drop' for one effect row (EVAL_CRITERIA §4 rule 3, as amended 2026-12-17 §11.6).
     env errors never ran -> drop.  tool_error whose error is a socket refusal / no-route under an active
-    mechanism -> blocked (the technique did not achieve because the mechanism moved its target).  Any other
-    tool_error, and a socket error under no MTD, says nothing about the mechanism -> drop."""
+    mechanism that can cause it for this technique (CONNECTION_REACH; registered=True: any mechanism) -> blocked (the
+    technique did not achieve because the mechanism moved its target).  Any other tool_error, and a socket error under no MTD, says nothing about the mechanism -> drop."""
     if r.get("superseded") or r.get("achieved") is None:
         return "drop"
     st = r.get("status", "ok")
     if st in ("ok", "attack_timeout"):
         return "use"
-    if st == "tool_error" and r.get("mech") != "none":
+    mech = str(r.get("mech")).partition("@")[0]
+    reach = registered or r.get("tech") in CONNECTION_REACH.get(mech, set(TECHNIQUES))
+    if st == "tool_error" and mech != "none" and reach:
         lg = r.get("attacker_log") if isinstance(r.get("attacker_log"), dict) else {}
         if NET_BLOCK.search(str(lg.get("error", ""))) or NET_BLOCK.search(str(r.get("err") or "")):
             return "blocked"
     return "drop"
 
 
-def load_effect(path):
+def load_effect(path, registered=False):
     rows = []
     for r in json.loads(Path(path).read_text())["rows"]:
-        u = effect_row_use(r)
+        u = effect_row_use(r, registered)
         if u == "blocked":
             r = {**r, "achieved": False}
         if u != "drop":
@@ -190,6 +217,24 @@ def split_runs(runs, test_frac=0.3, seed=0, n_folds=0, fold=0):
         te += rs[:n_te]
         tr += rs[n_te:]
     return tr, (te or tr)
+
+
+def check_held_out(train, other, what):
+    """split_runs returns the training runs when no scenario has enough runs to hold one out; an evaluation or a
+    selection on them would be reported as held-out"""
+    ids = lambda runs: {str(g["run_id"].iloc[0]) for g in runs}  # noqa: E731
+    both = ids(train) & ids(other)
+    if both:
+        raise SystemExit(f"{len(both)} {what} runs are also training runs: too few runs per scenario to hold any out")
+
+
+def check_references(pred, base):
+    """every technique of a replayed path needs a measured no-MTD success rate above 0; without one TraceEnv would
+    assume that the technique always works, and a rate of 0 leaves every mechanism's effect undefined"""
+    used = {t for p in pred["path"].dropna().unique() for t in str(p).split(">")} - {"benign"}
+    bad = sorted(t for t in used if not base.get(t, 0) > 0)
+    if bad:
+        raise SystemExit(f"effect file has no usable no-MTD reference for {bad}; measure it or drop those scenarios")
 
 
 def run_key(g):
@@ -446,6 +491,8 @@ class TraceEnv:
                 for j in range(1, L):
                     if m in WIFI or self.gap["flight"][i, j] >= FS_GCS_TIMEOUT:
                         mk[i, j] = False
+        else:
+            mk &= np.isfinite(self.gap["ground"])          # never measured (load_resources)
         return mk
 
     def reset(self, run=None):
@@ -1017,6 +1064,9 @@ def main():
                     help="restrict the held-out evaluation runs to one context (the condition a campaign will run)")
     ap.add_argument("--eval-scenarios", default="",
                     help="comma-separated scenarios: restrict the held-out evaluation runs (training is unchanged)")
+    ap.add_argument("--registered-inputs", action="store_true",
+                    help="read the effect and resource files as the registered runs did (e2e_20261217, closed loop 2): "
+                         "missing costs count as 0 and fc_stream_div as measured; only to reproduce those numbers")
     ap.add_argument("--urs-epoch", type=int, default=1,
                     help="URS baseline: decision periods between re-draws of the random level vector")
     x = ap.parse_args()
@@ -1039,12 +1089,15 @@ def main():
         keep = set(x.scenarios.split(","))
         sc = pred.groupby("run_id").apply(run_scenario)
         pred = pred[pred["run_id"].map(sc).isin(keep)].reset_index(drop=True)
-    S, base = load_effect(x.effect)
-    if x.scenarios:
+    old = {"registered": True} if x.registered_inputs else {}
+    S, base = load_effect(x.effect, **old)
+    if not x.registered_inputs:
+        check_references(pred, base)
+    elif x.scenarios:
         missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
         if missing:
             raise SystemExit(f"effect file has no no-MTD reference for {missing}; drop those scenarios")
-    U, gap, measured_in = load_resources(x.resources)
+    U, gap, measured_in = load_resources(x.resources, **old)
     h_src = {"rediscover_s": x.rediscover_s, "source": "argument" if x.rediscover_s is not None else "none"}
     if x.rediscover_from:
         from tifs.attacker.profiles import rediscover_from_runs
@@ -1106,6 +1159,8 @@ def main():
         env.ambiguity = {"q_misid": float(amb["q_misid"]["p"]), "p_web_relearn": float(amb["p_web_relearn"]["p"])}
         h_src["fidelity"]["endpoint_ambiguity"] = {"file": x.endpoint_ambiguity, **env.ambiguity,
                                                    "fitted_on": amb.get("fitted_on")}
+    check_held_out(env.train_runs, env.test_runs, "held-out test")
+    h_src["registered_inputs"] = x.registered_inputs
     if x.eval_context or x.eval_scenarios:
         keep_sc = set(x.eval_scenarios.split(",")) if x.eval_scenarios else None
         sel = [g for g in env.test_runs if (not x.eval_context or str(g["context"].iloc[0]) == x.eval_context)
@@ -1126,6 +1181,7 @@ def main():
         # validation runs split off the training runs (per scenario): used only to pick the seed to deploy, so the
         # held-out test runs stay untouched by any selection
         env.train_runs, env.val_runs = split_runs(env.train_runs, test_frac=x.val_frac, seed=1)
+        check_held_out(env.train_runs, env.val_runs, "validation")
         env.runs = env.train_runs
     keep =np.array([m not in env.exclude for m in MECHS])
     corr = np.corrcoef(np.vstack([U[c][:, 1:].reshape(-1, len(RESOURCES)) for c in CONTEXTS]).T)

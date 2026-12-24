@@ -78,11 +78,27 @@
 | mtd/figures/, figures_final2/, figures_mod/, figures_publication/, level_grid_figures/, paper_figures/, paper_figures_detailed/, plots/, plots2/, plots3/, plots5/ | 옛 그림(11개 폴더) | 옛 결과 그림 | tools/make_figures.py 출력 |
 | mtd/paper_results/, paper_results_v097/, real_simulation_results/, results_experiment_01/, results_testbed_v10/, results_v10/, results_v3/, results_with_trained_model/ | 옛 결과(8개 폴더) | 옛 결과 | ~/tifs/results |
 
-## 옮기지 않은 옛 파일 (남겨 둔 코드가 import/읽음)
+## 2026-12-23에 옮긴 것
 
-mtd/__init__.py, rl_config_v08.py, rl_environment_v08.py (패키지 __init__이 import),
-rl_environment_v10~v12.py, rl_train_v10~v12.py, seeker_agent_v09.py, seeker_agent_v11.py
-(tools/network_consistency.py, diag_training.py, reward_sweep.py, reward_decomposition.py, ew/rl_ew_wrapper.py, infra_wsl/launch_v10fix.sh 가 사용),
-iptables_mtd_controller.py, iptables_mtd_controller_v08.py, cti_status_reader.py (ml/, tools/network_consistency.py 가 사용),
-qos_monitor.py, old_ver/ (qos_monitor.py가 old_ver를 import), config/, shared_state/, scripts/ (attack_orchestrator.py, ml/ 가 사용).
-tools/dashboard_template.html 은 큐 스크립트 q446/q451의 `git add` 대상이라 남겼다.
+남아 있던 옛 코드는 서로만 부르고, 지금 실험 코드는 하나도 부르지 않는다(import 전수 확인, 테스트 결과 동일).
+폴더 구조를 그대로 옮겨서 `archive/tools/`의 진단 도구는 `archive/mtd/`를 그대로 찾는다.
+
+| path | 무엇이었나 | 대체한 것 |
+|---|---|---|
+| attack_orchestrator.py, experiment_orchestrator.py, scenarios/, monitors/, run_monitors.py, start_monitors.sh, stop_monitors.sh, utils/, configs/, scripts/, attack_output, run_cti_data_pipeline.sh | 옛 bus 기반 공격·감시·데이터 수집 | tifs/scenario_runner.py, cti/collect_*.py, pipeline/ |
+| ml/ | 옛 CTI 에이전트 v2 | cti/ |
+| mtd/__init__.py, rl_*_v08·v10~v12.py, seeker_agent_v09/v11.py, config/, shared_state/, scripts/, old_ver/, README.md | 옛 시뮬레이터와 학습기 | mtd/multi_mtd_ppo.py |
+| mtd/iptables_mtd_controller*.py, cti_status_reader.py, qos_monitor.py | 옛 컨트롤러와 리더 | mtd_internal/multi_mtd.py |
+| ew/ | 전자전(EW) 채널 모델과 v10 환경 래퍼(논문의 중심이 아니다) | 없음 |
+| tools/network_consistency.py, diag_training.py, reward_sweep.py, reward_decomposition.py | v10~v12 진단. docs/의 옛 분석 문서가 말하는 `tools/…` 경로는 이제 `archive/tools/…`다 | 없음 |
+| tools/의 bus 로그·공격 스크립트 도구, attack_visualizer/, matlab/, ns3/, reset_bus.sh, ns3/ | 옛 로그 처리와 시각화 | tifs/metrics/, tools/make_figures.py |
+| cti/scenarios.py | tifs/scenarios.py로 넘기던 파일 | tifs/scenarios.py |
+| infra_wsl/cti_pipeline.sh, cti_pipeline2.sh, launch_v10fix.sh | 일회성 실행 | pipeline/00_run_all.sh |
+| ieee_mtd_visualization.py | v08 그림 | tools/make_figures.py |
+| README_root.md, README_dvd_lite.md, README_lpc.md, USER_MANUAL.md | 옛 구조(MARL, bus, NS-3)를 설명하던 안내 문서 | README.md |
+
+저장소 루트의 `infra_wsl/cti_pipeline3.sh`, `mtd_pipeline4.sh`는 이 폴더의 `infra_wsl/`에 있는 것과 내용이 같은 사본이라 지웠다.
+
+## 옮기지 않은 옛 파일
+
+`tools/dashboard_template.html`은 큐 스크립트 q446/q451의 `git add` 대상이라 남겼다. `modules/`는 DVD 위키 공격 스크립트다.

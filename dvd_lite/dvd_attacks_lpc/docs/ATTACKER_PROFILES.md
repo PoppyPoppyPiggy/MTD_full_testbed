@@ -11,7 +11,7 @@ Code: `tifs/attacker/profiles.py` (attacker state machine), `mtd/attacker_env.py
 | A2 branch switching | a stopped step is retried up to k = 2 times; after a moving mechanism it first re-discovers the target (h s) and uses it at once (a move must fall inside the attempt itself); then it switches to another branch at the deepest of the 20 branch points of the 40-flow graph with an untried technique (backtracking if needed). Rule: highest no-MTD success of the next technique, then the shortest completion, random only among exact ties. Every decision is logged with a reason code (`retry:rediscover_moved_target`, `retry:stopped`, `switch:retries_exhausted`, `switch:backtrack_no_branch_left`, `give_up:no_untried_branch`). Time budget 600 s from attack start. |
 | A3 best response | A2 + the scenario and start delay (0, 15, 30, 60, 90 s) that maximise breach against the fixed policy, searched on the training runs and reported on held-out runs of that scenario |
 
-Re-discovery time h: median of the measured `recon_scan` / `mavlink_fingerprint` step durations of the 39 x 3
+Re-discovery time h: median of the measured `recon_scan` step durations (until 2026-12-23 `mavlink_fingerprint` was pooled in, which made h too small) of the 39 x 3
 collection (`rediscover_from_runs`); until that exists h = 60 s, reported as "assumed, not yet measured".
 
 Resilience index per episode: R = mean over the attack horizon of (1 - legitimate requests unavailable) x

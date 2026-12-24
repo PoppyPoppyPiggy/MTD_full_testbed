@@ -14,13 +14,13 @@ import subprocess
 import time
 from typing import Dict, List, Optional
 
-from .attacks.success import STATE_VISIBLE, achieved  # noqa: F401  (STATE_VISIBLE re-exported)
-from .config import HARNESS_V3
+from .attacks.success import HarnessError, achieved
+from .config import CC_IP, CC_WIFI_IP, HARNESS_V3, MAV_PORT, NET3, WEB_PORT
 from .probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since
 from .scenarios import SCENARIOS
 from .taxonomy import CHANGES_VEHICLE, DEFAULT_RATE, STAGE
-from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, sh, state_changed  # noqa
-from .testbed import ATTACKER_PORT_RULE, unknown_mav_port  # noqa: E402
+from .testbed import fc_state, kill_attacks, learned_endpoints, parse_events, run_attack, state_changed
+from .testbed import ATTACKER_PORT_RULE, unknown_mav_port
 
 
 def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = False) -> bool:
@@ -31,7 +31,8 @@ def step_achieved(tech: str, log: Dict, gt: Optional[Dict], deceived: bool = Fal
 
 def attack_status(rc, timed_out: bool, log: Dict) -> str:
     """ok | attack_timeout | tool_error (the tool ran and reported an error / non-zero exit) | env_error (the tool
-    could not be started: docker exec failed before the tool wrote anything)"""
+    could not be started: docker exec failed before the tool wrote anything).  _one_step also sets env_error when the
+    outcome could not be scored.  A run with an env_error step says nothing about the defence and is not valid."""
     if timed_out:
         return "attack_timeout"
     if rc not in (0, None) and not log:
@@ -44,7 +45,6 @@ def attack_status(rc, timed_out: bool, log: Dict) -> str:
 def learned_wifi_endpoints(log: Dict, known: Dict) -> Dict:
     """Wi-Fi attacker: the CC is 192.168.13.1; under harness-v3 ip_shuffle its services move to an alias in
     192.168.13.150-199 (allow-listed members keep the published address).  Same rule as learned_endpoints."""
-    from .config import CC_WIFI_IP, MAV_PORT, WEB_PORT
     known = dict(known)
     # 2026-12-17: the published address last, so it wins when it serves the port. Before, scan order made the
     # attacker take the ip_shuffle alias (.150-.199) whenever one existed, although as an allow-listed member it
@@ -77,6 +77,8 @@ def _looks_moved(st: Dict) -> bool:
     if st.get("status") == "attack_timeout":
         return True
     log = st.get("attacker_log") or {}
+    if log.get("attempts") and log.get("unreachable") == log["attempts"]:      # cc_bruteforce: no HTTP answer at all
+        return True
     txt = (str(log.get("error", "")) + " " + str(log.get("connected", ""))).lower()
     return str(log.get("connected")) == "False" or any(k in txt for k in _MOVED)
 
@@ -91,12 +93,13 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
     TraceEnv._retry_ok): a step that did not achieve its effect is attempted again, up to `retries` times; when the
     tool could not reach its target (connection refused / no heartbeat / timeout: the endpoint may have moved) the
     attacker first re-runs its recon (the same full scan as step 0) and uses what it found at once; otherwise it
-    retries directly.  No attempt starts later than A2_TIME_BUDGET_S after the attack start.  The step record kept
+    retries directly.  No RETRY starts later than A2_TIME_BUDGET_S after the attack start (the first attempt of every
+    step is always made, so each run contains the whole path).  The step record kept
     in steps_out is the LAST attempt; earlier attempts and every decision are in st["a2"].
     The per-step random draws (duration, rate, dwell) are taken in the same order as before, so A1 runs and the
     first attempt of A2 runs see the same values for the same seed (common random numbers across arms)."""
     steps = SCENARIOS[scenario]["steps"] if isinstance(scenario, str) else list(scenario)
-    known: Dict = dict(wifi["endpoints"]) if wifi else {}
+    known: Dict = dict(wifi["endpoints"]) if wifi else wired_endpoints()
     t_attack0 = time.time()
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
@@ -120,6 +123,10 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
                 decisions.append({"attempt": att, "reason": "retry:rediscover_moved_target", "t": time.time(),
                                   "rediscover": {k: r_st[k] for k in ("t_start", "t_end", "status", "achieved")},
                                   "found": {k: v for k, v in known.items() if k in ("ATT_ROUTER", "ATT_WEB")}})
+                if time.time() - t_attack0 > A2_TIME_BUDGET_S:       # the re-scan itself used up the time
+                    attempts.pop()                                   # st stays the last attempt
+                    decisions.append({"attempt": att, "reason": "give_up:time_budget"})
+                    break
             else:
                 decisions.append({"attempt": att, "reason": "retry:stopped", "t": time.time()})
         if profile == "A2":
@@ -131,6 +138,16 @@ def run_steps(scenario, rng: random.Random, steps_out: List[Dict], logs_out: Lis
             time.sleep(st["dwell_after"])
 
 
+def wired_endpoints() -> Dict:
+    """what the wired attacker targets before its recon: the published addresses of THIS stack (attack_lib.py's
+    own defaults are stack 0's)"""
+    return {"ATT_ROUTER": f"tcp:{CC_IP}:{MAV_PORT}", "ATT_WEB": f"http://{CC_IP}:{WEB_PORT}/login"}
+
+
+def wired_recon_env() -> str:
+    return f"-e ATT_RECON_NET={NET3}.0/24 -e ATT_RECON_HOSTS={NET3}.2-5 -e ATT_SCAN_HOST={CC_IP}"
+
+
 def rng_free_recon_dur(dur: float) -> float:
     """Duration requested for an A2 re-discovery scan: the step's own drawn duration (no extra random draw, so the
     common random numbers of later steps stay aligned across arms).  The full scan runs to completion regardless."""
@@ -139,59 +156,58 @@ def rng_free_recon_dur(dur: float) -> float:
 
 def _one_step(i, tech, steps, dur, rate, known, wifi, logs_out):
     """One attempt of one technique; returns (record, updated endpoint knowledge)."""
-    if True:
-        before = fc_state() if tech in CHANGES_VEHICLE else None
-        mon, store = None, {}
-        if HARNESS_V3 and tech in ("battery_spoof", "link_flood"):   # impact seen at the operator (GCS)
-            mon = gcs_heartbeat_monitor(dur + 10, store)
-        d0 = decoy_lines()
-        t_s = time.time()
-        timed_out = False
-        try:
-            env = "-e ATT_WORDLIST=dvd"
-            if wifi and tech == "recon_scan":
-                env += " " + wifi["recon_env"]
-            r = run_attack(tech, dur, rate, known, extra_env=env)
-            rc, out = r.returncode, r.stdout
-        except subprocess.TimeoutExpired as e:
-            timed_out, rc = True, None
-            out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-            kill_attacks()
-        log = parse_events(out)
-        if timed_out:
-            log["timeout"] = True
-        st = {"i": i, "technique": tech, "stage": STAGE[tech],
-              "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
-              "t_start": t_s, "t_end": time.time(), "elapsed_s": round(time.time() - t_s, 2),
-              "dur_req": round(dur, 1), "rate": round(rate, 3),
-              "rc": rc, "status": attack_status(rc, timed_out, {k: v for k, v in log.items() if k != "timeout"}),
-              "attacker_endpoints": known, "attacker_log": log}
-        if logs_out is not None:
-            logs_out.append(out)
-        gt = None
-        if before is not None:
-            after = fc_state()
-            gt = {"fc_before": before, "fc_after": after, "vehicle_changed": state_changed(before, after)}
-            if mon is not None:
-                mon.join()
-                if tech == "battery_spoof":
-                    gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
-                else:
-                    gt["c2_gap_attack_s"] = max_gap_since(store.get("gcs"), t_s)
-            st["ground_truth"] = gt
-        st["deceived"] = decoy_lines() > d0
-        alog = st["attacker_log"]
-        if wifi and tech == "recon_scan" and isinstance(alog.get("open_ports"), dict):
-            # scored like the wired recon: open ports on the CC (its Wi-Fi address or a v3 alias)
-            from .config import CC_IP, CC_WIFI_IP
-            op = alog["open_ports"]
-            found = op.get(CC_WIFI_IP) or next((v for k, v in op.items() if k.startswith("192.168.13.")
-                                                and 150 <= int(k.rsplit(".", 1)[1]) <= 199 and v), None)
-            alog = dict(alog, open_ports={CC_IP: found or []})
-        st["achieved"] = step_achieved(tech, alog, gt, st["deceived"])
+    before = fc_state() if tech in CHANGES_VEHICLE else None
+    mon, store = None, {}
+    if HARNESS_V3 and tech in ("battery_spoof", "link_flood"):   # impact seen at the operator (GCS)
+        mon = gcs_heartbeat_monitor(dur + 10, store)
+    d0 = decoy_lines()
+    t_s = time.time()
+    timed_out = False
+    try:
+        env = "-e ATT_WORDLIST=dvd"
         if tech == "recon_scan":
-            known = (learned_wifi_endpoints if wifi else learned_endpoints)(st["attacker_log"], known)
-        return st, known
+            env += " " + (wifi["recon_env"] if wifi else wired_recon_env())
+        r = run_attack(tech, dur, rate, known, extra_env=env)
+        rc, out = r.returncode, r.stdout
+    except subprocess.TimeoutExpired as e:
+        timed_out, rc = True, None
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        kill_attacks()
+    log = parse_events(out)
+    if timed_out:
+        log["timeout"] = True
+    st = {"i": i, "technique": tech, "stage": STAGE[tech],
+          "next_technique": steps[i + 1] if i + 1 < len(steps) else "END",
+          "t_start": t_s, "t_end": time.time(), "elapsed_s": round(time.time() - t_s, 2),
+          "dur_req": round(dur, 1), "rate": round(rate, 3),
+          "rc": rc, "status": attack_status(rc, timed_out, {k: v for k, v in log.items() if k != "timeout"}),
+          "attacker_endpoints": known, "attacker_log": log}
+    if logs_out is not None:
+        logs_out.append(out)
+    gt, unscorable = None, None
+    if before is not None:
+        after = fc_state()
+        gt = {"fc_before": before, "fc_after": after, "vehicle_changed": state_changed(before, after)}
+        if mon is not None:
+            mon.join()
+            if tech == "battery_spoof":
+                gt["forged_at_gcs"] = (store.get("gcs") or {}).get("forged_batt")
+                seen = gt["forged_at_gcs"]
+            else:
+                gt["c2_gap_attack_s"] = seen = max_gap_since(store.get("gcs"), t_s)
+            if seen is None:                   # never fall back to "the tool sent messages"
+                unscorable = f"GCS monitor returned no record: {(store.get('gcs') or {}).get('error', '')[-120:]}"
+        st["ground_truth"] = gt
+    st["deceived"] = decoy_lines() > d0
+    try:
+        st["achieved"] = step_achieved(tech, log, gt, st["deceived"])
+    except (KeyError, HarnessError) as e:
+        unscorable = repr(e)
+    if unscorable:
+        st.update(achieved=False, status="env_error", score_error=unscorable)
+    if tech == "recon_scan":
+        known = (learned_wifi_endpoints if wifi else learned_endpoints)(st["attacker_log"], known)
+    return st, known
 
 
 def objective_reached(steps: List[Dict]) -> bool:

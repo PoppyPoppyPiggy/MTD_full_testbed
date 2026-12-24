@@ -15,7 +15,9 @@ are optimal under these limits, so the cost of every intensity level is MEASURED
   fc_param_writes FC parameter writes per minute (flash / MAVLink load on the autopilot)
   moves           number of re-randomisations in the window (intensity -> period, multi_mtd.period)
 
-Each (mechanism, intensity) is held for WINDOW seconds with no attack running.  Levels: 0.25 (off below the
+Each (mechanism, intensity) is held with no attack running, for a whole number of move periods (at least MIN_PERIODS
+and at least WINDOW seconds): the switch-on is itself a move, so a window shorter than the period charged one full move
+to a fraction of it (60 s at level 0.5, period 120 s, doubled the cost per second).  Levels: 0.25 (off below the
 0.4/0.5 hysteresis, kept as a check), 0.5, 0.75, 1.0.
 
 Output: ~/tifs/results/mtd_resource_costs.json  {"rows": [...], "reference": {...}}
@@ -24,6 +26,7 @@ usage: measure_mtd_resources.py [--window 60] [--levels 0.5,0.75,1.0]
 import argparse
 import glob
 import json
+import math
 import resource
 import sys
 import time
@@ -32,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import CC, FC, MECHS, RESOURCE_COSTS, WIFI_MECHS as WIFI  # noqa: E402
+from tifs.config import CC, FC, MECHS, MOVING_MECHS, RESOURCE_COSTS, WIFI_MECHS as WIFI, move_period_s  # noqa: E402
 from tifs.probes import gcs_heartbeat_monitor, legit_probe, legit_probe_member, max_gap_since  # noqa: E402
 from tifs.testbed import ns, prepare, sh  # noqa: E402
 from tifs.hop import HOP_KEY, HOP_SCHEDULE  # noqa: E402
@@ -41,6 +44,17 @@ from tifs.hop import HOP_KEY, HOP_SCHEDULE  # noqa: E402
 # to the uninformed one, every PROBE_EVERY s (more often than the default 10 s, to catch slot boundaries)
 MEMBER = False
 PROBE_EVERY = 10
+
+
+MIN_PERIODS = 2
+
+
+def hold_s(mech, level, window):
+    """measurement time: a whole number of move periods, >= MIN_PERIODS periods and >= window"""
+    if mech not in MOVING_MECHS:
+        return window
+    T = move_period_s(level)
+    return T * max(MIN_PERIODS, math.ceil(window / T))
 
 
 def cg_usage(container):
@@ -109,7 +123,8 @@ def hold(mm, mech, level, window):
                 "hop_schedule": True, "probes": probes} if MEMBER else {}),
             "moves": sum(1 for e in acts if e["what"] in ("move", "set")),
             "refused": sum(1 for e in acts if e["what"] == "refused"),
-            "fc_param_writes_per_min": 60 * sum(len(e.get("rates") or {}) for e in acts) / dt}
+            "fc_param_writes_per_min": 60 * sum(int(e.get("acked") or 0) for e in acts) / dt,
+            "failed": [e for e in acts if e["what"] == "failed"]}
 
 
 def main():
@@ -144,7 +159,10 @@ def main():
             cur_ctx = ctx
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()
-        row = hold(mm, mech, level, x.window)
+        try:
+            row = hold(mm, mech, level, hold_s(mech, level, x.window))
+        finally:
+            mm.revert_all()
         row.update(context=ctx, rep=k, t=time.time())
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
