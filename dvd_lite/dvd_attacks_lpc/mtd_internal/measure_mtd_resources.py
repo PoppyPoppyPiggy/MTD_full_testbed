@@ -105,7 +105,14 @@ def hold(mm, mech, level, window):
     acts = mm.log[n_log0:]
     mm.revert_all()
     gap = max_gap_since(store.get("gcs"), t0)
+    # C2 down time on the Wi-Fi path (EVAL_CRITERIA 26): a heartbeat gap > 2 s (tifs/attacks/success.py, two
+    # consecutive 1 Hz heartbeats missing) counts as down from 1 s after the last heartbeat until the next one
+    gaps = [d for (s, d) in (store.get("gcs") or {}).get("gaps", []) if s >= t0]
+    c2_down = sum(d - 1.0 for d in gaps if d > 2.0)
+    member = (1 - ok_m / max(probes, 1)) if MEMBER else 0.0
     return {"mech": mech, "level": level, "window_s": round(dt, 1),
+            "c2_down_frac": c2_down / dt, "legit_unavail_any": max(c2_down / dt, member, 1 - ok / max(probes, 1)),
+            "static_intensity": getattr(mm, "static_intensity", "registered"),
             "cc_cpu_s": None if c0 is None else (c1 - c0 + s1 - s0) / dt,
             "fc_cpu_s": None if f0 is None else (f1 - f0) / dt,
             "c2_bytes_s": None if b0 is None else (b1 - b0) / dt,
@@ -129,6 +136,11 @@ def main():
     ap.add_argument("--member", action="store_true", help="probe a schedule-following member too (needs "
                     "TIFS_HOP_SCHEDULE=1)")
     ap.add_argument("--probe-every", type=float, default=10)
+    ap.add_argument("--reps", type=int, default=1, help="repetitions per (mechanism, level, context)")
+    ap.add_argument("--mover-window", action="store_true", help="moving mechanisms: window = 3 periods + 10 s "
+                    "(>= 3 moves at every level), static ones --window (EVAL_CRITERIA 26)")
+    ap.add_argument("--mech-levels", default="", help="per-mechanism levels, e.g. src_quarantine=0.5:1.0;...")
+    ap.add_argument("--part", default="0/1")
     x = ap.parse_args()
     global MEMBER, PROBE_EVERY
     MEMBER, PROBE_EVERY = x.member, x.probe_every
@@ -137,11 +149,17 @@ def main():
     out = Path(x.out)
     res = json.loads(out.read_text()) if out.exists() else {"rows": []}
     done = {(r["mech"], r["level"], r.get("context"), r.get("rep", 0)) for r in res["rows"]}
+    ml = dict(kv.split("=") for kv in x.mech_levels.split(";") if kv)
     plan = []
-    for ctx in ("flight", "ground"):
-        plan += [("none", 0.0, ctx, k) for k in range(x.ref_reps)]
-        plan += [(m, float(l), ctx, 0) for m in MECHS for l in x.levels.split(",")
-                 if (m in WIFI) == (ctx == "ground") and (not x.mechs or m in x.mechs.split(","))]
+    for k in range(x.reps):
+        for ctx in ("flight", "ground"):
+            if k < x.ref_reps:
+                plan += [("none", 0.0, ctx, k)]
+            plan += [(m, float(l), ctx, k) for m in MECHS for l in ml.get(m, x.levels).replace(":", ",").split(",")
+                     if (m in WIFI) == (ctx == "ground") and (not x.mechs or m in x.mechs.split(","))]
+    pi, pn = (int(v) for v in x.part.split("/"))
+    plan = plan[pi::pn]
+    from tifs.config import MOVING_MECHS, move_period_s
     cur_ctx = None
     for i, (mech, level, ctx, k) in enumerate(plan):
         if (mech, level, ctx, k) in done:
@@ -151,7 +169,8 @@ def main():
             cur_ctx = ctx
         mm = MultiMTD(in_flight=(ctx == "flight"))
         mm.revert_all()
-        row = hold(mm, mech, level, x.window)
+        win = 3 * move_period_s(level) + 10 if (x.mover_window and mech in MOVING_MECHS) else x.window
+        row = hold(mm, mech, level, win)
         row.update(context=ctx, rep=k, t=time.time())
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))

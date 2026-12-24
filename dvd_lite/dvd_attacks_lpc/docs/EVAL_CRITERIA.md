@@ -873,3 +873,42 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 **스모크 공개.** 등록 전에 스택 1에서 2칸(mav_decoy@0.5 × param_extract: 성공, src_quarantine@0.5 × recon_scan: 성공, 각 1회)을 스크립트 점검용으로 돌렸다. 이 두 행은 results/eb25_smoke_s1에 두고 분석에 쓰지 않는다. 첫 스모크에서 공격자가 스택 0의 서브넷(10.13.0.0/24, attack_lib 기본값)을 탐색하는 버그를 찾아 고쳤다(STACK_ENV). Docker 브리지 격리 때문에 응답은 호스트 게이트웨이(10.13.0.1)에서만 왔고, 그때 스택 0은 공격자 없는 M1 비용 측정 중이었다.
 
 **같이 확인할 것(등록).** rate_limit의 범위(conn/s 10/7.5/5)가 공격 속도(cc_bruteforce 4/s)보다 느슨하면 stop 0이 예상된다. 그 경우 "범위가 공격 속도를 넘지 못한다"고 쓰고, 범위를 바꾸려면 따로 등록한다.
+
+## §26 E-C: 수준별 자원 비용 다시 재기 (2026-12-25 05:5x KST 등록, 측정 전)
+
+**왜.** (1) 기존 c2_bytes_s가 모두 0이었다(§23 측정 버그). (2) 포트 이동 외 행은 n = 1, 60 s라서 0.5와 0.75에서 이동이 1회뿐이다. (3) Wi-Fi 메커니즘의 legit_unavail은 유선 프로브라서 Wi-Fi 경로 끊김을 못 봤다.
+
+**설계.** `measure_mtd_resources.py --member --mover-window --reps 5 --ref-reps 5`, `TIFS_HOP_SCHEDULE=1`, `TIFS_STATIC_INTENSITY=prob`. 공격 없음.
+- 메커니즘·수준: mav_port_hop, web_port_hop, rate_limit 0.5/0.75/1.0. src_quarantine, mav_decoy 0.5/1.0(효과 측정 수준과 같음). 이상 비행. wifi_psk_rot, wifi_chan_hop 0.5/0.75/1.0 지상. 기준 none은 맥락마다 5회.
+- 창: 이동 메커니즘은 3T + 10 s(수준마다 ≥ 3회 이동: 370/220/70 s), 정적 메커니즘은 60 s.
+- ip_shuffle은 §23 M1(키 보유 멤버 추종)이 맡는다. fc_stream_div는 §24대로 제외.
+- 스택 1과 2에 반씩(`--part`), E-B가 끝난 뒤. 출력 파일은 스택마다 따로 둔다.
+- **legit_unavail(등록):** 시뮬레이터 입력은 legit_unavail_any = max(비멤버 프로브 실패율, 멤버 프로브 실패율, C2 끊김 비율)이다. C2 끊김 비율 = Σ(하트비트 간격 > 2 s인 간격 − 1 s) / 창. 각 성분도 따로 보고한다.
+- M4 가정(§23)대로, 허용 목록 메커니즘(rate_limit, src_quarantine, mav_decoy)의 정상 출발지는 모두 목록에 있어 구성상 비용 0을 예상한다. 측정값이 0이 아니면 그대로 쓴다.
+
+**격리 확인(등록).** 세 스택이 동시에 돌아 CPU가 섞일 수 있다. 끝난 뒤 행의 약 10 %(정적 1개 수준 × 2, 포트 이동 1.0 × 2, none × 2)를 다른 스택이 쉬는 동안 혼자 다시 잰다. cc_cpu_s의 동시/단독 비율을 보고하고, 차이가 2배를 넘으면 동시 측정 CPU 값을 쓰지 않고 단독 값으로 바꾼다고 미리 정한다.
+
+**행 형식.** PR 4 load_resources(mech, level, context, RESOURCES, c2_gap_s). 기준은 맥락별 none 중앙값.
+
+## §27 E-E: 모든 메커니즘의 연속 강도 PPO 재학습 (2026-12-25 05:5x KST 등록, 학습 전)
+
+출처: PR 4 head 50828c3e, docs/MTD_MECHANISM_REDESIGN.md §6–8. 코드는 ~/tifs/wt_rate(50828c3e로 fast-forward, push하지 않음).
+
+**입력.** 새 효과·비용·시간 세트를 만든다(기존 파일은 그대로).
+- 효과: 기존 유효 행 + §23 M2(ip_shuffle_move@수준, block, 등록 설계) + §25 E-B(외부자 A2) 행. 같은 (spec, tech)에 내부자 행과 외부자 행이 함께 있으면, 주 결과는 외부자 행을 쓴다(위협 모델 = 외부자, timing_model의 attacker_standing과 같다). 내부자 행만 쓴 결과는 부록으로 함께 낸다.
+- 비용: §26 행(새 c2_bytes 포함), ip_shuffle_move는 §23 M1 행. 없는 칸은 기존 행을 쓰되 c2_bytes_s는 무효로 표시한다.
+- 시간: timing_model_v2.json(§23 M3의 relearn_s, p_learn).
+- 커버리지 표: `tools/mechanism_coverage.py EFFECT OUT --mech-rows ip_shuffle=ip_shuffle_move`, 결과와 함께 공개.
+
+**실행.** 모든 실행 = §20 명령 + `--ip-shuffle-design keyed --mech-rows ip_shuffle=ip_shuffle_move`, `--static-intensity continuous`(기본), `--missing-effect refuse`. (run, budget, seed)마다 `--seed-list s` 프로세스 하나, `--from-seed-dirs`로 합친다. 최대 16 프로세스, nice 10.
+- E1: seed 0–9, budget 0.25와 0.5. **주 결과 = E1 budget 0.5**, PR 4 §3 규칙(§20 규칙 + fine 기준선).
+- E1-noCTI: E1 + `--obs-mask cti`, budget 0.5. CTI 연계 검정(같은 paired-R 통계, 부 비교).
+- E2: E1 + `--force-on src_quarantine@1.0`.
+- E3: E1, `--attack-surface member_passive --observe-delay-samples OD`.
+- E4: E1 + `--exclude ip_shuffle`.
+- C-loo / C-one: 6개 메커니즘마다 `--exclude m` / `--only m`, `--seeds 0`(기준선만).
+- 순서: E1, E1-noCTI 먼저, 그다음 나머지.
+
+**미리 정한 규칙.** 메커니즘 하나만으로(C-one) 모든 메커니즘의 R에서 0.01 안에 들면, "이 위협 모델에서는 메커니즘 하나로 충분하다"고 쓴다. 숨기지 않는다. 판정은 결과와 무관하게 그대로 보고한다.
+
+**스모크(E-F 조건).** E1 budget 0.5 seed 0의 학습된 정책이 (a) 오류 없이 평가를 끝내고, (b) 모든 메커니즘의 강도가 [0, 1] 안의 유한한 값인지(메커니즘별 평균·에피소드 안 표준편차를 보고하되, 상수 정책이어도 스모크는 통과), (c) 제약 위반률이 예산 이하인지 확인한다. 셋 다 통과해야 E-F를 시작한다.
