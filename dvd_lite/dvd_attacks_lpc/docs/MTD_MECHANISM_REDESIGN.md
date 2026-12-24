@@ -76,3 +76,51 @@ If `ip_shuffle_block` matches src_quarantine on those techniques (same achieved 
 - `--ip-shuffle-design legacy|keyed`. keyed: no member exemption in the timing race, and the run is refused without `--mech-rows ip_shuffle=…`.
 - `--force-on mech@level`: a floor every arm has, including URS's projection; in rate mode only static mechanisms can be forced.
 - The missing-effect check refuses any keyed-variant cell that has not been measured.
+
+## 6. All mechanisms together, not ip_shuffle alone (person, 2026-12-24: "모든 MTD 기술 적용이지 ip 만으로 모든게 이뤄저서는 안되는거")
+
+- **Coverage.** `tools/mechanism_coverage.py EFFECT.json OUT.json [--mech-rows ...]` produces a table of which mechanism stops which technique (stop per level and context, plus the no-MTD rate). It is published with every result. Endpoint moves also act through the timing race, and that is marked in the table.
+- **Contribution of each mechanism**, at budget 0.5 under E1:
+  - *leave-one-out*: `--exclude m` for each m in {ip_shuffle, mav_port_hop, web_port_hop, rate_limit, src_quarantine, mav_decoy};
+  - *only-one*: `--only m`.
+  - The fine constant-intensity policy is the yardstick: `--seeds 0` runs the baselines only and takes minutes.
+  - PPO is also trained with ip_shuffle left out (E4).
+  - Reported: ΔR and Δbreach against all-mechanisms.
+- **Rule written now:** if one mechanism alone reaches the all-mechanisms R within 0.01, the paper says that a single mechanism suffices under this threat model. It is not hidden.
+- **Excluded or restricted:**
+  - fc_stream_div is excluded from every arm. It was never applied in closed loop 2 (572 moves, none acknowledged). It is reported as "implemented but not realised".
+  - wifi_psk_rot and wifi_chan_hop are masked in flight by the safety rule (C2 link loss). They act only in ground windows, and results are reported per context.
+
+## 7. Continuous intensity for every mechanism (person: "선택이 아닌 강도 조정 동적")
+
+- **The action** is, at every decision epoch, an intensity for **all** mechanisms at once. There is no choice of which mechanisms to use and no on/off action.
+- **The moving mechanisms** (ip_shuffle keyed, mav_port_hop, web_port_hop) take ρ = u·ρmax on a Poisson schedule.
+- **Every other mechanism** takes u ∈ [0, 1]. It is realised by time-sharing between the two measured levels a ≤ u ≤ b: each window uses b with probability (u − a)/(b − a), drawn from common random numbers. Effect and cost are therefore mixtures of measured settings. The flag is `--static-intensity continuous`, the default; `levels` reproduces §20.
+- **What u means physically** (the PC implements the new meanings behind a flag; levels 0.5, 0.75 and 1.0 are measured):
+  - rate_limit: the cap, conn/s = 10(1.5 − u) and pps = 400(1.5 − u).
+  - mav_decoy: the probability u that a non-member MAVLink connection is redirected to the decoy (iptables statistic).
+  - src_quarantine: the probability u that a non-member NEW connection is dropped; 1.0 is the full ACL.
+  - wifi_*: the rotation or hop rate (ground only).
+- **The policy network** has a Gaussian head for every mechanism (no categorical head in continuous mode). PPO-Lagrangian runs over SMDP decision epochs as before.
+- **Baselines use the same action space:**
+  - Fine constant intensity: rates by bisection and golden section, and static intensities tuned by the measured levels plus a golden section.
+  - Closed-form myopic rates on top of the constant baseline's tuned static intensities.
+  - URS over the measured levels.
+- **The CTI link:**
+  - The observation carries the CTI's current-technique (pt_), stage (ps_) and next-technique (pn_) posteriors.
+  - PPO learns the map from belief to intensities.
+  - The closed-form rule uses the explicit map relevance_i = Σ_t b_t · stop_i(t), through the coverage table.
+  - CTI's contribution is measured as PPO minus the same PPO trained and evaluated with `--obs-mask cti` (CTI inputs replaced). The same paired-R statistics are used, and it is reported as a secondary comparison.
+
+## 8. Runs (sim), sized to about 3 h
+
+| run | flags beyond the §20 command (`--static-intensity continuous` default) | seeds |
+|---|---|---|
+| E1 | `--ip-shuffle-design keyed --mech-rows ip_shuffle=ip_shuffle_move` | 0–9, budgets 0.25 and 0.5 |
+| E1-noCTI | E1 + `--obs-mask cti` | 0–9, budget 0.5 |
+| E2 | E1 + `--force-on src_quarantine@1.0` | 0–9, budget 0.5 |
+| E3 | E1 with `--attack-surface member_passive --observe-delay-samples OD` | 0–9, budget 0.5 |
+| E4 | E1 + `--exclude ip_shuffle` | 0–9, budget 0.5 |
+| C-loo, C-one | E1 + `--exclude m` / `--only m`, `--seeds 0` (baselines only) | — |
+
+Each (run, budget, seed) is its own `--seed-list s` process. The merge then uses `--from-seed-dirs`. The primary decision is E1 at budget 0.5, under the §3 rule.

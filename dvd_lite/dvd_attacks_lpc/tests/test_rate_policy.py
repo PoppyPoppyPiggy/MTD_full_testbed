@@ -177,3 +177,29 @@ def test_myopic_price_search_meets_a_binding_budget():
     mu_f, ev_f = rp.best_myopic(env, B, np.zeros(M, dtype=int), reps=3, mus=[1e-3, 1e3])
     assert mu_g == 1e3 and ev_g["breach"] == 1.0                  # grid: 1e-3 infeasible, 1e3 = everything off
     assert ev_f["feasible_all"] and ev_f["breach"] < 1.0 and mu_f < mu_g
+
+
+def test_continuous_static_intensity_time_shares_between_measured_levels():
+    env = rate_env(static="continuous")
+    i = IX["rate_limit"]
+    h = env.cont.index(i)
+    env.reset(env.all_runs[0])
+    u = np.zeros(len(env.cont)); u[h] = 0.25                       # between levels 0 (0.0) and 1 (0.5): p = 0.5
+    seen = []
+    for t in range(200):
+        env.t = t
+        seen.append(env._dither(i, 0.25))
+    assert set(seen) <= {0, 1} and 0.35 < np.mean(seen) < 0.65
+    assert env._dither(i, 1.0) == len(mm.LEVELS) - 1 and env._dither(i, 0.0) == 0
+
+
+def test_continuous_mode_trains_and_constant_baseline_tunes_intensities():
+    env = rate_env(static="continuous", decision="event", tick_s=5)
+    B = np.full(len(mm.RESOURCES), 1.0)
+    rho, ev, u = rp.best_constant_rate(env, B, np.zeros(M, dtype=int), reps=1, grid=[0.0, 0.05], passes=1)
+    assert u.dtype.kind == "f" and "breach" in ev
+    mu, _ = rp.best_myopic(env, B, u, reps=1, mus=[0.1, 10.0], fine=False)
+    net, hist, lam = rp.train_rate(env, B, iters=2, eps_per_iter=2)
+    assert net.n_stat == 0 and net.n_mov == len(env.mov) + len(env.cont)
+    pol = rp.rate_policy(net, True)
+    mm.evaluate(env, pol, reps=1)

@@ -327,6 +327,7 @@ class TraceEnv:
     U_RELEARN, U_D, U_RX_RETRY = 10, 11, 12         # attack-surface profile only
     U_MOVE, U_EXPO = 13, 14                         # move-rate policy only (mtd/rate_policy.py)
     U_RELEARN_S = 15                                # measured per-mechanism relearn time (timing "relearn_s")
+    U_DITHER = 16                                   # continuous static intensity: time-sharing draw (rate_policy)
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -1221,6 +1222,9 @@ def main():
     ap.add_argument("--force-on", default="",
                     help="mech@level,...: a posture every arm has and no policy can lower (cost charged to every "
                          "arm), e.g. src_quarantine@1.0 for the allow-list ACL baseline")
+    ap.add_argument("--only", default="",
+                    help="single-mechanism comparison: exclude every mechanism but these (comma list); combines with "
+                         "--exclude (MTD_MECHANISM_REDESIGN §6)")
     ap.add_argument("--exclude", default="", help="ablation: comma-separated mechanisms the policy may not use")
     ap.add_argument("--countermoves", default="", help="A2 only: results/mtd_countermoves.json")
     ap.add_argument("--rediscover-from", default="",
@@ -1263,6 +1267,10 @@ def main():
                          "price mu by bisection + golden section; constant-rate static levels tuned jointly; default since "
                          "2026-12-24) or grid (6-point rate grid / 13-point mu grid, static levels fixed at the best "
                          "static vector: EVAL_CRITERIA §20 as registered)")
+    ap.add_argument("--static-intensity", default="continuous", choices=["continuous", "levels"],
+                    help="rate action: static mechanisms (rate_limit, src_quarantine, mav_decoy, ...) take a continuous "
+                         "intensity in [0, 1], realised by time-sharing between the measured levels around it "
+                         "(default since 2026-12-24, MTD_MECHANISM_REDESIGN §7), or categorical levels (§20 registered)")
     ap.add_argument("--tick-s", type=int, default=None,
                     help="rate: decision period in windows. Default 1 with --decision tick; with --decision event the "
                          "fallback period between CTI-triggered decisions, default 12 (mean measured inter-stage wait "
@@ -1453,6 +1461,11 @@ def main():
     DECODE = x.decode
     h_src["stop_rule"] = x.stop_rule
     env.exclude = set(m for m in x.exclude.split(",") if m)
+    if x.only:
+        keep = set(m for m in x.only.split(",") if m)
+        if keep - set(MECHS):
+            raise SystemExit(f"--only: unknown mechanisms {sorted(keep - set(MECHS))}")
+        env.exclude |= set(MECHS) - keep
     if x.force_on:
         env.forced = np.zeros(M, dtype=int)
         for spec in x.force_on.split(","):
@@ -1493,12 +1506,13 @@ def main():
         import rate_policy as rp
         env = rp.RateEnv.wrap(env, rho_max=x.rho_max, schedule=x.rate_schedule, decision=x.decision,
                               tick_s=x.tick_s, confirm=x.confirm, p_conf=x.p_conf,
-                              exposure_techs=[t for t in x.exposure_techs.split(",") if t])
+                              exposure_techs=[t for t in x.exposure_techs.split(",") if t],
+                              static=x.static_intensity)
         h_src["action_space"] = {
             "kind": "rate", "moving": [MECHS[i] for i in env.mov], "schedule": x.rate_schedule,
             "rho_max": x.rho_max, "rho_max_source": ("measured range (fastest level 20 s)" if x.rho_max <= 0.05 + 1e-12
                                                      else "extrapolated beyond the fastest measured level (assumption)"),
-            "decision": x.decision, "tick_s": x.tick_s, "confirm": x.confirm, "p_conf": x.p_conf,
+            "static_intensity": x.static_intensity, "decision": x.decision, "tick_s": x.tick_s, "confirm": x.confirm, "p_conf": x.p_conf,
             "exposure_techs": sorted(env.exposure_techs),
             "myopic_constants": {"rescan_s": rp.RESCAN_S, "retry_s": rp.RETRY_S, "stage_wait_s": rp.STAGE_WAIT_S,
                                  "source": "docs/RECON_AS_IMPLEMENTED.md (closed loop 2), tifs/scenario_runner.py"}}
@@ -1617,12 +1631,15 @@ def main():
             rho_c, _, lv_c = rp.best_constant_rate(env, B, lv_s, fine=fine, tune_static=fine)
             rep["baselines"][f"constant_rate_f{frac}"] = {
                 "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)), "search": x.const_rate_search,
-                "static_levels": {MECHS[i]: LEVELS[int(lv_c[i])] for i in env.stat},
+                "static_levels": {MECHS[i]: (float(lv_c[i]) if env.cont else LEVELS[int(lv_c[i])]) for i in env.stat},
                 "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
-            mu_my, _ = rp.best_myopic(env, B, lv_s, fine=fine)
+            # continuous static intensity: the myopic rule's static part is the constant baseline's tuned intensities
+            # (the closed form covers the moving mechanisms only); levels mode keeps the registered best static
+            st_my = lv_c if env.cont else lv_s
+            mu_my, _ = rp.best_myopic(env, B, st_my, fine=fine)
             rep["baselines"][f"myopic_rate_f{frac}"] = {
                 "mu": mu_my, "search": x.const_rate_search, "mu_trace": getattr(env, "_myopic_trace", None),
-                "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, lv_s), budgets=B)
+                "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, st_my), budgets=B)
                                              if mu_my is not None else None)}
         res, nets = [], []
         seed_list = [int(v) for v in x.seed_list.split(",")] if x.seed_list else range(x.seeds)
@@ -1742,7 +1759,7 @@ def main():
             if rate:
                 pols["constant_rate"] = rp.constant_rate_policy(rho_c, lv_c)
                 if mu_my is not None:
-                    pols["myopic_rate"] = rp.myopic_rate_policy(mu_my, lv_s)
+                    pols["myopic_rate"] = rp.myopic_rate_policy(mu_my, st_my)
             if env.obs_mask is None:
                 pols["best_threshold"] = threshold_policy(lv_t, pt_b)
             AL = {}

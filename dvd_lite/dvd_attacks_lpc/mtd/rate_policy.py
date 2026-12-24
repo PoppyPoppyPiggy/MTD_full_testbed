@@ -52,7 +52,7 @@ class RateEnv(TraceEnv):
 
     @classmethod
     def wrap(cls, env, rho_max=RHO_MAX, schedule="poisson", decision="tick", tick_s=1, confirm=2, p_conf=0.5,
-             exposure_techs=EXPOSURE_TECHS):
+             exposure_techs=EXPOSURE_TECHS, static="levels"):
         if env.timing is None:
             raise SystemExit("the rate action needs the timing model (--timing-model): moves are timing events")
         if schedule not in ("poisson", "periodic"):
@@ -65,6 +65,15 @@ class RateEnv(TraceEnv):
         moving = env.timing.get("moving", TraceEnv.ENDPOINT_MOVING)
         h.mov = [i for i, m in enumerate(MECHS) if m in MOVING_CANDIDATES and m in moving]
         h.stat = [i for i in range(M) if i not in h.mov]
+        # static mechanisms: categorical levels (registered) or a continuous intensity u in [0, 1] realised by
+        # time-sharing between the two measured levels around u (MTD_MECHANISM_REDESIGN §7): in each window the
+        # higher level is used with probability (u - a) / (b - a), a common-random-number draw, so the effect and
+        # the cost are mixtures of MEASURED settings, never an interpolation of unmeasured physics
+        if static not in ("levels", "continuous"):
+            raise SystemExit(f"unknown static intensity mode {static}")
+        h.static_mode = static
+        h.cat = list(h.stat) if static == "levels" else []
+        h.cont = [] if static == "levels" else list(h.stat)
         h.obs_dim = env.obs_dim + len(h.mov)
         h._rate = np.array([1.0 / period(LEVELS[j]) for j in range(1, L)])      # measured rates, ascending
         h._Um = {c: env.U[c][:, 1:, :] for c in mm.CONTEXTS}
@@ -74,6 +83,7 @@ class RateEnv(TraceEnv):
     # ---------------------------------------------------------------- state
     def reset(self, run=None):
         self.rho = np.zeros(M)
+        self.us = np.zeros(len(self.cont))
         self.moves = {i: [] for i in self.mov}
         self._cum = {i: 0.0 for i in self.mov}
         self._thr, self._n_mv = {}, {i: 0 for i in self.mov}
@@ -199,16 +209,41 @@ class RateEnv(TraceEnv):
         return bool(self._mk[i, 1:].any())
 
     def hold(self):
-        return {"lv": np.array(self.lv), "rho": self.rho[self.mov].copy()}
+        a = {"lv": np.array(self.lv), "rho": self.rho[self.mov].copy()}
+        if self.cont:
+            a["u"] = self.us.copy()                   # time-sharing goes on: the levels are re-drawn every window
+        return a
 
     def from_levels(self, lv):
         lv = np.asarray(lv)
-        return {"lv": lv, "rho": np.array([1.0 / period(LEVELS[lv[i]]) if lv[i] > 0 else 0.0 for i in self.mov])}
+        a = {"lv": lv, "rho": np.array([1.0 / period(LEVELS[lv[i]]) if lv[i] > 0 else 0.0 for i in self.mov])}
+        if self.cont:
+            a["u"] = np.array([LEVELS[int(lv[i])] for i in self.cont], dtype=float)
+        return a
+
+    def u_max(self, i):
+        """highest intensity mechanism i may take in this context (its highest allowed measured level)"""
+        return max([LEVELS[j] for j in range(1, L) if self._mk[i, j]] or [0.0])
+
+    def _dither(self, i, u):
+        vals = [0] + [j for j in range(1, L) if self._mk[i, j]]
+        u = float(np.clip(u, 0.0, LEVELS[vals[-1]]))
+        for a, b in zip(vals, vals[1:]):
+            if LEVELS[a] <= u <= LEVELS[b]:
+                p = (u - LEVELS[a]) / (LEVELS[b] - LEVELS[a])
+                return b if self._u(self.U_DITHER, i, self.t) < p else a
+        return vals[0]
 
     def step(self, a):
         if not isinstance(a, dict):
             a = self.from_levels(a)
         lv = np.array(a["lv"], dtype=int).copy()
+        if self.cont:
+            if "u" not in a:                          # a level vector (baselines): u = the level's value
+                a = {**a, "u": np.array([LEVELS[int(lv[i])] for i in self.cont], dtype=float)}
+            for h, i in enumerate(self.cont):
+                self.us[h] = float(np.clip(a["u"][h], 0.0, 1.0))
+                lv[i] = self._dither(i, self.us[h])
         for h, i in enumerate(self.mov):
             r = float(np.clip(a["rho"][h], 0.0, self.rho_max)) if self.allowed_on(i) else 0.0
             self.rho[i] = r
@@ -277,16 +312,38 @@ class RateNet(nn.Module):
                 self.log_std.expand(*x.shape[:-1], self.n_mov), self.v(z).squeeze(-1), self.vc(z))
 
 
+class _NoCategorical:
+    """the categorical part when every static mechanism takes a continuous intensity (no categorical heads)"""
+    def __init__(self, batch):
+        self.batch = tuple(batch)
+        self.probs = torch.zeros(*self.batch, 0, L)
+
+    def sample(self):
+        return torch.zeros(*self.batch, 0, dtype=torch.long)
+
+    def log_prob(self, a):
+        return torch.zeros(*self.batch, 0)
+
+    def entropy(self):
+        return torch.zeros(*self.batch, 0)
+
+
 def _dists(net, o, ms):
     lg, mu, ls, v, vc = net(o)
+    if net.n_stat == 0:
+        return _NoCategorical(o.shape[:-1]), torch.distributions.Normal(mu, ls.exp()), v, vc
     return (torch.distributions.Categorical(logits=lg.masked_fill(~ms, -1e9)),
             torch.distributions.Normal(mu, ls.exp()), v, vc)
 
 
 def _act(env, a_s, z):
+    z = np.clip(np.asarray(z, dtype=float), 0.0, 1.0)
     lv = np.zeros(M, dtype=int)
-    lv[env.stat] = a_s
-    return {"lv": lv, "rho": env.rho_max * np.clip(np.asarray(z, dtype=float), 0.0, 1.0)}
+    lv[env.cat] = a_s
+    a = {"lv": lv, "rho": env.rho_max * z[:len(env.mov)]}
+    if env.cont:
+        a["u"] = z[len(env.mov):]                     # continuous intensity of every static mechanism
+    return a
 
 
 def rate_policy(net, greedy):
@@ -294,14 +351,17 @@ def rate_policy(net, greedy):
     def pol(o, env, rng):
         if not env.decision_due(o):
             return env.hold()
-        ms = torch.as_tensor(env._mk[env.stat])
+        ms = torch.as_tensor(env._mk[env.cat])
         with torch.no_grad():
             ds, dc, _, _ = _dists(net, torch.as_tensor(o), ms)
         if greedy:
-            return _act(env, mm.decode_levels(ds.probs.numpy(), mm.DECODE.replace("_proj", "")), dc.mean.numpy())
+            a_s = (mm.decode_levels(ds.probs.numpy(), mm.DECODE.replace("_proj", "")) if env.cat
+                   else np.zeros(0, dtype=int))
+            return _act(env, a_s, dc.mean.numpy())
         g = getattr(env, "_tg", None)
         if g is not None:
-            a_s = torch.multinomial(ds.probs, 1, generator=g).squeeze(-1).numpy()
+            a_s = (torch.multinomial(ds.probs, 1, generator=g).squeeze(-1).numpy() if env.cat
+                   else np.zeros(0, dtype=int))
             z = (dc.mean + dc.stddev * torch.randn(dc.mean.shape, generator=g)).numpy()
         else:
             a_s, z = ds.sample().numpy(), dc.sample().numpy()
@@ -327,7 +387,7 @@ def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.
     shadow prices averaged over the last `avg_last` iterations (as multi_mtd_ppo.train)."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
-    net = RateNet(env.obs_dim, K, len(env.stat), len(env.mov))
+    net = RateNet(env.obs_dim, K, len(env.cat), len(env.mov) + len(env.cont))
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     lam, hist, lam_hist = np.zeros(K), [], []
     for it in range(iters):
@@ -337,7 +397,7 @@ def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.
             o, done, u_sum, n, rs = env.reset(), False, np.zeros(K), 0, np.zeros(M)
             while not done:
                 if env.decision_due(o):
-                    ms = torch.as_tensor(env._mk[env.stat])
+                    ms = torch.as_tensor(env._mk[env.cat])
                     with torch.no_grad():
                         ds, dc, _, _ = _dists(net, torch.as_tensor(o), ms)
                         a_s, z = ds.sample(), dc.sample()
@@ -401,14 +461,28 @@ def objective(env):
     return (lambda ev: 1.0 - ev["R"]) if getattr(env, "reward_kind", "breach") == "R" else (lambda ev: ev["breach"])
 
 
+def static_action(env, stat):
+    """the static part of an action from a length-M vector: integer level indices, or (float dtype) continuous
+    intensities in [0, 1] for an env with continuous static intensity"""
+    stat = np.asarray(stat)
+    lv = np.zeros(M, dtype=int)
+    a = {"lv": lv}
+    if stat.dtype.kind == "f":
+        if not env.cont:
+            raise ValueError("continuous static intensities need RateEnv.wrap(static='continuous')")
+        a["u"] = stat[env.cont].astype(float)
+    else:
+        lv[env.stat] = stat[env.stat]
+    return a
+
+
 def constant_rate_policy(rho, stat_lv):
-    """fixed move rate per moving mechanism (None / 0 = off) and fixed static levels: FlipIt-style play, no CTI"""
+    """fixed move rate per moving mechanism (None / 0 = off) and fixed static levels or intensities (static_action):
+    FlipIt-style play, no CTI"""
     def pol(o, env, rng):
         if env.t > 0:
             return env.hold()
-        lv = np.zeros(M, dtype=int)
-        lv[env.stat] = np.asarray(stat_lv)[env.stat]
-        return {"lv": lv, "rho": np.array([0.0 if r is None else r for r in rho], dtype=float)}
+        return {**static_action(env, stat_lv), "rho": np.array([0.0 if r is None else r for r in rho], dtype=float)}
     return pol
 
 
@@ -425,12 +499,15 @@ def best_constant_rate(env, budgets, stat_lv, reps=4, grid=None, passes=3, fine=
     static levels fixed, which made the baseline too weak whenever the budget binds (EVAL_CRITERIA §22 C2)."""
     grid = grid or rate_grid(env)
     f = objective(env)
-    lv = np.asarray(stat_lv, dtype=int).copy()
-    rho = [1.0 / period(LEVELS[lv[i]]) if lv[i] > 0 else 0.0 for i in env.mov]
+    lv0 = np.asarray(stat_lv, dtype=int)
+    rho = [1.0 / period(LEVELS[lv0[i]]) if lv0[i] > 0 else 0.0 for i in env.mov]
+    # continuous static intensity: tune intensities (floats) in the same coordinate passes, from the best static
+    cont = bool(getattr(env, "cont", None))
+    lv = np.array([LEVELS[j] for j in lv0], dtype=float) if cont else lv0.copy()
     memo = {}
 
     def J(r, l):
-        key = (tuple(round(v, 12) for v in r), tuple(int(v) for v in l))
+        key = (tuple(round(v, 12) for v in r), tuple(round(float(v), 6) for v in l))
         if key not in memo:
             ev = mm.evaluate(env, constant_rate_policy(list(r), l), runs=env.train_runs, reps=reps, budgets=budgets)
             memo[key] = (f(ev) if ev["feasible_all"] else np.inf, ev)
@@ -474,10 +551,26 @@ def best_constant_rate(env, budgets, stat_lv, reps=4, grid=None, passes=3, fine=
                     a, x1 = x1, x2; x2 = a + gr * (b - a)
             for r in (x1, x2):
                 offer(with_r(r), best[2])
-        if tune_static:
+        if tune_static and not cont:
             for i in env.stat:
                 for j in range(L):
                     l = best[2].copy(); l[i] = j; offer(best[1], l)
+        if tune_static and cont:
+            gr = (math.sqrt(5) - 1) / 2
+            for i in env.stat:
+                def with_u(u):
+                    l = best[2].copy(); l[i] = float(u); return l
+                for u in LEVELS:                       # the measured levels, then a golden section between
+                    offer(best[1], with_u(u))
+                a, b = 0.0, 1.0
+                x1, x2 = b - gr * (b - a), a + gr * (b - a)
+                for _g in range(12):
+                    if J(best[1], with_u(x1))[0] <= J(best[1], with_u(x2))[0]:
+                        b, x2 = x2, x1; x1 = b - gr * (b - a)
+                    else:
+                        a, x1 = x1, x2; x2 = a + gr * (b - a)
+                for u in (x1, x2):
+                    offer(best[1], with_u(u))
         if best[0] >= start - 1e-9:
             break
     return best[1], J(best[1], best[2])[1], best[2]
@@ -526,9 +619,7 @@ def myopic_rate_policy(mu, stat_lv, **kw):
     def pol(o, env, rng):
         if not env.decision_due(o):
             return env.hold()
-        lv = np.zeros(M, dtype=int)
-        lv[env.stat] = np.asarray(stat_lv)[env.stat]
-        return {"lv": lv, "rho": myopic_rates(env, env.next_belief(o), mu, **kw)}
+        return {**static_action(env, stat_lv), "rho": myopic_rates(env, env.next_belief(o), mu, **kw)}
     return pol
 
 
