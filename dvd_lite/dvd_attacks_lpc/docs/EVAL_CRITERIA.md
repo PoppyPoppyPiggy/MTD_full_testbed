@@ -818,6 +818,7 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - **legit_unavail 정의(등록):** 0.5 s 격자에서 (a) 하트비트 간격 > 2 s 구간(success.py의 C2 손상 기준), (b) 상향 링크가 CC에 없는 주소로 가는 구간, (c) 멤버 프로브 실패 중 하나라도 해당하는 격자 비율. c2_gap_s = 최대 하트비트 간격, ≥ 5 s면 표시. cc_cpu_s, fc_cpu_s, c2_bytes_s(CC wlan1 rx+tx), 이동마다 down/up 추종 지연.
 - **측정 버그 수정(등록 전 발견):** 기존 `link_bytes()`는 nsenter -n 안에서 /sys/class/net을 읽어 호스트 wlan1을 읽었다. 그래서 기존 모든 비용 파일의 c2_bytes_s가 0이었다. /proc/net/dev로 고쳤다. 기존 행은 지우지 않고, 보고에 "c2_bytes_s 기존 값 무효"로 쓴다.
 - 행 형식: PR 4 load_resources 형식(mech `ip_shuffle_move`, level, context, RESOURCES, c2_gap_s).
+- 경로 src 방식의 하향 링크 전환 지연(스모크에서 이동 후 0.1–0.3 s)은 M1의 C2 간격과 legit_unavail에 포함된다(따로 빼지 않는다).
 
 **M3 외부자 재학습 (스택 0, 지상).** `measure_ips.py m3`. 수준마다 n = 10.
 - 무작위 위상 U(0, T)에서 공격자 컨테이너가 `nmap -n -sS -T4 -p 22,554,3000,5760,8554 --open 10.13.0.0/24`.
@@ -892,7 +893,8 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 ## §27 E-E: 모든 메커니즘의 연속 강도 PPO 재학습 (2026-12-25 05:5x KST 등록, 학습 전)
 
-출처: PR 4 head 50828c3e, docs/MTD_MECHANISM_REDESIGN.md §6–8. 코드는 ~/tifs/wt_rate(50828c3e로 fast-forward, push하지 않음).
+출처: PR 4 docs/MTD_MECHANISM_REDESIGN.md §6–8. **학습 코드 = PR 4 head 5f38782f**(~/tifs/wt_rate를 fast-forward, push하지 않음; 05:5x 등록 당시 50828c3e였고 학습 전에 바꿨다). 기본 `--unmeasured-levels mask`: 자기 효과 행이 없는 (메커니즘, 수준)은 가려지고, u는 측정된 수준 사이에서만 시간 분할된다. 가려진 목록은 보고와 한계에 쓴다.
+- **입력 제한(학습 전 결정):** 학습은 §23·§25·§26의 새 행만 쓴다. 허용 목록 공격자의 기존 효과 행과 c2_bytes = 0인 기존 비용 행은 무효로 보고 쓰지 않는다. 아래 '입력'의 기존 행 사용 문장은 이 결정으로 대체된다.
 
 **입력.** 새 효과·비용·시간 세트를 만든다(기존 파일은 그대로).
 - 효과: 기존 유효 행 + §23 M2(ip_shuffle_move@수준, block, 등록 설계) + §25 E-B(외부자 A2) 행. 같은 (spec, tech)에 내부자 행과 외부자 행이 함께 있으면, 주 결과는 외부자 행을 쓴다(위협 모델 = 외부자, timing_model의 attacker_standing과 같다). 내부자 행만 쓴 결과는 부록으로 함께 낸다.
