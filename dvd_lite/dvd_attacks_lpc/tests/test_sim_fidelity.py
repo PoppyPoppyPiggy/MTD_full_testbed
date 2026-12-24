@@ -381,3 +381,13 @@ def test_measured_relearn_time_replaces_the_port_rescan_for_that_mechanism():
     env.timing["relearn_s"] = {"ip_shuffle": {"samples": [2.5]}}
     env.reset(env.all_runs[0])
     assert g_ip != 2.5 and env._retry_gap(i) == 2.5 and env._retry_gap(j) == g_mav
+
+
+def test_unmeasured_levels_can_be_masked():
+    env = make_env(SC2, S={("rate_limit", 1.0, "mode_inject"): 1.0})
+    lm = np.ones((len(mm.MECHS), len(mm.LEVELS)), dtype=bool)
+    i = mm.MECHS.index("rate_limit")
+    lm[i, 1:-1] = False                                   # only level 1.0 measured
+    env.level_measured = lm
+    mk = env.mask(False)
+    assert not mk[i, 1:-1].any() and mk[i, -1]

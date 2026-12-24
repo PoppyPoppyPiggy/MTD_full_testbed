@@ -576,6 +576,9 @@ class TraceEnv:
         """allowed levels per mechanism: in flight, no Wi-Fi mechanism and no level whose C2 gap, measured in
         flight, reaches the failsafe timeout"""
         mk = np.ones((M, L), dtype=bool)
+        lm = getattr(self, "level_measured", None)     # --unmeasured-levels mask: only levels with effect rows
+        if lm is not None:
+            mk[:, 1:] &= lm[:, 1:]
         for i, m in enumerate(MECHS):                  # ablation: mechanisms removed from the catalogue
             if m in getattr(self, "exclude", ()):
                 mk[i, 1:] = False
@@ -1222,6 +1225,10 @@ def main():
     ap.add_argument("--force-on", default="",
                     help="mech@level,...: a posture every arm has and no policy can lower (cost charged to every "
                          "arm), e.g. src_quarantine@1.0 for the allow-list ACL baseline")
+    ap.add_argument("--unmeasured-levels", default=None, choices=["mask", "fallback"],
+                    help="a mechanism level with no effect row of its own: mask it (default with the continuous rate "
+                         "action: intensity then time-shares between measured levels) or fall back to the level-1.0 "
+                         "cell (registered behaviour, default otherwise)")
     ap.add_argument("--only", default="",
                     help="single-mechanism comparison: exclude every mechanism but these (comma list); combines with "
                          "--exclude (MTD_MECHANISM_REDESIGN §6)")
@@ -1476,6 +1483,22 @@ def main():
     h_src["forced_on"] = x.force_on or None
     h_src["mech_rows"] = MECH_ROWS or None
     h_src["ip_shuffle_design"] = x.ip_shuffle_design
+    if x.unmeasured_levels is None:
+        x.unmeasured_levels = "mask" if (x.action_space == "rate" and x.static_intensity == "continuous") else "fallback"
+    if x.unmeasured_levels == "mask":
+        # a level with no effect row of its own is not used (continuous intensity then time-shares between the
+        # measured levels around it); timing-race mechanisms are judged by the race, not by effect rows
+        timed = set((env.timing or {}).get("moving", {})) if x.action_space == "rate" else set()
+        lm = np.ones((M, L), dtype=bool)
+        for i, m in enumerate(MECHS):
+            if m in timed:
+                continue
+            for j in range(1, L):
+                lm[i, j] = any(k[0] == m and k[1] == LEVELS[j] for k in env.S)
+        env.level_measured = lm
+        h_src["unmeasured_levels_masked"] = {MECHS[i]: [LEVELS[j] for j in range(1, L) if not lm[i, j]]
+                                             for i in range(M) if not lm[i, 1:].all()}
+    h_src["unmeasured_levels"] = x.unmeasured_levels
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
     env.base_ctx = load_effect_base_ctx(x.effect)
