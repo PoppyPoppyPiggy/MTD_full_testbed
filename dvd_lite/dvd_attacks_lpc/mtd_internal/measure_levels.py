@@ -150,13 +150,28 @@ def cmd_run(x):
     if shared:
         release_stale(out, STACK, done)
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py")
-    for s, tech, k in plan_cells(x.plan, x.reps, x.part):
-        cid = cell_id(s, tech, k)
-        if cid in done:
-            continue
-        if shared:
-            if cid in done_cells() or not claim(out, cid, STACK):
+    cells = plan_cells(x.plan, x.reps, x.part)
+
+    def next_cell():
+        # every time from the top of the order: a cell released by a dead run of any stack is taken next, not lost
+        # behind the runners' positions (2026-12-25: three tier-1 cells were left unclaimed that way)
+        dn = done_cells() if shared else done
+        for s, tech, k in cells:
+            cid = cell_id(s, tech, k)
+            if cid in dn or cid in done:
                 continue
+            if shared and not claim(out, cid, STACK):
+                continue
+            return s, tech, k
+        return None
+
+    while True:
+        nx = next_cell()
+        if nx is None:
+            break
+        s, tech, k = nx
+        cid = cell_id(s, tech, k)
+        done.add(cid)
         mech, _, lvl = s.partition("@")
         lvl = float(lvl or 0.0)
         ips_mode = None
