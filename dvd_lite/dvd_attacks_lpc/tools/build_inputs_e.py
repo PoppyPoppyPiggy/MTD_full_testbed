@@ -19,6 +19,33 @@ R = Path("/home/user/tifs/results")
 OLD_TIMING = Path("/home/user/tifs/e2e/e2e_20261217/results/mtd_timing/timing_model.json")
 
 
+# EVAL_CRITERIA 25c: pairs whose mechanism rules never match the technique's traffic (port, protocol, interface).
+# stop = 0 by construction; listed with the rule (mtd_internal/multi_mtd.py) and the traffic (cti/attack_lib.py).
+MAV7 = ["mavlink_fingerprint", "param_extract", "mission_extract", "mode_inject", "battery_spoof",
+        "waypoint_inject", "flight_termination"]
+_WEB_HOP = ("web_port_hop rules match only tcp dport WEB 3000 and its hop port (multi_mtd.py:146-150, 284-291); "
+            "MAVLink techniques use only tcp ROUTER 5760 (attack_lib.py:22, 31-36, 279)")
+STRUCTURAL_NO_CONTACT = (
+    [("mav_decoy", l, "cc_bruteforce", "mav_decoy: nat REDIRECT only tcp dport MAV 5760 (multi_mtd.py:305); "
+      "cc_bruteforce: curl POST to CC_WEB :3000 only (attack_lib.py:23, 167-168)") for l in (0.5, 1.0)]
+    + [("mav_port_hop", l, "cc_bruteforce", "mav_port_hop rules match only tcp dport MAV 5760 and its hop port "
+        "(multi_mtd.py:146-150, 284-291); cc_bruteforce: :3000 only (attack_lib.py:23, 167-168)")
+       for l in (0.5, 0.75, 1.0)]
+    + [("web_port_hop", l, t, _WEB_HOP) for l in (0.5, 0.75, 1.0) for t in MAV7])
+
+
+def structural_rows(eff, context="flight"):
+    """stop = 0 written so the loader computes it exactly: the no-MTD outcomes of the same (technique, context),
+    relabelled with the mechanism and source="structural_no_contact" (success rate = base -> stop 0)"""
+    out = []
+    for m, l, t, why in STRUCTURAL_NO_CONTACT:
+        base = [r for r in eff if r.get("mech") == "none" and r.get("tech") == t and r.get("context") == context
+                and r.get("achieved") is not None]
+        out += [{"mech": f"{m}@{l}", "tech": t, "achieved": r["achieved"], "context": context, "status": "ok",
+                 "source": "structural_no_contact", "reason": why, "copied_from": r.get("cell_id")} for r in base]
+    return out
+
+
 def jl(p):
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
 
@@ -54,6 +81,9 @@ def main():
                 if r.get("mech") in ("none", "wifi_psk_rot", "wifi_chan_hop") and r.get("achieved") is not None]
         eff += [dict(r, context=r.get("context") or "ground", source="interim_old_wifi_path_1.0") for r in rows]
         src["interim_old_wifi_path_1.0"] = len(rows)
+    st = structural_rows(eff)
+    eff += st
+    src["structural_no_contact"] = len(st)
     (out / "effect_e.json").write_text(json.dumps({"rows": eff, "sources": src}, default=str))
 
     res, rs = [], {}

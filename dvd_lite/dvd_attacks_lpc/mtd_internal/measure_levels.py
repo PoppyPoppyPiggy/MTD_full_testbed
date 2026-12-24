@@ -36,6 +36,19 @@ PLANS = {
            + [(f"mav_port_hop@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("param_extract", "mode_inject",
                                                                              "waypoint_inject")]
            + [(f"web_port_hop@{l}", "cc_bruteforce") for l in (0.5, 0.75, 1.0)]),
+    # §25c: every (mechanism, technique) pair the plan above and §23 M2 leave out and that is not structurally
+    # no-contact (STRUCTURAL_NO_CONTACT in tools/build_inputs_e.py)
+    "eb2": ([(f"mav_decoy@{l}", "recon_scan") for l in (0.5, 1.0)]
+            + [(f"rate_limit@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("param_extract", "mission_extract",
+                                                                           "mode_inject", "battery_spoof",
+                                                                           "waypoint_inject", "flight_termination")]
+            + [(f"mav_port_hop@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("recon_scan", "mavlink_fingerprint",
+                                                                             "mission_extract", "battery_spoof",
+                                                                             "flight_termination")]
+            + [(f"web_port_hop@{l}", "recon_scan") for l in (0.5, 0.75, 1.0)]
+            + [(f"ip_shuffle_move@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("mavlink_fingerprint", "battery_spoof",
+                                                                                "waypoint_inject",
+                                                                                "flight_termination")]),
     "smoke": [("mav_decoy@0.5", "param_extract"), ("src_quarantine@0.5", "recon_scan")],
 }
 DUR = {"recon_scan": 20, "cc_bruteforce": 20}
@@ -85,13 +98,16 @@ def cmd_run(x):
             continue
         mech, _, lvl = s.partition("@")
         lvl = float(lvl or 0.0)
+        ips_mode = None
+        if mech == "ip_shuffle_move":                 # keyed move variant (§23), mechanism slot ip_shuffle
+            mech, ips_mode = "ip_shuffle", "move"
         a = [0.0] * len(MECHS)
         if mech != "none":
             a[MECHS.index(mech)] = lvl
         prep = prepare(x.context)
         rdir = out / "runs" / cid
         rdir.mkdir(parents=True, exist_ok=True)
-        mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob")
+        mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode)
         mm.revert_all()
         procs, _br = start_captures(rdir)
         t_cap0 = time.time()

@@ -922,3 +922,24 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 프로토콜은 기존과 같다. 공격자는 이미 연결돼 있고 공개 끝점을 안다. 메커니즘을 켜고 1 s 뒤 기법을 실행한다.
 - **예상(등록):** 켜는 순간 첫 회전/도약이 일어나므로, 새 PSK를 다시 알아내지 못하는 이 공격자에게는 수준 차이가 없을 것으로 예상한다. 차이가 없으면 "수준은 재학습하는 공격자에게만 의미가 있고, 이 공격자 모델에서는 확인되지 않았다"고 쓴다.
 - **임시 입력:** E-E가 §25b를 기다려야 하면, 두 메커니즘에 한해 기존 Wi-Fi 경로 1.0 행을 임시 입력으로 쓴다(링크 계층이라 허용 목록과 무관). §27 보고에 "임시 입력"으로 표시하고, 최종 병합에서는 §25b 행으로 바꾼다.
+
+## §25c 효과 칸 보충과 구조상 무접촉 칸 (2026-12-25 06:1x KST 등록, 측정 전)
+
+**원칙(등록).** 짝 (메커니즘, 기법)은 메커니즘 규칙이 기법의 트래픽(포트, 프로토콜, 인터페이스)과 절대 맞지 않을 때만 무접촉으로 본다. 근거는 file:line으로 적는다. 조금이라도 불확실한 짝은 측정한다. `--missing-effect zero`는 쓰지 않는다. 그래서 loader의 refuse 검사가 진짜 미측정 칸을 계속 막는다.
+
+**무접촉 칸(stop = 0).** tools/build_inputs_e.py STRUCTURAL_NO_CONTACT. 같은 (기법, 맥락)의 none 행을 메커니즘 이름으로 복사하고 source="structural_no_contact"로 표시한다. 그래서 loader가 stop 0을 정확히 계산한다.
+- mav_decoy@{0.5, 1.0} × cc_bruteforce. decoy는 nat REDIRECT가 tcp dport 5760에만 걸린다(multi_mtd.py:305). cc_bruteforce는 CC_WEB :3000으로 curl POST만 보낸다(attack_lib.py:23, 167-168).
+- mav_port_hop@{0.5, 0.75, 1.0} × cc_bruteforce. hop 규칙은 tcp dport 5760과 그 hop 포트에만 걸린다(multi_mtd.py:146-150, 270-276, 284-291).
+- web_port_hop@{0.5, 0.75, 1.0} × MAVLink 7기법. hop 규칙은 3000과 그 hop 포트에만 걸린다(같은 줄). MAVLink 기법은 tcp ROUTER 5760만 쓴다(attack_lib.py:22, 31-36, 279).
+- A2 공격자의 재탐색 단계는 이 메커니즘들과 닿는다. 그러나 learned_endpoints로 바뀌는 것은 해당 서비스의 끝점뿐이고, 기법이 쓰는 끝점은 바뀌지 않는다.
+
+**측정으로 채우는 칸(§25 plan eb2, 비행, n = 3, 반복 순서 우선).**
+- mav_decoy@{0.5, 1.0} × recon_scan. 5760으로 가는 SYN이 디코이로 가므로 닿는다.
+- rate_limit@{0.5, 0.75, 1.0} × 나머지 MAVLink 6기법. hashlimit이 모든 tcp SYN과 모든 패킷에 걸린다(multi_mtd.py:321-324).
+- mav_port_hop@{0.5, 0.75, 1.0} × {recon_scan, mavlink_fingerprint, mission_extract, battery_spoof, flight_termination}.
+- web_port_hop@{0.5, 0.75, 1.0} × recon_scan.
+- ip_shuffle_move@{0.5, 0.75, 1.0} × {mavlink_fingerprint, battery_spoof, waypoint_inject, flight_termination}. §23 M2에 없는 기법이다.
+- 합계 50칸 × 3 = 150회.
+- §25b 기법에 recon_scan과 waypoint_inject를 더한다(Wi-Fi 메커니즘은 모든 Wi-Fi 트래픽에 닿는다). 지상에서 무공격 성공률이 0인 flight_termination은 loader가 건너뛴다.
+
+**순서.** 스택 0: E-A → §25b → E-C 2/3 → eb2 2/3. 스택 1·2: E-B → E-C → eb2. E-E는 E-C가 끝나고 모든 칸이 n ≥ 2일 때 시작한다. 시작 시점의 n은 보고에 쓴다.
