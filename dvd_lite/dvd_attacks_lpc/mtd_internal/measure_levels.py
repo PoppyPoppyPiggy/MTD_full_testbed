@@ -16,6 +16,7 @@ per-window CTI outputs offline on the same clock (post: `measure_levels.py windo
 import argparse
 import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -120,6 +121,24 @@ def release_stale(out, stack, done):
             c.rmdir()
 
 
+MAX_TRIES = 3
+# the socket errors that mean "the endpoint the attacker knew is gone" (PR 4 multi_mtd_ppo.NET_BLOCK, same pattern)
+NET_BLOCK = re.compile(r"Connection refused|No route to host|Network is unreachable|Errno 11[013]\b|\(11[013],|"
+                       r"\(101,|Connection timed out", re.I)
+
+
+def row_valid(r):
+    """valid effect row: ok / attack_timeout, or a socket refusal under an active mechanism (its effect, §11.6);
+    any other tool error and every env error are invalid and re-measured"""
+    st = r.get("status", "ok")
+    if st in ("ok", "attack_timeout"):
+        return True
+    if st == "tool_error" and r.get("mech") != "none":
+        lg = r.get("attacker_log") if isinstance(r.get("attacker_log"), dict) else {}
+        return bool(NET_BLOCK.search(str(lg.get("error", ""))))
+    return False
+
+
 def cell_id(s, t, k):
     return f"{s.replace('@', '_')}__{t}__r{k}"
 
@@ -143,12 +162,17 @@ def cmd_run(x):
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
-        d = set()
+        """cells with a valid row, or with MAX_TRIES rows (a cell whose every try is a tool / env error stays invalid
+        and is reported, not retried for ever)"""
+        d, n = set(), {}
         for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
             for line in f.read_text().splitlines():
                 if line.strip():
-                    d.add(json.loads(line)["cell_id"])
-        return d
+                    r = json.loads(line)
+                    n[r["cell_id"]] = n.get(r["cell_id"], 0) + 1
+                    if row_valid(r):
+                        d.add(r["cell_id"])
+        return d | {c for c, v in n.items() if v >= MAX_TRIES}
 
     done = done_cells()
     if shared:
@@ -271,6 +295,13 @@ def cmd_run(x):
                "prepare": prep, "run_dir": str(rdir), "t": time.time()}
         with rows_f.open("a") as f:
             f.write(json.dumps(row, default=str) + "\n")
+        if not row_valid(row):
+            # a tool / env error says nothing about the mechanism: the cell is measured again (up to MAX_TRIES rows)
+            done.discard(cid)
+            if shared:
+                c = out / "claims" / cid
+                (c / "by").unlink(missing_ok=True)
+                c.rmdir()
         print(json.dumps({kk: row[kk] for kk in ("cell_id", "achieved", "achieved_first", "h_s", "moves",
                                                   "status")}), flush=True)
 
