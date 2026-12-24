@@ -403,5 +403,140 @@
     "primary": false
    }
   }
+ },
+ "C4_ipcpu_x30": {
+  "budget": "0.5",
+  "constant_rho": {
+   "ip_shuffle": 0.02686424829558854,
+   "mav_port_hop": 0.0,
+   "web_port_hop": 0.0
+  },
+  "myopic_mu": 1000.0,
+  "constant_use": {
+   "cc_cpu_s": 0.32021905148494106,
+   "c2_bytes_s": 0.0,
+   "legit_unavail": 0.0,
+   "fc_param_writes_per_min": 0.0
+  },
+  "no_mtd_R": 0.7509247830798298,
+  "seed": 7,
+  "verdict": "PPO beats neither: the closed-form / constant rate is sufficient",
+  "ppo_intensity": {
+   "ip_shuffle": 1.0,
+   "mav_port_hop": 0.141,
+   "mav_decoy": 0.447,
+   "web_port_hop": 0.948,
+   "rate_limit": 0.65,
+   "src_quarantine": 0.563,
+   "fc_stream_div": 0.0,
+   "wifi_psk_rot": 0.0,
+   "wifi_chan_hop": 0.0
+  },
+  "ppo_use": {
+   "cc_cpu_s": 0.5217022971817233,
+   "c2_bytes_s": 0.0,
+   "legit_unavail": 0.3274137431909607,
+   "fc_param_writes_per_min": 0.0
+  },
+  "comparisons": {
+   "constant_rate": {
+    "ppo_R": 0.9194136547109382,
+    "baseline_R": 0.9117099076431991,
+    "R_diff": 0.007703747067739064,
+    "R_ci95_cluster": [
+     -0.0009394317877647288,
+     0.017444641142903852
+    ],
+    "R_ci975_cluster": [
+     -0.002029380950098319,
+     0.019309498731323756
+    ],
+    "p_cluster": 0.0836,
+    "p_holm": 0.0836,
+    "breach_diff": -0.047058823529411764,
+    "breach_ci95_cluster": [
+     -0.07058823529411765,
+     -0.025
+    ],
+    "primary": true,
+    "checks": {
+     "holm_and_lower_bound": false,
+     "min_diff": false,
+     "feasible": false,
+     "breach_non_inferior": true
+    },
+    "ppo_better": false
+   },
+   "myopic_rate": {
+    "ppo_R": 0.9194136547109382,
+    "baseline_R": 0.7509247830798298,
+    "R_diff": 0.16848887163110834,
+    "R_ci95_cluster": [
+     0.14242569248932452,
+     0.19336104014350297
+    ],
+    "R_ci975_cluster": [
+     0.13871807666728556,
+     0.1960848849709618
+    ],
+    "p_cluster": 0.0,
+    "p_holm": 0.0,
+    "breach_diff": -0.7426470588235294,
+    "breach_ci95_cluster": [
+     -0.8397058823529412,
+     -0.638235294117647
+    ],
+    "primary": true,
+    "checks": {
+     "holm_and_lower_bound": true,
+     "min_diff": true,
+     "feasible": false,
+     "breach_non_inferior": true
+    },
+    "ppo_better": false
+   },
+   "best_static": {
+    "ppo_R": 0.9194136547109382,
+    "baseline_R": 0.8475668706270846,
+    "R_diff": 0.07184678408385368,
+    "R_ci95_cluster": [
+     0.05653525700133782,
+     0.087812672579479
+    ],
+    "R_ci975_cluster": [
+     0.05454567082675406,
+     0.0900315902826528
+    ],
+    "p_cluster": 0.0,
+    "p_holm": null,
+    "breach_diff": -0.31029411764705883,
+    "breach_ci95_cluster": [
+     -0.3558823529411765,
+     -0.2647058823529412
+    ],
+    "primary": false
+   },
+   "urs": {
+    "ppo_R": 0.9194136547109382,
+    "baseline_R": 0.8151878337367089,
+    "R_diff": 0.10422582097422944,
+    "R_ci95_cluster": [
+     0.08656237784857479,
+     0.12319614502365367
+    ],
+    "R_ci975_cluster": [
+     0.08358547326235514,
+     0.1257098384723057
+    ],
+    "p_cluster": 0.0,
+    "p_holm": null,
+    "breach_diff": -0.4279411764705882,
+    "breach_ci95_cluster": [
+     -0.4808823529411765,
+     -0.3720588235294118
+    ],
+    "primary": false
+   }
+  }
  }
 }
