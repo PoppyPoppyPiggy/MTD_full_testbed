@@ -91,7 +91,9 @@ def main():
         rows = json.loads(f.read_text())["rows"]
         for r in rows:
             r = dict(r, legit_unavail_probe=r.get("legit_unavail"), source="s26_ec")
-            r["legit_unavail"] = r.get("legit_unavail_any", r.get("legit_unavail"))
+            # EVAL_CRITERIA 26 deviation 1: the uninformed probe is not a legitimate user (it always fails under a
+            # port hop by design); legit = max(member probe failures, C2 down fraction)
+            r["legit_unavail"] = max(float(r.get("legit_unavail_member") or 0.0), float(r.get("c2_down_frac") or 0.0))
             res.append(r)
         rs[f.name] = len(rows)
     p = R / "ips23" / "m1_rows.json"
