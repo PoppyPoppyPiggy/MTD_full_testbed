@@ -194,7 +194,7 @@ def load_effect(path):
     return S, base.to_dict()
 
 
-def missing_effect_cells(S, base, techs, masks, base_ctx=None):
+def missing_effect_cells(S, base, techs, masks, base_ctx=None, top_only=()):
     """(mechanism@level, technique) pairs a policy can choose (allowed by a context mask) whose stop probability
     stop_p() would take as 0 without a measurement: no cell at that level or at 1.0, or no no-MTD rate.  A
     technique whose measured no-MTD rate is 0 never succeeds in the replay (step draw < base), so its cells cannot
@@ -206,13 +206,19 @@ def missing_effect_cells(S, base, techs, masks, base_ctx=None):
             if b == 0:
                 continue
             for i, m in enumerate(MECHS):
+                top = max([j for j in range(1, L) if mk[i, j]] or [0])
                 for j in range(1, L):
-                    if not mk[i, j]:
-                        continue
+                    if not mk[i, j] or (m in top_only and j != top):
+                        continue                       # rate action: a mover always runs at its top level
                     lv = LEVELS[j]
                     if not (b > 0) or ((m, lv, t) not in S and (m, 1.0, t) not in S):
                         out.add((f"{m}@{lv:g}", t, "no usable no-MTD rate" if not (b > 0) else "not measured"))
     return sorted(out)
+
+
+def rp_movers():
+    """the mechanisms the rate action moves (rate_policy.MOVING_CANDIDATES), without importing torch here"""
+    return ("ip_shuffle", "mav_port_hop", "web_port_hop")
 
 
 def complete_runs(pred):
@@ -1503,8 +1509,19 @@ def main():
     techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
     env.base_ctx = load_effect_base_ctx(x.effect)
     h_src["no_mtd_rate_per_context"] = {f"{t}|{c}": v for (t, c), v in sorted(env.base_ctx.items())}
-    miss = missing_effect_cells(env.S, env.base, techs, env._masks, env.base_ctx)
+    # rate action: the movers' effect rows are read at their top allowed level only (RateEnv.step sets it; the
+    # rate itself acts through the timing race and the per-level COST rows, rate_policy._use_at)
+    movers = (set((env.timing or {}).get("moving", {})) & set(rp_movers())) if x.action_space == "rate" else set()
+    miss = missing_effect_cells(env.S, env.base, techs, env._masks, env.base_ctx, top_only=movers)
     h_src["missing_effect_cells"] = {"policy": x.missing_effect, "cells": [list(c) for c in miss]}
+    # the rate action's cost line interpolates the movers' per-level cost rows (rate_policy._use_at): a level with
+    # no cost row reads as 0 use there and would understate the cost of mid rates
+    miss_cost = sorted(f"{m}@{l:g}" for m in movers for j, l in enumerate(LEVELS) if j > 0
+                       and not measured_in.get(m, {}).get(str(l)))
+    h_src["missing_cost_rows"] = miss_cost
+    if miss_cost and x.missing_effect == "refuse":
+        raise SystemExit(f"rate action: no cost row for {miss_cost} (the move-rate cost is interpolated through every "
+                         f"level). Measure them, or pass --missing-effect zero to accept 0 use there")
     if miss and x.missing_effect == "refuse":
         raise SystemExit(f"{len(miss)} choosable mechanism x technique cells have no measured effect and would be read "
                          f"as 0 (e.g. {miss[:4]}). Re-measure them, --exclude the mechanism, or pass "
