@@ -190,7 +190,14 @@ def cmd_run(x):
             if gt_before is not None:
                 after = fc_state()
                 gt = {"fc_before": gt_before, "fc_after": after, "vehicle_changed": state_changed(gt_before, after)}
-            ok = step_achieved(t, log, gt, False)
+            try:
+                ok = step_achieved(t, log, gt, False)
+            except KeyError as e:
+                # no result fields: a timed-out attack (e.g. starved by quarantine) did not achieve -> attack_timeout;
+                # otherwise the tool broke -> recorded as an error, so the row is a tool/env error and not an effect
+                ok = False
+                if not timed_out:
+                    log = dict(log, error=f"attacker output has no result fields ({e})")
             steps.append({"technique": t, "t_start": t0, "t_end": time.time(), "i": len(steps), "achieved": ok})
             return log, gt, rc, timed_out, ok
 
