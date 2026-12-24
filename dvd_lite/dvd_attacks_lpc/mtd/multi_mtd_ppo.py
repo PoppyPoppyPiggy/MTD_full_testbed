@@ -1677,8 +1677,10 @@ def main():
                 net, ev = sv["net"], sv["ev"]
                 res.append(ev)
                 nets.append(net)
-                for f in (f"hist_f{frac}_s{s}.csv", f"policy_f{frac}_s{s}.json"):
-                    (out / f).write_bytes((saved.parent / f).read_bytes())
+                for f in (f"hist_f{frac}_s{s}.csv", f"policy_f{frac}_s{s}.json",
+                          f"rate_policy_f{frac}_s{s}.pt", f"rate_policy_f{frac}_s{s}.json"):
+                    if (saved.parent / f).exists():
+                        (out / f).write_bytes((saved.parent / f).read_bytes())
                 continue
             env.rng.seed(s)
             net, hist, lam = trainer(env, B, iters=x.iters, seed=s,
@@ -1695,6 +1697,9 @@ def main():
             res.append(ev)
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
             export_numpy(net, out / f"policy_f{frac}_s{s}.json")
+            if rate:                                  # weights + layout for the testbed controller (rate_runtime.py)
+                import rate_runtime as rr
+                rr.export_rate_policy(env, net, out / f"rate_policy_f{frac}_s{s}")
             nets.append(net)
             if x.seed_list:
                 torch.save({"net": net, "ev": ev, "seed": s, "budget": frac}, out / f"seed_f{frac}_s{s}.pt")
