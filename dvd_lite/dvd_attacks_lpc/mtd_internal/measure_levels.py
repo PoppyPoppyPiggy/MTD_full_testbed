@@ -68,22 +68,26 @@ def tier(spec):
     if m in ("rate_limit", "mav_decoy", "src_quarantine"):
         return 1 if l < 1.0 else 2
     if m in ("mav_port_hop", "web_port_hop", "ip_shuffle_move"):
-        return 1 if l == 0.75 else 2
+        # EVAL_CRITERIA 25 deviation 2: in rate mode the simulator reads mover effect rows at the top level only;
+        # the mid levels are paper-table extras, measured after every rep of tiers 1-2 (EXTRA_TIER)
+        return 1 if l == 1.0 else EXTRA_TIER
     return 3
 
 
+EXTRA_TIER = 9
 PLANS["prio"] = PLANS["eb"] + PLANS["eb2"]
 
 
 def plan_cells(name, reps, part):
     cells = PLANS[name]
-    out = []
+    out, extra = [], []
     for k in range(reps):
         tiers = sorted({tier(s) for s, _ in cells}) if name == "prio" else [None]
         for tr in tiers:
             blk = [c for c in cells if tr is None or tier(c[0]) == tr]
             random.Random(2000 + k + (0 if tr is None else 100 * tr)).shuffle(blk)
-            out += [(s, t, k) for s, t in blk]
+            (extra if tr == EXTRA_TIER else out).extend((s, t, k) for s, t in blk)
+    out += extra
     i, n = (int(v) for v in part.split("/"))
     return out[i::n]
 
