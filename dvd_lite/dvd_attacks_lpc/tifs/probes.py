@@ -38,6 +38,111 @@ print(json.dumps({"n":st["n"],"gaps":st["gaps"],"forged_batt":st["forged_batt"],
 ''' % GCS_UDP_PORT
 
 
+# keyed ip_shuffle (EVAL_CRITERIA §23, M1): both C2 directions on the GCS, with addresses.  Downlink = FC heartbeats
+# to the GCS (src = the CC address the router sent from); uplink = everything MAVProxy sends back (dst = the CC address
+# it believes current).  Only address transitions and gaps are kept, not every packet.
+C2_ADDR_MON = r'''
+import json,sys,time
+from scapy.all import sniff, Raw, IP, UDP, get_if_list
+from pymavlink.dialects.v20 import ardupilotmega as mavd
+p=mavd.MAVLink(None); p.robust_parsing=True
+st={"hb":[], "down_src":[], "up_dst":[], "up_last":{}, "n_up":0}
+cur={"d":None,"u":None}
+def cb(pkt):
+    if IP not in pkt or UDP not in pkt: return
+    t=float(pkt.time)
+    if pkt[UDP].dport==%d:
+        if Raw not in pkt: return
+        for m in p.parse_buffer(bytes(pkt[Raw].load)) or []:
+            if m.get_type()=="HEARTBEAT" and m.get_srcSystem()==1 and m.get_srcComponent()==1:
+                st["hb"].append(round(t,3))
+                if pkt[IP].src!=cur["d"]:
+                    cur["d"]=pkt[IP].src; st["down_src"].append([round(t,3),cur["d"]])
+    elif pkt[UDP].sport==%d:
+        st["n_up"]+=1; d=pkt[IP].dst; st["up_last"][d]=round(t,3)
+        if d!=cur["u"]:
+            cur["u"]=d; st["up_dst"].append([round(t,3),d])
+t_start=time.time()
+sniff(iface=[i for i in get_if_list() if i != "lo"], filter="udp port %d", prn=cb, store=False, timeout=float(sys.argv[1]))
+st.update(t_start=t_start, t_end=time.time())
+print(json.dumps(st))
+''' % (GCS_UDP_PORT, GCS_UDP_PORT, GCS_UDP_PORT)
+
+# keyed ip_shuffle member (M1): a key-holding operator client on the GCS.  Every `step` s it opens a NEW connection
+# to the current alias (computed from its own clock, tifs.hop.ip_alias) on MAVLink TCP, and it keeps one persistent
+# MAVLink session; when the session drops it reconnects to the current alias every `step` s and logs the outage.
+IPS_MEMBER = r'''
+import json,socket,sys,time
+''' + __import__("tifs.hop", fromlist=["HOP_PORT_SRC"]).HOP_PORT_SRC + r'''
+key,P,window,prefix,lo,n,port,step=sys.argv[1],float(sys.argv[2]),float(sys.argv[3]),sys.argv[4],int(sys.argv[5]),int(sys.argv[6]),int(sys.argv[7]),float(sys.argv[8])
+def cur(): t=time.time(); return ip_alias(key,sys.argv[9],P,t//P,prefix,lo,n)
+def dial(ip):
+    try:
+        s=socket.create_connection((ip,port),timeout=1.0); s.settimeout(2.5); d=s.recv(64)
+        if not d: s.close(); return None
+        s.setblocking(False); return s
+    except Exception: return None
+out={"probes":0,"ok":0,"fail_t":[],"drops":[],"P":P}
+sess,sess_ip,down_since=None,None,None
+t0=time.time(); nxt=t0
+while time.time()-t0<window:
+    now=time.time()
+    if sess is not None:
+        try:
+            d=sess.recv(4096)
+            if d==b"": raise OSError("closed")
+        except BlockingIOError: pass
+        except Exception:
+            sess.close(); sess=None; down_since=now; out["drops"].append({"t":round(now,3),"ip":sess_ip})
+    if now>=nxt:
+        ip=cur(); s=dial(ip); out["probes"]+=1
+        if s is not None:
+            out["ok"]+=1
+            if sess is None:
+                sess,sess_ip=s,ip
+                if down_since is not None:
+                    out["drops"][-1].update(reconnected=round(time.time(),3),reconnect_s=round(time.time()-down_since,3),new_ip=ip)
+                    down_since=None
+                elif not out.get("first_ip"): out["first_ip"]=ip
+            else: s.close()
+        else: out["fail_t"].append([round(now,3),ip])
+        nxt+=step
+    time.sleep(0.05)
+out.update(t_start=t0,t_end=time.time(),open_drop=down_since)
+print(json.dumps(out))
+'''
+
+
+def c2_addr_monitor(window: float, store: Dict, key: str = "c2") -> threading.Thread:
+    """M1: both C2 directions with addresses, sniffed in the GCS netns (after join: store[key])"""
+    def run():
+        cmd = ["nsenter", "-t", pid(GCS), "-n", VENV_PY, "-c", C2_ADDR_MON, str(window)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=window + 60)
+        try:
+            store[key] = json.loads(r.stdout.strip().splitlines()[-1])
+        except Exception:
+            store[key] = {"error": r.stderr[-300:]}
+    th = threading.Thread(target=run)
+    th.start()
+    return th
+
+
+def ips_member_monitor(key_hex: str, period_s: float, window: float, store: Dict, prefix: str, seg: str,
+                       lo: int, n: int, port: int = MAV_PORT, step: float = 0.5, name: str = "member") -> threading.Thread:
+    """M1: a key-holding member client in the GCS container that follows the keyed alias (after join: store[name])"""
+    def run():
+        cmd = ["docker", "exec", GCS, "python3", "-c", IPS_MEMBER, key_hex, str(period_s), str(window), prefix,
+               str(lo), str(n), str(port), str(step), seg]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=window + 60)
+        try:
+            store[name] = json.loads(r.stdout.strip().splitlines()[-1])
+        except Exception:
+            store[name] = {"error": r.stderr[-300:]}
+    th = threading.Thread(target=run)
+    th.start()
+    return th
+
+
 def _run_monitor(window: float, store: Dict, key: str) -> None:
     cmd = ["nsenter", "-t", pid(GCS), "-n", VENV_PY, "-c", GCS_MON, str(window)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=window + 60)
