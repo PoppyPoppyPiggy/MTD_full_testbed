@@ -75,7 +75,9 @@ IPS_MEMBER = r'''
 import json,socket,sys,time
 ''' + __import__("tifs.hop", fromlist=["HOP_PORT_SRC"]).HOP_PORT_SRC + r'''
 key,P,window,prefix,lo,n,port,step=sys.argv[1],float(sys.argv[2]),float(sys.argv[3]),sys.argv[4],int(sys.argv[5]),int(sys.argv[6]),int(sys.argv[7]),float(sys.argv[8])
-def cur(): t=time.time(); return ip_alias(key,sys.argv[9],P,t//P,prefix,lo,n)
+def cur():
+    if sys.argv[9].startswith("fixed:"): return sys.argv[9][6:]          # reference rows: the published address
+    t=time.time(); return ip_alias(key,sys.argv[9],P,t//P,prefix,lo,n)
 def dial(ip):
     try:
         s=socket.create_connection((ip,port),timeout=1.0); s.settimeout(2.5); d=s.recv(64)

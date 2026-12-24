@@ -802,3 +802,46 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - PPO 네트워크는 --from-seed-dirs로 고정한다.
   - 고정 이동률 기준선은 이탈 1과 같은 fine 탐색이며, 결정적이라 바뀌지 않아야 한다.
 - 이전 행(등록 격자, 이탈 1)은 그대로 둔다.
+
+## §23 E-A: 키 기반 ip_shuffle의 비용·재학습·효과 분리 (2026-12-25 05:2x KST 등록, 측정 전)
+
+**배경.** §20의 R 0.955는 ip_shuffle 효과 칸이 아니라 시간 경쟁 모델에서 나왔다. 등록된 ip_shuffle(`TIFS_IPS_MODE=both`, 기본값)은 허용 목록 RETURN과 공개 주소 REJECT를 함께 쓰므로, 이동 효과와 접근 차단 효과가 섞이고 정상 GCS의 추종 비용은 0이다. 그래서 두 변형을 추가했다(c7e92d5).
+- `block`: 차단 규칙만. 별칭도 이동도 없다(정적).
+- `move`: 키 기반 이동. 별칭 = HMAC(키, slot = ⌊t/T⌋)로 유선·Wi-Fi 주소를 정한다. 허용 목록 예외가 없고, 공개 주소와 지난 별칭에는 NEW 연결만 거절한다. 이전 별칭은 겹침 시간(`TIFS_IPS_OVERLAP_S`, 기본 = 포트 이동과 같은 HOP_OVERLAP_S 3.2 s) 동안 열어 둔다. C2 하향 링크는 `ip route replace GCS/32 dev wlan1 src <새 Wi-Fi 별칭>`으로 새 주소에서 나간다.
+- **설계 이탈:** 조정자 안은 SNAT + conntrack flush였다. 호스트와 CC에 conntrack 바이너리가 없고 설치(다운로드)는 승인 범위 밖이라, 경로 src 방식으로 바꿨다. 기존 UDP 흐름의 출발 주소는 경로 선택을 따르므로 같은 효과를 낸다. 측정에서 down_src 전환 시간으로 확인한다.
+- 수준과 주기: T = 220 − 200·u (tifs/config.py), u 1.0/0.75/0.5 → 20/70/120 s.
+
+**M1 정상 추종 비용 (스택 0, 비행).** `measure_ips.py m1`.
+- 정상 측: GCS의 MAVProxy(키 없이, 하향 링크 출발지를 따라감)와 GCS 컨테이너 안의 키 보유 멤버 TCP 클라이언트(0.5 s마다 현재 별칭:5760으로 NEW 연결, 2.5 s 수신 제한, 지속 세션 유지).
+- 수준당 이동 ≥ 30회: 1.0(600 s), 0.75(2100 s) 먼저. 0.5(3600 s)는 M3·M2 뒤에 시간이 남으면 측정하고, 못 하면 보고에 쓴다. 10분 단위 덩어리, 덩어리마다 prepare(flight).
+- 기준 행: `none` 180 s × 2(같은 프로브, 공개 주소 고정).
+- **legit_unavail 정의(등록):** 0.5 s 격자에서 (a) 하트비트 간격 > 2 s 구간(success.py의 C2 손상 기준), (b) 상향 링크가 CC에 없는 주소로 가는 구간, (c) 멤버 프로브 실패 중 하나라도 해당하는 격자 비율. c2_gap_s = 최대 하트비트 간격, ≥ 5 s면 표시. cc_cpu_s, fc_cpu_s, c2_bytes_s(CC wlan1 rx+tx), 이동마다 down/up 추종 지연.
+- **측정 버그 수정(등록 전 발견):** 기존 `link_bytes()`는 nsenter -n 안에서 /sys/class/net을 읽어 호스트 wlan1을 읽었다. 그래서 기존 모든 비용 파일의 c2_bytes_s가 0이었다. /proc/net/dev로 고쳤다. 기존 행은 지우지 않고, 보고에 "c2_bytes_s 기존 값 무효"로 쓴다.
+- 행 형식: PR 4 load_resources 형식(mech `ip_shuffle_move`, level, context, RESOURCES, c2_gap_s).
+
+**M3 외부자 재학습 (스택 0, 지상).** `measure_ips.py m3`. 수준마다 n = 10.
+- 무작위 위상 U(0, T)에서 공격자 컨테이너가 `nmap -n -sS -T4 -p 22,554,3000,5760,8554 --open 10.13.0.0/24`.
+- 기록: 탐색 시간, 찾은 별칭, 탐색 중 이동 여부, 탐색 끝에 찾은 별칭이 NEW를 받는지(현재 별칭, 또는 겹침 시간 안의 이전 별칭).
+- 산출: timing_model_v2.json(기존 파일 유지)에 `relearn_s.ip_shuffle.samples`(탐색 시간)와 `p_learn[수준].ip_shuffle` = usable 비율.
+
+**M2 효과 분리 (스택 0, 비행).** `measure_ips.py m2`. 외부자 A2 공격자: 공격 전 재탐색(recon_scan) → learned_endpoints → 기법. 실패하면 새 탐색 후 1회 재시도. h(탐색 시간) 기록.
+- spec: none, ip_shuffle_block@1.0, ip_shuffle_move@{0.5, 0.75, 1.0}, ip_shuffle@1.0(등록 설계).
+- 기법: param_extract, mode_inject, mission_extract, cc_bruteforce, recon_scan. 칸마다 n = 3, 반복마다 칸 순서 섞음(seed 1000+k).
+- recon_scan은 등록 기준(open_ports[CC_IP] 비어 있지 않음)과 별칭 인식 기준(공개 주소 또는 /24 안의 별칭에서 열린 포트)을 함께 보고한다. move 모드에서 등록 기준은 정의상 실패하므로, 해석에는 별칭 인식 기준을 쓴다.
+- **판정(등록):** block@1.0과 move@1.0의 성공률이 모든 기법에서 같으면 "이동만의 추가 효과는 측정되지 않았다"로 쓴다. block이 src_quarantine@1.0과 같은 기법을 막으면 그것도 쓴다.
+
+**M4 (측정 안 함, 가정).** 허용 목록 밖 정상 출발지의 ACL 비용은 구성상 0으로 둔다(이 테스트베드의 정상 출발지는 모두 목록에 있다). 가정으로 명시한다.
+
+**보고.** 수준별 legit_unavail, c2_gap_s, cpu, bytes, 이동 수, 추종 지연(중앙값·최대), M3 usable 비율(Wilson 95 %), M2 칸별 k/n. 0/n은 그대로 쓴다.
+
+## §24 강도 u의 물리적 의미 (2026-12-25 05:2x KST 등록, 측정 전)
+
+소유자 지시 "선택이 아닌 강도 조정 동적"에 따라, 모든 메커니즘의 u ∈ [0, 1]이 물리적으로 다른 설정이 되도록 정한다(PR 4 docs/MTD_MECHANISM_REDESIGN.md §7). 측정 수준은 0.5, 0.75, 1.0이다.
+- ip_shuffle(키 기반 move), mav_port_hop, web_port_hop: 이동 주기 T = 220 − 200·u (20/70/120 s).
+- rate_limit: conn/s = 10(1.5 − u), pps = 400(1.5 − u). 이미 구현되어 있다(10/8/5 ≈ 5/7.5/10 conn/s 순서 확인은 보고에 쓴다).
+- mav_decoy: 비멤버 MAVLink NEW 연결이 디코이로 가는 확률 u. `TIFS_STATIC_INTENSITY=prob`일 때 nat REDIRECT에 `-m statistic --mode random --probability u`. nat는 연결의 첫 패킷만 보므로 연결 단위로 한 번 정해진다.
+- src_quarantine: 비멤버 NEW 연결을 버리는 확률 u. prob 모드에서 u < 1이면 connmark로 연결마다 한 번 추첨(0x100 = drop, 0x200 = pass, mask 0x300)하고, 통과한 연결은 정상 동작하므로 이 수준에서는 출구 DROP이 없다. u = 1.0은 등록된 전체 ACL과 같다.
+- wifi_psk_rot, wifi_chan_hop: 주기(지상만, 비행에서는 안전 규칙으로 꺼짐).
+- fc_stream_div: 제외(폐루프 2에서 572회 이동 중 적용 확인 0, "구현했지만 실현 안 됨"으로 보고).
+- 플래그 기본값(`registered`)은 이전 동작 그대로다. u = 1.0과 기본값의 규칙이 등록 규칙과 같음은 tests/test_ips_modes.py가 확인한다(5f9a7dc).
+- 수준 사이 u는 시뮬레이터에서 측정된 두 수준의 시간 분할로 구현한다(`--static-intensity continuous`, PR 4 §7). 측정하지 않은 중간 설정을 지어내지 않는다.

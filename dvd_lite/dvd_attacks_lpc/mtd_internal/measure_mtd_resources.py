@@ -54,11 +54,18 @@ def cg_usage(container):
 
 
 def link_bytes():
-    out = ns(CC, "cat /sys/class/net/wlan1/statistics/tx_bytes /sys/class/net/wlan1/statistics/rx_bytes", check=False)
-    try:
-        return sum(int(x) for x in out.stdout.split())
-    except ValueError:
-        return None
+    # /proc/net/dev, not /sys/class/net: nsenter -n switches the network namespace but keeps the host's sysfs mount,
+    # so /sys/class/net/wlan1 there is the host's own (idle) wlan1 and every earlier c2_bytes_s read 0 (2026-12-25)
+    out = ns(CC, "cat /proc/net/dev", check=False)
+    for line in out.stdout.splitlines():
+        name, _, rest = line.partition(":")
+        if name.strip() == "wlan1":
+            f = rest.split()
+            try:
+                return int(f[0]) + int(f[8])           # rx_bytes + tx_bytes
+            except (IndexError, ValueError):
+                return None
+    return None
 
 
 def self_cpu():
