@@ -27,13 +27,11 @@ def main():
     for m in mm.MECHS:
         for t in techs:
             vals = {f"{l:g}": S[(m, l, t)] for l in mm.LEVELS[1:] if (m, l, t) in S}
-            rows.append({"mech": m, "tech": t, "stop": vals,
-                         "timing_race": m in mm.TraceEnv.ENDPOINT_MOVING and mm.TraceEnv.endpoint(None, t) is not None
-                         if hasattr(mm.TraceEnv, "endpoint") else None})
+            race = m in mm.TraceEnv.ENDPOINT_MOVING and t != "recon_scan"     # TraceEnv.endpoint(t) is not None
+            rows.append({"mech": m, "tech": t, "stop": vals, "timing_race": race})
     out = {"effect": x.effect, "mech_rows": mm.MECH_ROWS, "no_mtd_rate": base,
            "no_mtd_rate_per_context": {f"{t}|{c}": v for (t, c), v in bctx.items()}, "cells": rows}
     Path(x.out).write_text(json.dumps(out, indent=1))
-    w = max(len(t) for t in techs)
     print(" " * 16 + "  ".join(t[:10].rjust(10) for t in techs))
     for m in mm.MECHS:
         cells = []
