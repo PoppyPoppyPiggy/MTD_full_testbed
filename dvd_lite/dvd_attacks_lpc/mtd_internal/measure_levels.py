@@ -55,15 +55,61 @@ DUR = {"recon_scan": 20, "cc_bruteforce": 20}
 RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
 
 
+# §25 deviation 1 (priority order, 2026-12-25): decisive cells first; nothing dropped, only reordered.
+#   tier 1: levels whose stop is plausibly strictly between 0 and 1 (static mechanisms below 1.0, movers at the middle
+#           rate) and the no-MTD baselines every stop is divided by
+#   tier 2: level 1.0 of every mechanism (near-certain 0 or 1 from earlier matrices) and the movers' slowest rate
+#   tier 3: nothing else is left; kept for completeness
+def tier(spec):
+    if spec == "none":
+        return 1
+    m, _, l = spec.partition("@")
+    l = float(l)
+    if m in ("rate_limit", "mav_decoy", "src_quarantine"):
+        return 1 if l < 1.0 else 2
+    if m in ("mav_port_hop", "web_port_hop", "ip_shuffle_move"):
+        return 1 if l == 0.75 else 2
+    return 3
+
+
+PLANS["prio"] = PLANS["eb"] + PLANS["eb2"]
+
+
 def plan_cells(name, reps, part):
     cells = PLANS[name]
     out = []
     for k in range(reps):
-        blk = list(cells)
-        random.Random(2000 + k).shuffle(blk)
-        out += [(s, t, k) for s, t in blk]
+        tiers = sorted({tier(s) for s, _ in cells}) if name == "prio" else [None]
+        for tr in tiers:
+            blk = [c for c in cells if tr is None or tier(c[0]) == tr]
+            random.Random(2000 + k + (0 if tr is None else 100 * tr)).shuffle(blk)
+            out += [(s, t, k) for s, t in blk]
     i, n = (int(v) for v in part.split("/"))
     return out[i::n]
+
+
+def claim(out, cid, stack):
+    """work sharing between stacks: a cell is claimed by creating claims/<cid> (atomic); a claim of this stack left
+    by a run that died before writing its row is released when the stack starts again"""
+    d = out / "claims"
+    d.mkdir(exist_ok=True)
+    try:
+        (d / cid).mkdir()
+    except FileExistsError:
+        return False
+    (d / cid / "by").write_text(str(stack))
+    return True
+
+
+def release_stale(out, stack, done):
+    d = out / "claims"
+    if not d.exists():
+        return
+    for c in d.iterdir():
+        f = c / "by"
+        if c.name not in done and f.exists() and f.read_text().strip() == str(stack):
+            f.unlink()
+            c.rmdir()
 
 
 def cell_id(s, t, k):
@@ -85,17 +131,28 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    rows_f = out / f"rows_part{x.part.replace('/', 'of')}.jsonl"
-    done = set()
-    for f in out.glob("rows_part*.jsonl"):
-        for line in f.read_text().splitlines():
-            r = json.loads(line)
-            done.add(r["cell_id"])
+    shared = x.plan == "prio"
+    rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
+
+    def done_cells():
+        d = set()
+        for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
+            for line in f.read_text().splitlines():
+                if line.strip():
+                    d.add(json.loads(line)["cell_id"])
+        return d
+
+    done = done_cells()
+    if shared:
+        release_stale(out, STACK, done)
     sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py")
     for s, tech, k in plan_cells(x.plan, x.reps, x.part):
         cid = cell_id(s, tech, k)
         if cid in done:
             continue
+        if shared:
+            if cid in done_cells() or not claim(out, cid, STACK):
+                continue
         mech, _, lvl = s.partition("@")
         lvl = float(lvl or 0.0)
         ips_mode = None

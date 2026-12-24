@@ -10,11 +10,11 @@
 #   stack_up.sh K          (root)
 set -euo pipefail
 K=${1:?stack number}
-[[ "$K" =~ ^[12]$ ]] || { echo "K must be 1 or 2"; exit 1; }
+[[ "$K" =~ ^[1-4]$ ]] || { echo "K must be 1..4"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 DVD=/home/user/tifs/MTD_full_testbed/Damn-Vulnerable-Drone
 export TIFS_ROOT=/home/user/tifs HOME=/home/user
-P=tifs-s$K; NET3=10.$((13 + K)).0; CH=$([ "$K" = 1 ] && echo 1 || echo 11); SSID=Drone_Wifi_s$K
+P=tifs-s$K; NET3=10.$((13 + K)).0; CH=$(case $K in 1) echo 1;; 2) echo 11;; 3) echo 3;; 4) echo 9;; esac); SSID=Drone_Wifi_s$K   # hwsim: a radio hears only its own channel
 S=/home/user/tifs/stacks/s$K
 mkdir -p "$S" /home/user/tifs/logs/attacker_s$K
 bash "$HERE/snapshot.sh" "$S/before_up.txt"

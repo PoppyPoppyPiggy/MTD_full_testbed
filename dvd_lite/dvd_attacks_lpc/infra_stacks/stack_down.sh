@@ -4,7 +4,7 @@
 #   stack_down.sh K          (root)
 set -uo pipefail
 K=${1:?stack number}
-[[ "$K" =~ ^[12]$ ]] || { echo "K must be 1 or 2"; exit 1; }
+[[ "$K" =~ ^[1-4]$ ]] || { echo "K must be 1..4"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 DVD=/home/user/tifs/MTD_full_testbed/Damn-Vulnerable-Drone
 export TIFS_ROOT=/home/user/tifs HOME=/home/user
