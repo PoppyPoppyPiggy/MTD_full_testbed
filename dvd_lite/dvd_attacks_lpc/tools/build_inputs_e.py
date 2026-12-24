@@ -72,13 +72,19 @@ def main():
         n += len(rows)
     src["s25_eb"] = n
     w = sorted((R / "mtd_wifi_path").glob("wifi_path_*_lv25b*.json"))
-    if w:
-        rows = [r for f in w for r in json.loads(f.read_text())["rows"] if r.get("achieved") is not None]
-        eff += [dict(r, context="ground", source="s25b_wifi") for r in rows]
-        src["s25b_wifi"] = len(rows)
-    elif x.interim_wifi:
+    new = [r for f in w for r in json.loads(f.read_text())["rows"] if r.get("achieved") is not None]
+    if new:
+        eff += [dict(r, context="ground", source="s25b_wifi") for r in new]
+        src["s25b_wifi"] = len(new)
+    if x.interim_wifi:
+        # interim (labelled) old Wi-Fi-path rows, only for (mechanism@level, technique) cells §25b has not measured yet
+        def key(r):
+            m, _, l = str(r.get("mech")).partition("@")
+            return (m, float(l) if l else (0.0 if m == "none" else 1.0), r.get("tech"))
+        have = {key(r) for r in new}
         rows = [r for r in json.loads(Path(x.interim_wifi).read_text())["rows"]
-                if r.get("mech") in ("none", "wifi_psk_rot", "wifi_chan_hop") and r.get("achieved") is not None]
+                if r.get("mech") in ("none", "wifi_psk_rot", "wifi_chan_hop") and r.get("achieved") is not None
+                and key(r) not in have]
         eff += [dict(r, context=r.get("context") or "ground", source="interim_old_wifi_path_1.0") for r in rows]
         src["interim_old_wifi_path_1.0"] = len(rows)
     st = structural_rows(eff)
