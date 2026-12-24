@@ -48,7 +48,11 @@ PLANS = {
             + [(f"web_port_hop@{l}", "recon_scan") for l in (0.5, 0.75, 1.0)]
             + [(f"ip_shuffle_move@{l}", t) for l in (0.5, 0.75, 1.0) for t in ("mavlink_fingerprint", "battery_spoof",
                                                                                 "waypoint_inject",
-                                                                                "flight_termination")]),
+                                                                                "flight_termination")]
+            # EVAL_CRITERIA 25 deviation 3: the top level against the techniques M2 covers too (M2 runs one spec x
+            # technique at a time in a shuffled order on stack 0 only; the simulator needs these cells before M2 ends)
+            + [("ip_shuffle_move@1.0", t) for t in ("recon_scan", "param_extract", "mission_extract", "mode_inject",
+                                                     "cc_bruteforce")]),
     "smoke": [("mav_decoy@0.5", "param_extract"), ("src_quarantine@0.5", "recon_scan")],
 }
 DUR = {"recon_scan": 20, "cc_bruteforce": 20}
