@@ -910,7 +910,7 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 ## §27 E-E: 모든 메커니즘의 연속 강도 PPO 재학습 (2026-12-25 05:5x KST 등록, 학습 전)
 
-출처: PR 4 docs/MTD_MECHANISM_REDESIGN.md §6–8. **학습 코드 = PR 4 head 52494fce**(5f38782f에서 정책 내보내기와 테스트베드 런타임만 더한 커밋, 학습 전에 바꿨다)(~/tifs/wt_rate를 fast-forward, push하지 않음; 05:5x 등록 당시 50828c3e였고 학습 전에 바꿨다). 기본 `--unmeasured-levels mask`: 자기 효과 행이 없는 (메커니즘, 수준)은 가려지고, u는 측정된 수준 사이에서만 시간 분할된다. 가려진 목록은 보고와 한계에 쓴다.
+출처: PR 4 docs/MTD_MECHANISM_REDESIGN.md §6–8. **학습 코드 = PR 4 head 52494fce**(5f38782f에서 정책 내보내기와 테스트베드 런타임만 더한 커밋, 학습 전에 바꿨다) → 2026-12-25 학습 전 bc374854(이동형 효과 행은 최상위 수준만 확인, 수준별 이동형 비용 행 필수) → 5ccd4897(효과 행을 공격자 능력별로 나눔; 파일럿은 `--recon-capability topports --effect-capability topports`, 본 학습은 `fullscan`)(~/tifs/wt_rate를 fast-forward, push하지 않음; 05:5x 등록 당시 50828c3e였고 학습 전에 바꿨다). 기본 `--unmeasured-levels mask`: 자기 효과 행이 없는 (메커니즘, 수준)은 가려지고, u는 측정된 수준 사이에서만 시간 분할된다. 가려진 목록은 보고와 한계에 쓴다.
 - **입력 제한(학습 전 결정):** 학습은 §23·§25·§26의 새 행만 쓴다. 허용 목록 공격자의 기존 효과 행과 c2_bytes = 0인 기존 비용 행은 무효로 보고 쓰지 않는다. 아래 '입력'의 기존 행 사용 문장은 이 결정으로 대체된다.
 
 **입력.** 새 효과·비용·시간 세트를 만든다(기존 파일은 그대로).

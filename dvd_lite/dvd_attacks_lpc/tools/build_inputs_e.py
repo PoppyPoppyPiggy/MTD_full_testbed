@@ -42,7 +42,11 @@ def structural_rows(eff, context="flight"):
         base = [r for r in eff if r.get("mech") == "none" and r.get("tech") == t and r.get("context") == context
                 and r.get("achieved") is not None]
         out += [{"mech": f"{m}@{l}", "tech": t, "achieved": r["achieved"], "context": context, "status": "ok",
-                 "source": "structural_no_contact", "reason": why, "copied_from": r.get("cell_id")} for r in base]
+                 "source": "structural_no_contact", "reason": why, "copied_from": r.get("cell_id"),
+                 # a copied control keeps its recon capability (a mover's structural row per capability; the static
+                 # mav_decoy's rows stay untagged = shared)
+                 **({"capability": r["capability"]} if r.get("capability") and m != "mav_decoy" else {})}
+                for r in base if not (m == "mav_decoy" and r.get("capability") == "fullscan")]
     return out
 
 
@@ -87,6 +91,17 @@ def main():
                 and key(r) not in have]
         eff += [dict(r, context=r.get("context") or "ground", source="interim_old_wifi_path_1.0") for r in rows]
         src["interim_old_wifi_path_1.0"] = len(rows)
+    # EVAL_CRITERIA 25d: recon capability of each mover row and its no-MTD control.  §23 M2 and §25 E-B rows were
+    # measured with the top-ports outsider; §25d rows carry "fullscan" themselves; static-mechanism rows are shared
+    movers = {"ip_shuffle", "ip_shuffle_move", "ip_shuffle_block", "mav_port_hop", "web_port_hop"}
+    for r in eff:
+        if r.get("capability") is None and r.get("source") in ("s23_m2", "s25_eb"):
+            base = str(r.get("mech")).split("@")[0]
+            if base in movers or base == "none":
+                r["capability"] = "topports"
+            else:
+                r.pop("capability", None)
+    src["capability"] = {c: sum(1 for r in eff if r.get("capability") == c) for c in ("topports", "fullscan")}
     st = structural_rows(eff)
     eff += st
     src["structural_no_contact"] = len(st)
