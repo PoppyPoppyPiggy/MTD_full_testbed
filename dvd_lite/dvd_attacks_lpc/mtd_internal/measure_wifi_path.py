@@ -44,8 +44,9 @@ def one(spec, tech, spoof=False, ip=None):
         row["achieved"] = None
         return row
     a = [0.0] * len(MECHS)
-    if spec != "none":
-        a[MECHS.index(spec)] = 1.0
+    if spec != "none":                           # "mech" (= level 1.0) or "mech@level" (EVAL_CRITERIA 25b)
+        m, _, lv = spec.partition("@")
+        a[MECHS.index(m)] = float(lv or 1.0)
     gt_before = fc_state() if tech in CHANGES_VEHICLE else None
     store = {}
     dur = DUR.get(tech, 15)
@@ -121,16 +122,29 @@ def main():
                     help="Wi-Fi address the attacker takes; with TIFS_EXTRA_ALLOW set to it this is the allow-listed "
                          "device that is not online (no address conflict with the real GCS)")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--reps", type=int, default=1, help="repetitions of the cell list (order shuffled per rep)")
     x = ap.parse_args()
     if x.attacker_ip and x.attacker_ip not in EXTRA_ALLOW:
         ap.error("--attacker-ip needs the same address in TIFS_EXTRA_ALLOW")
     suffix = "_spoof" if x.spoof_member else ("_allowdev" if x.attacker_ip else "")
     out = Path(x.out) / f"wifi_path_{HARNESS_VERSION}{suffix}{x.tag}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    res = {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "rows": []}
-    sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} attacker:/tmp/attack_lib.py")
-    cells = [(m, t) for m in x.mechs.split(",") for t in x.techs.split(",")]
-    for i, (m, t) in enumerate(cells):
+    res = (json.loads(out.read_text()) if out.exists() else
+           {"harness_version": HARNESS_VERSION, "provenance": [provenance(args=vars(x))], "rows": []})
+    from tifs.config import ATTACKER
+    sh(f"docker cp {HERE.parent / 'cti' / 'attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py")
+    import random
+    base = [(m, t) for m in x.mechs.split(",") for t in x.techs.split(",")]
+    cells = []
+    for k in range(x.reps):
+        blk = list(base)
+        if x.reps > 1:
+            random.Random(3000 + k).shuffle(blk)
+        cells += [(m, t, k) for m, t in blk]
+    done = {(r["mech"], r["tech"], r.get("rep", 0)) for r in res["rows"] if r.get("achieved") is not None}
+    for i, (m, t, k) in enumerate(cells):
+        if (m, t, k) in done:
+            continue
         # a technique that changes the vehicle gets a fresh SITL (and so the original mission) before every cell:
         # without it every cell after the first saw the previous cell's injected mission (AUTHENTICITY_AUDIT)
         if i % 6 == 0 or t in CHANGES_VEHICLE:
@@ -141,6 +155,7 @@ def main():
             row = {"mech": m, "tech": t, "error": repr(e), "achieved": None}
             MultiMTD(in_flight=False).revert_all()
             wa.leave()
+        row["rep"] = k
         res["rows"].append(row)
         out.write_text(json.dumps(res, indent=1, default=str))
         print(f"[{i+1}/{len(cells)}] {m:15s} {t:20s} achieved={row.get('achieved')} status={row.get('status')} "
