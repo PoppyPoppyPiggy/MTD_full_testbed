@@ -66,8 +66,10 @@ RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
 #   tier 2: level 1.0 of every mechanism (near-certain 0 or 1 from earlier matrices) and the movers' slowest rate
 #   tier 3: nothing else is left; kept for completeness
 def tier(spec):
+    if spec.startswith(MB_PREFIX):
+        return 0
     if spec.startswith(FS_PREFIX):
-        return 0                        # §25d fullscan outsider: first in every rep
+        return 0                       # §25d fullscan outsider: first in every rep
     if spec == "none":
         return 1
     m, _, l = spec.partition("@")
@@ -97,6 +99,14 @@ PLANS["fs"] = ([(FS_PREFIX + "none", t) for t in _ALL_T]
                + [(FS_PREFIX + "mav_port_hop@1.0", t) for t in _ALL_T if t != "cc_bruteforce"]
                + [(FS_PREFIX + "web_port_hop@1.0", t) for t in ("recon_scan", "cc_bruteforce")])
 PLANS["prio2"] = PLANS["prio"] + PLANS["fs"]
+
+# §30 G1 (2026-12-25, smoke gate before any member measurement): a Wi-Fi member attacker (PSK known, own address
+# 192.168.13.200 allow-listed via TIFS_EXTRA_ALLOW, as a member) with active fullscan recon of the Wi-Fi segment and
+# fingerprinting, no sniffing; the movers at 1.0 and none.  Spec prefix "mb/"; rows carry standing "member".
+MB_PREFIX = "mb/"
+_G1_T = {"none": ("param_extract", "mode_inject", "cc_bruteforce"), "mav_port_hop@1.0": ("param_extract", "mode_inject"),
+         "web_port_hop@1.0": ("cc_bruteforce",), "ip_shuffle_move@1.0": ("param_extract", "mode_inject", "cc_bruteforce")}
+PLANS["g1"] = [(MB_PREFIX + m, t) for m, ts in _G1_T.items() for t in ts]
 
 
 def closed_loop_techs():
@@ -174,7 +184,10 @@ def cmd_run(x):
     import multi_mtd
     from multi_mtd import MultiMTD
     from measure_ips import DEFAULT_KNOWN, STACK_ENV, Stepper
-    from tifs.config import ATTACKER, CC_IP, HARNESS_VERSION, MAV_PORT, MECHS, STACK, WEB_PORT
+    from tifs.config import (ATTACKER, CC_IP, CC_WIFI_IP, GCS_WIFI_IP, HARNESS_VERSION, MAV_PORT, MECHS, STACK,
+                             WEB_PORT)
+    from tifs import wifi_attacker as wa
+    WIFI_NET = CC_WIFI_IP.rsplit(".", 1)[0]
     from tifs.scenario_runner import attack_status, step_achieved
     from tifs.taxonomy import CHANGES_VEHICLE
     from tifs.testbed import (fc_state, kill_attacks, learned_endpoints, parse_events, prepare, run_attack, sh,
@@ -225,10 +238,17 @@ def cmd_run(x):
         s, tech, k = nx
         cid = cell_id(s, tech, k)
         done.add(cid)
-        fs = s.startswith(FS_PREFIX)
+        member = s.startswith(MB_PREFIX)
+        fs = s.startswith(FS_PREFIX) or member
         spec = s[len(FS_PREFIX):] if fs else s
-        att_env = (STACK_ENV.replace(f"-e ATT_SCAN_HOST={CC_IP}", "") + f" {FS_ENV} -e ATT_SCAN_CC={CC_IP}"
-                   if fs else STACK_ENV)
+        if member:
+            att_env = (f"-e ATT_WORDLIST=dvd -e ATT_RECON_NET={WIFI_NET}.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP} "
+                       f"{FS_ENV} -e ATT_SCAN_CC={CC_WIFI_IP}")
+            known0, lnet, lskip = wa.endpoints(), WIFI_NET, (GCS_WIFI_IP, wa.IP)
+        else:
+            att_env = (STACK_ENV.replace(f"-e ATT_SCAN_HOST={CC_IP}", "") + f" {FS_ENV} -e ATT_SCAN_CC={CC_IP}"
+                       if fs else STACK_ENV)
+            known0, lnet, lskip = DEFAULT_KNOWN, "", ()
         mech, _, lvl = spec.partition("@")
         lvl = float(lvl or 0.0)
         ips_mode = None
@@ -275,16 +295,17 @@ def cmd_run(x):
 
         def current():
             """the endpoints in force right now (what a member is told): for 'saw the current endpoint'"""
-            ip = mm.param.get("ip_shuffle") if ("ip_shuffle" in mm.active and mm.ips_mode == "move") else CC_IP
+            base, key = (CC_WIFI_IP, "ip_shuffle_wifi") if member else (CC_IP, "ip_shuffle")
+            ip = mm.param.get(key) if ("ip_shuffle" in mm.active and mm.ips_mode == "move") else base
             mp = mm.param.get("mav_port_hop") if "mav_port_hop" in mm.active else MAV_PORT
             wp = mm.param.get("web_port_hop") if "web_port_hop" in mm.active else WEB_PORT
-            return {"ATT_ROUTER": f"tcp:{ip or CC_IP}:{mp or MAV_PORT}",
-                    "ATT_WEB": f"http://{ip or CC_IP}:{wp or WEB_PORT}/login"}
+            return {"ATT_ROUTER": f"tcp:{ip or base}:{mp or MAV_PORT}",
+                    "ATT_WEB": f"http://{ip or base}:{wp or WEB_PORT}/login"}
 
         def run():
             for i in range(2):
-                rlog, _, _, _, rok = do_step("recon_scan", DEFAULT_KNOWN)
-                known = learned_endpoints(rlog, DEFAULT_KNOWN)
+                rlog, _, _, _, rok = do_step("recon_scan", known0)
+                known = learned_endpoints(rlog, known0, net=lnet, skip=lskip)
                 cur_end = current()                        # at the end of the recon
                 rec = {"recon_s": round(steps[-1]["t_end"] - steps[-1]["t_start"], 2), "current_at_recon_end": cur_end,
                        "saw_current": {k2: known.get(k2) == v for k2, v in cur_end.items()}}
@@ -301,9 +322,15 @@ def cmd_run(x):
                 if attempts[-1]["achieved"]:
                     break
 
+        join = None
+        if member:
+            join = wa.join(ip=wa.IP)                       # PSK holder on the C2 Wi-Fi with its own address
         t_on = time.time()
         try:
-            if mech != "none":
+            if member and not (join.get("associated") and join.get("ping_replies")):
+                attempts.append({"achieved": False, "status": "env_error", "attacker_log": {"error": "wifi join failed"},
+                                 "join": join})
+            elif mech != "none":
                 with Stepper(mm, a):
                     time.sleep(1.0)
                     run()
@@ -312,6 +339,8 @@ def cmd_run(x):
         finally:
             acts = [e for e in mm.log if e["t"] >= t_on - 1]
             mm.revert_all()
+            if member:
+                wa.leave()
             time.sleep(1.0)
             stop(procs)
         t_cap1 = time.time()
@@ -337,8 +366,9 @@ def cmd_run(x):
                "status": last.get("status", "ok"), "attack_rc": last.get("attack_rc"),
                "attack_timeout": last.get("attack_timeout", False), "deceived": False, "attempts": attempts,
                "static_intensity": "prob", "moves": sum(1 for e in acts if e.get("what") == "move"),
-               "harness_version": HARNESS_VERSION,
-               "attacker": "outsider_A2_rescan_fullscan" if fs else "outsider_A2_rescan", "stack": STACK,
+               "harness_version": HARNESS_VERSION, "standing": "member" if member else "outsider", "join": join,
+               "attacker": ("member_wifi_active_fullscan" if member else
+                            "outsider_A2_rescan_fullscan" if fs else "outsider_A2_rescan"), "stack": STACK,
                "prepare": prep, "run_dir": str(rdir), "t": time.time()}
         with rows_f.open("a") as f:
             f.write(json.dumps(row, default=str) + "\n")
@@ -362,10 +392,12 @@ def cmd_windows(x):
     cti = LiveCTIHier(x.model_dir)
     out = Path(x.out)
     rows = {}
-    for f in out.glob("rows_part*.jsonl"):
+    # rows_stack*: the shared priority queue (§25 deviation 1) writes one file per stack
+    for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
         for line in f.read_text().splitlines():
             r = json.loads(line)
-            rows[r["cell_id"]] = r
+            if r["cell_id"] not in rows or row_valid(r):      # the valid row of a re-measured cell
+                rows[r["cell_id"]] = r
     frames = []
     for cid, r in sorted(rows.items()):
         d = Path(r["run_dir"])

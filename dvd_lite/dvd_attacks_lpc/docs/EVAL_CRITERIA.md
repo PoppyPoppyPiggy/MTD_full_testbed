@@ -992,6 +992,37 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 **순서.** 스택 0: E-A → §25b → E-C 2/3 → eb2 2/3. 스택 1·2: E-B → E-C → eb2. E-E는 E-C가 끝나고 모든 칸이 n ≥ 2일 때 시작한다. 시작 시점의 n은 보고에 쓴다.
 
+## §30 위협 모델 변경: 외부자 + Wi-Fi 멤버 혼합 (2026-12-25 11:5x KST 등록, G1·G2 결과 전)
+
+**왜 (파일럿을 본 뒤의 변경임을 밝힌다).** §27 파일럿(topports, 탐색용)에서 constant_rate_f0.5와 myopic_rate_f0.5가 둘 다 src_quarantine 1.0 하나만 켜고 R = 1.0, 침해 0이었다(강도 질량 100 %가 한 메커니즘). 허용 목록(ACL) 하나가 외부자를 모두 막으면 강도 조절을 비교할 여지가 없다. 그런데 DVD의 공격 흐름에서는 공격자가 WPA2 PSK를 깬 뒤 C2 Wi-Fi에 붙는다(DVD wiki의 Wi-Fi 크래킹 단계). 이 공격자는 망의 멤버이고, 망 위치를 믿는 ACL은 멤버를 막지 못한다(NIST SP 800-207, 망 위치에 따른 암묵적 신뢰의 한계). 이 변경은 파일럿을 본 뒤에 했다. PPO에 유리해서 고른 것이 아니다. **어느 비교를 논문의 주 결과로 쓸지는 소유자가 정한다.** §27(외부자만)은 등록대로 끝까지 돌리고, src_quarantine 붕괴도 그대로 보고한다.
+
+**공격자.**
+- 외부자(outsider_active): §25d와 같다(유선, 전 포트 스캔 + 지문, 재탐색 + 재시도).
+- Wi-Fi 멤버(member_active): PSK를 가진 단말이 자기 주소(192.168.13.200)로 C2 Wi-Fi에 붙는다. 테스트베드 v3의 ACL은 정확한 주소 목록이므로, 멤버로 받아들여진 단말을 `TIFS_EXTRA_ALLOW=192.168.13.200`으로 둔다(기존 wifi_path_v3_allowdev와 같은 모델). 탐색은 Wi-Fi /24에 대한 능동 전 포트 스캔과 MAVLink·HTTP 지문이다(도청 없음). 그 뒤 §25d와 같은 재탐색 + 재시도.
+- GCS 주소 스푸핑은 쓰지 않는다. TCP는 응답이 필요해 경로 위 위치가 있어야 하는데, DVD 흐름에는 그 위치가 없다.
+- 멤버에게 quarantine·decoy·rate_limit의 효과는 설계상 0이다(멤버를 면제한다). 이동형(port hop, keyed ip_shuffle)은 멤버도 면제하지 않으므로 멤버도 다시 찾아야 한다.
+
+**문(gate), 긴 측정 전에.**
+- G1: 멤버 vs none, mav_port_hop@1.0, web_port_hop@1.0, ip_shuffle_move@1.0. 칸당 n = 2(measure_levels `--plan g1`, 비행). 침해율과 시도별 탐색 시간, saw_current를 보고한다. **이동형이 멤버를 하나도 막지 못하거나 모두 막으면 멈추고 조정자에게 알린다.**
+- G2: 오프라인. 배치 TCN의 창별 출력(또는 그 평균)으로 외부자-능동, 멤버-능동, 멤버-수동을 가를 수 있는지 본다. 공격 시작 뒤 10/30/60 s에서 유형별 정확도와 AUC를 보고한다(LOO 로지스틱 회귀). 수동 청취가 CTI로 구분되지 않으면 그렇게 쓴다.
+- 두 문 중 하나라도 실패하면 멈춘다.
+
+**측정 (문을 통과하면).**
+- 멤버 행: 이동형 3개 최상위 수준 × 영향받는 기법(ip_shuffle_move 9, mav_port_hop 8(cc_bruteforce 제외), web_port_hop 2), none 대조 9, n = 3, 84칸. 비행, §25와 같은 하네스. 행에 "standing": "member", "capability": "fullscan".
+- 기존 허용 목록 Wi-Fi 효과 행을 §17 수정으로 다시 채점하고 "standing": "member"를 붙인다. 외부자 행에는 "standing": "outsider".
+- 시간 파일: `p_learn.fullscan_wifi.{ip_shuffle, mav_port_hop, web_port_hop}.p`(멤버 시도의 saw_current), `recon_extra_fullscan_wifi_s.samples`(멤버 전 포트 스캔의 추가 시간, 같은 방식), ip_shuffle relearn_s의 멤버 값(Wi-Fi /24 훑기)을 따로.
+- 추정 시간: 칸당 약 3–3.5분, 스택 4개에서 약 70–80분.
+
+**학습 (PR 4의 혼합 코드가 들어온 뒤).**
+- (a) 멤버만: `--attack-surface member_active --effect-capability fullscan --effect-standing member --force-on src_quarantine@1.0`.
+- (b) 혼합: 에피소드마다 외부자 또는 멤버. 방어자는 유형을 모른다. 모든 팔에서 src_quarantine이 켜져 있다(`--attack-surface-mix`).
+- **가정(등록):** 외부자:멤버 비율 주 0.5, 민감도 0.25와 0.75. 결과는 유형별로도 보고한다.
+- 구조 점검: PPO와 두 기준선의 메커니즘별 평균 강도(tools/intensity_mass.py). 한 메커니즘이 90 %를 넘으면 표시한다.
+
+**결정 규칙(결과 전).** §20·§27과 같은 짝 R 통계와 Holm 규칙. 혼합에서 PPO가 두 기준선보다 낫다고 쓰려면 비율 0.5에서 규칙을 통과해야 하고, 0.25와 0.75에서 부호가 같아야 한다. 아니면 "비율에 따라 다르다"고 쓴다.
+
+**E-F.** 새 위협의 행이 생기고 차이가 날 여지가 보일 때까지 미룬다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.

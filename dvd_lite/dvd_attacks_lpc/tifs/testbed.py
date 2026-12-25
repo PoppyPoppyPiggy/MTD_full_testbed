@@ -216,12 +216,16 @@ def parse_events(stdout: str) -> Dict:
     return out
 
 
-def learned_endpoints(log: Dict, known: Dict) -> Dict:
+def learned_endpoints(log: Dict, known: Dict, net: str = "", skip=()) -> Dict:
     """The scripted attacker targets what its recon found (host with 5760 -> MAVLink, with 3000 -> web UI);
-    if recon finds nothing new (e.g. the port moved) the last known endpoint is kept."""
+    if recon finds nothing new (e.g. the port moved) the last known endpoint is kept.
+    net / skip: the scanned segment and its non-CC hosts (default the wired segment; a Wi-Fi member attacker,
+    EVAL_CRITERIA 30, scans 192.168.13.0/24)."""
     known = dict(known)
+    pre = (net or NET3) + "."
+    skip = tuple(skip) or (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP)
     for host, ports in (log.get("open_ports") or {}).items():
-        if not host.startswith(NET3 + ".") or host in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+        if not host.startswith(pre) or host in skip:
             continue
         if MAV_PORT in ports:
             known["ATT_ROUTER"] = f"tcp:{host}:{MAV_PORT}"
@@ -235,10 +239,10 @@ def learned_endpoints(log: Dict, known: Dict) -> Dict:
     # frame is the MAVLink endpoint, wherever it is (several hosts with one, e.g. an alias in its overlap: the last in
     # address order is taken; the attacker cannot tell which is current); a port that answers HTTP is the web UI
     for host, ports in (log.get("mavlink_ports") or {}).items():
-        if ports and host.startswith(NET3 + ".") and host not in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+        if ports and host.startswith(pre) and host not in skip:
             known["ATT_ROUTER"] = f"tcp:{host}:{ports[0]}"
     for host, ports in (log.get("http_ports") or {}).items():
-        if ports and host.startswith(NET3 + ".") and host not in (FC_IP, GCS_IP, SIM_IP, ATTACKER_IP):
+        if ports and host.startswith(pre) and host not in skip:
             known["ATT_WEB"] = f"http://{host}:{ports[0]}/login"
     return known
 
