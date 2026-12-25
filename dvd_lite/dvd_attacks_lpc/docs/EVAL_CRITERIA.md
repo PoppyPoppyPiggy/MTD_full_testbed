@@ -1312,6 +1312,11 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 **시작 조건.** (1) 이 절 등록, (2) 스모크 통과, (3) §31 추가 3 재실행의 혼합 0.5 병합 완료(정책과 기준선). 셋을 모두 충족하면 시작한다.
 
+**스모크에서 정한 것 (17:4x KST, 본 블록 전).**
+- 외부자 none 스모크에서 meta의 objective_reached가 True였다. 하지만 목표 단계(waypoint_inject)는 창(공격 시작 + 600 s)이 끝나고, 실행기가 루프를 마치며 MTD를 모두 해제한 뒤(+300 s 초과 상한)에 성공했다. 창 안에서는 recon_scan 실패, mavlink_fingerprint 시간 초과로 ACL이 막았다.
+- 그래서 §33의 침해는 meta의 objective_reached가 아니라 **창 안의 목표 도달**(목표 단계가 공격 시작 + 600 s 안에 성공)로 센다. R_600(§19)도 같은 창을 쓰므로 정의가 서로 맞는다. 창 밖 단계는 방어가 해제된 뒤라 세지 않는다.
+- 이 규칙은 모든 팔에 같게 적용한다. 메타의 objective_reached도 함께 표로 낸다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
