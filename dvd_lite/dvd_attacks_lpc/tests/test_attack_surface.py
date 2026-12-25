@@ -120,3 +120,10 @@ def test_profile_file_overrides_with_base(tmp_path):
     f.write_text('{"base": "outsider_active", "scan_ports": [1, 65536], "source": {"scan_ports": "measured: x"}}')
     p = asf.load(str(f))
     assert p["scan_ports"] == [1, 65536] and p["source"]["scan_ports"] == "measured: x" and p["recon"] == "active"
+
+
+def test_profile_capability_selects_the_effect_rows():
+    from tifs import attack_surface as asf
+    assert asf.capability(asf.load("outsider_active")) == "fullscan"
+    assert asf.capability(asf.load("outsider_wiki_range")) == "topports"
+    assert asf.capability(asf.load("member_passive")) == "passive"

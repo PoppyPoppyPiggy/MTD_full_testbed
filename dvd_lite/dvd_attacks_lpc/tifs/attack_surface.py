@@ -140,6 +140,14 @@ def p_learn(prof: Dict, tm: Dict, ports_key: str = "scan_ports") -> Dict[str, fl
     return {m: (v if m == "ip_shuffle" else f * v) for m, v in full.items()}
 
 
+def capability(prof: Dict) -> str:
+    """the recon capability a profile amounts to, for selecting effect rows (multi_mtd_ppo --effect-capability):
+    passive recon -> "passive"; an active scan that covers the whole hop range -> "fullscan"; else "topports"."""
+    if prof["recon"] == "passive":
+        return "passive"
+    return "fullscan" if port_overlap(prof["scan_ports"]) >= 1.0 - 1e-9 else "topports"
+
+
 def validate(prof: Dict, x) -> None:
     """refuse combinations the profile contradicts (x: parsed CLI arguments of multi_mtd_ppo.main)"""
     if not x.timing_model:

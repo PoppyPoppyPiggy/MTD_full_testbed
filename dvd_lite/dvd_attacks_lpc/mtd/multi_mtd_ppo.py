@@ -1367,8 +1367,14 @@ def main():
     if len(caps) > 1 and EFFECT_CAPABILITY is None:
         raise SystemExit(f"effect file has rows of several recon capabilities {sorted(caps)}: choose one with "
                          f"--effect-capability (they must not be pooled)")
-    if EFFECT_CAPABILITY and x.timing_model and EFFECT_CAPABILITY != x.recon_capability:
-        raise SystemExit(f"--effect-capability {EFFECT_CAPABILITY} but --recon-capability {x.recon_capability}: "
+    if x.attack_surface and x.attack_surface != "registered":
+        from tifs import attack_surface as _asf
+        cap_eff = _asf.capability(_asf.load(x.attack_surface))      # the profile sets the capability itself
+    else:
+        cap_eff = x.recon_capability
+    if EFFECT_CAPABILITY and x.timing_model and EFFECT_CAPABILITY != cap_eff:
+        raise SystemExit(f"--effect-capability {EFFECT_CAPABILITY} but the attacker's recon capability is {cap_eff}"
+                         f" ({'--attack-surface ' + x.attack_surface if x.attack_surface else '--recon-capability'}): "
                          "the timing race and the effect rows would assume different attackers")
     S, base = load_effect(x.effect)
     if x.scenarios:
