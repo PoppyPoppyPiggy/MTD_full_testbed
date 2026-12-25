@@ -50,6 +50,38 @@ def structural_rows(eff, context="flight"):
     return out
 
 
+FS_KEY = {"mav_port_hop": "ATT_ROUTER", "web_port_hop": "ATT_WEB", "ip_shuffle_move": "ATT_ROUTER"}
+
+
+def fullscan_timing(tm, eff):
+    """EVAL_CRITERIA 25d: the fullscan outsider's measured learning rate and recon time.
+    p_learn.fullscan[mech] = share of recon attempts under the mover after which the attacker knew the endpoint in
+    force at the end of that recon (saw_current; ip_shuffle: the MAVLink endpoint on the current alias).
+    recon_extra_fullscan_s = fullscan recon time of each no-MTD control attempt minus the median top-ports recon time
+    of the §25 no-MTD controls (the extra cost of the full sweep + fingerprint), floored at 0.
+    Nothing is replaced when §25d has no rows (pilot: topports)."""
+    fs = [r for r in eff if r.get("capability") == "fullscan" and r.get("source") == "s25_eb"]
+    if not fs:
+        return
+    for mech, key in FS_KEY.items():
+        att = [a for r in fs if r["mech"].split("@")[0] == mech for a in r.get("attempts", [])
+               if isinstance(a.get("saw_current"), dict)]
+        if att:
+            k = sum(bool(a["saw_current"].get(key)) for a in att)
+            tm["p_learn"].setdefault("fullscan", {})["ip_shuffle" if mech == "ip_shuffle_move" else mech] = {
+                "n_runs": len(att), "learned": k, "p": round(k / len(att), 4),
+                "source": "EVAL_CRITERIA 25d, saw_current at recon end"}
+    tp = sorted(h for r in eff if r.get("capability") == "topports" and r.get("mech") == "none"
+                for h in r.get("h_s", []))
+    fsn = [a["recon_s"] for r in fs if r["mech"] == "none" for a in r.get("attempts", []) if "recon_s" in a]
+    if tp and fsn:
+        med = tp[len(tp) // 2]
+        tm["recon_extra_fullscan_s"] = {"samples": sorted(max(0.0, round(s - med, 2)) for s in fsn),
+                                        "topports_median_s": med, "n_fullscan": len(fsn), "n_topports": len(tp),
+                                        "source": "EVAL_CRITERIA 25d no-MTD controls minus 25 no-MTD controls"}
+    tm["p_learn_note"] = tm.get("p_learn_note", "") + " | fullscan movers from EVAL_CRITERIA 25d (2026-12-25)"
+
+
 def jl(p):
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
 
@@ -143,6 +175,7 @@ def main():
         tm["p_learn"].setdefault("fullscan", {})["ip_shuffle"] = ent
         tm["p_learn_note"] = (tm.get("p_learn_note", "") + " | ip_shuffle replaced by the keyed-alias M3 sweep "
                               "(2026-12-25)")
+    fullscan_timing(tm, eff)
     (out / "timing_e.json").write_text(json.dumps(tm, indent=1, default=str))
     print(json.dumps({"effect": src, "resources": rs, "timing_relearn": bool(tm.get("relearn_s"))}))
 
