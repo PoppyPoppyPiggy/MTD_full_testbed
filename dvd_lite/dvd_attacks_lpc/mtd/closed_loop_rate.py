@@ -48,6 +48,11 @@ import rate_policy as rp  # noqa: E402
 import rate_runtime as rr  # noqa: E402
 if Path(rr.mm.__file__).resolve().parent != PR4.resolve():
     raise SystemExit(f"multi_mtd_ppo came from {rr.mm.__file__}, not PR 4 ({PR4})")
+# tifs modules PR 4 has and this tree does not (attack_surface.py): resolved from PR 4's tifs package, after this
+# tree's (every module both trees have is the same file except testbed.py, which the trainer does not import;
+# checked 2026-12-25 against PR 4 5ccd4897)
+import tifs as _tifs  # noqa: E402
+_tifs.__path__.append(str(PR4.parent / "tifs"))
 
 OUT = CLOSED_LOOP_DIR.parent / "mtd_closed_loop_rate"
 GRACE_S, BENIGN_S, WINDOW_S, MEMBER_EVERY_S = 0.4, 20.0, 600.0, 3.0
