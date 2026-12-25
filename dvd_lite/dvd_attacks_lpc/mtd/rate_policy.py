@@ -336,6 +336,18 @@ def _dists(net, o, ms):
             torch.distributions.Normal(mu, ls.exp()), v, vc)
 
 
+def _lp_z(dc, z, mode):
+    """log-probability of the rate / intensity action.  gaussian (registered): density of the pre-clip sample.
+    clipped: the clipped action policy gradient of Fujita & Maeda (ICML 2018, "Clipped Action Policy Gradient"):
+    an action at a bound has the probability mass of the Gaussian tail beyond it (log Phi), inside the density;
+    the same law, lower variance, and it gives the bounds (off, maximum rate, full intensity) a direct gradient."""
+    if mode == "gaussian":
+        return dc.log_prob(z)
+    lo = torch.special.log_ndtr((0.0 - dc.loc) / dc.scale)
+    hi = torch.special.log_ndtr((dc.loc - 1.0) / dc.scale)
+    return torch.where(z <= 0.0, lo, torch.where(z >= 1.0, hi, dc.log_prob(z)))
+
+
 def init_at(net, env, rho, stat_lv, margin=2.0):
     """diagnostic start (--ppo-init constant): the policy starts AT the constant baseline, whatever the observation.
     Mean head weights 0, bias = the baseline's z (rho / rho_max for the movers, u for continuous statics); a z at a
@@ -423,14 +435,19 @@ def gae_smdp(rew, val, done, tau, gamma=0.995, lam=0.95):
 
 
 def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, use_price=0.0,
-               gamma=0.995, lam_gae=0.95, clip=0.2, ent=0.01, init=None):
+               gamma=0.995, lam_gae=0.95, clip=0.2, ent=0.01, init=None, logprob="gaussian", init_std=None):
     """PPO-Lagrangian on SMDP decision epochs with the joint (levels x rates) policy.  Returns net, history and the
     shadow prices averaged over the last `avg_last` iterations (as multi_mtd_ppo.train)."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
     net = RateNet(env.obs_dim, K, len(env.cat), len(env.mov) + len(env.cont))
+    if init_std is not None:                     # initial exploration width of the rate / intensity head
+        with torch.no_grad():
+            net.log_std.fill_(float(np.log(init_std)))
     if init is not None:
         init_at(net, env, *init)
+    if logprob not in ("gaussian", "clipped"):
+        raise SystemExit(f"unknown rate log-prob {logprob}")
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     lam, hist, lam_hist = np.zeros(K), [], []
     for it in range(iters):
@@ -444,7 +461,9 @@ def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.
                     with torch.no_grad():
                         ds, dc, _, _ = _dists(net, torch.as_tensor(o), ms)
                         a_s, z = ds.sample(), dc.sample()
-                        lp = float(ds.log_prob(a_s).sum() + dc.log_prob(z).sum())
+                        if logprob == "clipped":
+                            z = z.clamp(0.0, 1.0)        # the action actually taken; its bounds carry mass
+                        lp = float(ds.log_prob(a_s).sum() + _lp_z(dc, z, logprob).sum())
                     O.append(o); AS.append(a_s.numpy()); Z.append(z.numpy()); MS.append(ms.numpy()); LP.append(lp)
                     R.append(0.0); C.append(np.zeros(K)); D.append(False); TAU.append(0)
                     act = _act(env, a_s.numpy(), z.numpy())
@@ -479,7 +498,7 @@ def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.
         for _ in range(4):
             for idx in torch.randperm(len(O)).split(512):
                 ds, dc, v, vc = _dists(net, O[idx], MS[idx])
-                lp = ds.log_prob(AS[idx]).sum(-1) + dc.log_prob(Z[idx]).sum(-1)
+                lp = ds.log_prob(AS[idx]).sum(-1) + _lp_z(dc, Z[idx], logprob).sum(-1)
                 ratio = torch.exp(lp - LP[idx])
                 l_pi = -torch.min(ratio * adv[idx], ratio.clamp(1 - clip, 1 + clip) * adv[idx]).mean()
                 l_v = ((v - ret_r[idx]) ** 2).mean() + ((vc - ret_c[idx]) ** 2).mean()

@@ -1463,6 +1463,11 @@ def main():
     ap.add_argument("--attack-surface", default="",
                     help="attack-surface / recon profile (tifs/attack_surface.py): outsider_active, member_passive, "
                          "or a JSON file; empty or 'registered' = the registered attacker. Needs --timing-model")
+    ap.add_argument("--rate-logprob", default="gaussian", choices=["gaussian", "clipped"],
+                    help="log-prob of the rate / intensity action: gaussian (registered, pre-clip density) or clipped "
+                         "(Fujita & Maeda, ICML 2018: bound actions carry the Gaussian tail mass)")
+    ap.add_argument("--rate-init-std", type=float, default=None,
+                    help="initial std of the rate / intensity head (registered: exp(-1) = 0.37)")
     ap.add_argument("--ppo-init", default="none", choices=["none", "constant"],
                     help="diagnostic: start the rate policy AT the tuned constant baseline (mean head = its rates and "
                          "intensities, bounds pushed 2 sd past 0/1); reports the start point's own evaluation")
@@ -1816,9 +1821,11 @@ def main():
     if x.gamma is None:
         x.gamma = 1.0 if rate else 0.995
     h_src["gamma"] = x.gamma
+    h_src["rate_training"] = {"logprob": x.rate_logprob, "init_std": x.rate_init_std, "init": x.ppo_init}
     trainer = ((lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
                                                      use_price=kw["use_price"], gamma=x.gamma,
-                                                     init=kw.get("init"))) if rate else
+                                                     init=kw.get("init"), logprob=x.rate_logprob,
+                                                     init_std=x.rate_init_std)) if rate else
                (lambda env_, B_, **kw: train(env_, B_, gamma=x.gamma, **kw)))
     policy_of = rp.rate_policy if rate else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
