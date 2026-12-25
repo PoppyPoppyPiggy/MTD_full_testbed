@@ -127,3 +127,13 @@ def test_profile_capability_selects_the_effect_rows():
     assert asf.capability(asf.load("outsider_active")) == "fullscan"
     assert asf.capability(asf.load("outsider_wiki_range")) == "topports"
     assert asf.capability(asf.load("member_passive")) == "passive"
+
+
+def test_member_active_reads_its_own_wifi_timing():
+    p = asf.load("member_active")
+    assert p["standing"] == "member" and asf.capability(p) == "fullscan"
+    tm = {"p_learn": {"fullscan": {"mav_port_hop": {"p": 0.9}}, "fullscan_wifi": {"mav_port_hop": {"p": 0.4}}}}
+    assert asf.p_learn(p, tm)["mav_port_hop"] == 0.4
+    assert asf.p_learn(asf.load("outsider_active"), tm)["mav_port_hop"] == 0.9
+    with pytest.raises(SystemExit):                          # no Wi-Fi measurement yet: refuse, never fall back
+        asf.p_learn(p, {"p_learn": {"fullscan": {"mav_port_hop": {"p": 0.9}}}})

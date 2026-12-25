@@ -143,6 +143,10 @@ MECH_ROWS = {}
 # effect rows can carry the attacker's recon capability ("capability": "topports" | "fullscan" | ...); rows of
 # another capability are dropped, untagged rows are kept (shared).  Set by --effect-capability.
 EFFECT_CAPABILITY = None
+# effect rows can carry the attacker's standing on the link ("standing": "outsider" | "member"): an allow-listed
+# member is not stopped by the source ACL, so rows measured against one standing must not be used for the other.
+# Same rule as capability: rows of another standing are dropped, untagged rows are kept.  Set by --effect-standing.
+EFFECT_STANDING = None
 
 
 def _map_mech(name):
@@ -164,6 +168,9 @@ def _effect_df(path):
             continue
         cap = r.get("capability")
         if EFFECT_CAPABILITY is not None and cap is not None and cap != EFFECT_CAPABILITY:
+            continue
+        st = r.get("standing")
+        if EFFECT_STANDING is not None and st is not None and st != EFFECT_STANDING:
             continue
         r = {**r, "mech": mech}
         u = effect_row_use(r)
@@ -1233,6 +1240,9 @@ def main():
     ap.add_argument("--effect-capability", default="",
                     help="use only effect rows whose 'capability' tag is this (e.g. fullscan) plus untagged rows; "
                          "rows measured with another recon capability (e.g. topports) are not pooled in")
+    ap.add_argument("--effect-standing", default="", choices=["", "outsider", "member"],
+                    help="use only effect rows whose 'standing' tag is this plus untagged rows (an allow-listed "
+                         "member is not stopped by the source ACL; rows of the two standings are not pooled)")
     ap.add_argument("--mech-rows", default="",
                     help="slot=variant,...: use the effect and resource rows of a measured variant for a mechanism "
                          "slot, e.g. ip_shuffle=ip_shuffle_move (docs/MTD_MECHANISM_REDESIGN.md)")
@@ -1376,6 +1386,17 @@ def main():
         raise SystemExit(f"--effect-capability {EFFECT_CAPABILITY} but the attacker's recon capability is {cap_eff}"
                          f" ({'--attack-surface ' + x.attack_surface if x.attack_surface else '--recon-capability'}): "
                          "the timing race and the effect rows would assume different attackers")
+    global EFFECT_STANDING
+    EFFECT_STANDING = x.effect_standing or None
+    stands = {r.get("standing") for r in json.loads(Path(x.effect).read_text())["rows"]} - {None}
+    if len(stands) > 1 and EFFECT_STANDING is None:
+        raise SystemExit(f"effect file has rows of several attacker standings {sorted(stands)}: choose one with "
+                         f"--effect-standing (they must not be pooled)")
+    if EFFECT_STANDING and x.attack_surface and x.attack_surface != "registered":
+        st_prof = _asf.load(x.attack_surface)["standing"]
+        if st_prof != EFFECT_STANDING:
+            raise SystemExit(f"--effect-standing {EFFECT_STANDING} but --attack-surface {x.attack_surface} is a "
+                             f"{st_prof}: the effect rows and the attacker would differ")
     S, base = load_effect(x.effect)
     if x.scenarios:
         missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
@@ -1449,7 +1470,10 @@ def main():
                                  "overlap_s": x.hop_overlap, "move_model": x.move_model}
     if surf is not None:
         from tifs import attack_surface as asf
-        full_x = tm["recon_extra_fullscan_s"]["samples"]
+        rk = asf.timing_key(surf, "recon_extra")
+        if surf["recon"] == "active" and rk not in tm:
+            raise SystemExit(f"timing model has no {rk} (needed by --attack-surface {x.attack_surface})")
+        full_x = tm[rk]["samples"] if rk in tm else []
         n_ports = lambda r: r[1] - r[0]                         # noqa: E731
         # recon time of an active scan grows with the ports it covers: the measured full-scan extra (65535 ports,
         # over the recorded top-251 recon) scaled by the share of ports scanned (assumption, stated in the report)
@@ -1519,6 +1543,7 @@ def main():
     h_src["mech_rows"] = MECH_ROWS or None
     h_src["ip_shuffle_design"] = x.ip_shuffle_design
     h_src["effect_capability"] = x.effect_capability or None
+    h_src["effect_standing"] = x.effect_standing or None
     if x.unmeasured_levels is None:
         x.unmeasured_levels = "mask" if (x.action_space == "rate" and x.static_intensity == "continuous") else "fallback"
     if x.unmeasured_levels == "mask":

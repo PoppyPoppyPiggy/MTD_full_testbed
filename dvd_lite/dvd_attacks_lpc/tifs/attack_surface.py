@@ -99,6 +99,34 @@ PROFILES: Dict[str, Dict] = {
     },
 }
 
+# PSK holder on the Wi-Fi link (after the DVD Wifi Analysis & Cracking step) that scans the companion computer
+# actively over Wi-Fi, as outsider_active does on the wire, and does not sniff.  Allow-listed as a Wi-Fi station, so
+# the source ACL (src_quarantine) and the mechanisms that exempt allow-listed sources do not stop it; effect rows
+# for it are those tagged "standing": "member" (--effect-standing member).  Its scan runs over the Wi-Fi link, so
+# its timing comes from the timing file's Wi-Fi fields (TIMING_KEYS below), not from the wired scan.
+PROFILES["member_active"] = copy.deepcopy(PROFILES["outsider_active"])
+PROFILES["member_active"].update({"standing": "member", "timing_keys": {
+    "recon_extra": "recon_extra_fullscan_wifi_s", "p_learn": "fullscan_wifi"}})
+PROFILES["member_active"]["source"].update({
+    "recon": f"literature: {WIKI}, Wifi Analysis & Cracking (PSK) then Drone Discovery / Protocol Fingerprinting "
+             "from the joined Wi-Fi link",
+    "scan_ports": "assumption: the same full 1-65535 scan as the measured wired attacker, run over Wi-Fi",
+    "rescan_ports": "assumption: as outsider_active (every re-scan is a full re-scan)",
+    "cti_during_recon": "assumption: the active scan crosses the companion computer's Wi-Fi interface the CTI "
+                        "sensor reads (to be checked per window, gate G2)",
+    "standing": "testbed: allow-listed Wi-Fi station (src_quarantine and ip_shuffle's allow-list exempt it)",
+    "timing_keys": "measured on the PC: the member's Wi-Fi full scan (recon_extra_fullscan_wifi_s samples, "
+                   "p_learn.fullscan_wifi per mover); the run refuses if they are missing",
+})
+
+# timing-file fields a profile reads; a profile may name its own (member_active: the Wi-Fi scan)
+TIMING_KEYS = {"recon_extra": "recon_extra_fullscan_s", "p_learn": "fullscan"}
+
+
+def timing_key(prof: Dict, what: str) -> str:
+    return (prof.get("timing_keys") or {}).get(what, TIMING_KEYS[what])
+
+
 PROFILES["outsider_wiki_range"] = copy.deepcopy(PROFILES["outsider_active"])
 PROFILES["outsider_wiki_range"]["scan_ports"] = [1, 16001]
 PROFILES["outsider_wiki_range"]["source"].update({
@@ -133,7 +161,10 @@ def p_learn(prof: Dict, tm: Dict, ports_key: str = "scan_ports") -> Dict[str, fl
     active: port hops = share of the hop range the scan covers x the measured full-scan P(learn) (11/12 in the timing
     race); ip_shuffle (address) = measured full-scan value (the host sweep covers the /24 whatever the port range).
     passive: 1 (the endpoint is in the observed traffic; staleness is then the observe-delay race)."""
-    full = {m: v["p"] for m, v in tm["p_learn"]["fullscan"].items()}
+    key = timing_key(prof, "p_learn")
+    if key not in tm.get("p_learn", {}):
+        raise SystemExit(f"timing model has no p_learn.{key} (needed by this attack-surface profile)")
+    full = {m: v["p"] for m, v in tm["p_learn"][key].items()}
     if prof["recon"] == "passive":
         return {m: 1.0 for m in full}
     f = port_overlap(prof[ports_key])

@@ -124,3 +124,30 @@ If `ip_shuffle_block` matches src_quarantine on those techniques (same achieved 
 | C-loo, C-one | E1 + `--exclude m` / `--only m`, `--seeds 0` (baselines only) | — |
 
 Each (run, budget, seed) is its own `--seed-list s` process. The merge then uses `--from-seed-dirs`. The primary decision is E1 at budget 0.5, under the §3 rule.
+
+## 9. Threat-model change after the pilot (2026-12-25, registered before any result of it)
+
+**Why (pilot, topports, exploratory):** at budget 0.5 the constant baseline and the closed form both put src_quarantine at 1.0 and every mover at 0, giving R = 1.0 and breach 0. Against an outsider that is not on the allow-list, a source ACL with zero legitimate cost (M4) defeats the whole threat model. This is the same structural shortcut §1 removed from ip_shuffle. It is not MTD, so a policy comparison under it carries no information. This change is made **after** the pilot and is labelled as such.
+
+**Attacker types**
+- `outsider_active` (unchanged): wired or joined segment, active full scan, not allow-listed.
+- `member_active` (new, `tifs/attack_surface.py`): a PSK holder after the DVD Wifi Analysis & Cracking step, scanning actively over Wi-Fi. It is allow-listed, so the ACL and the allow-list exemptions don't stop it. Its timing comes from the timing file fields `recon_extra_fullscan_wifi_s.samples` (extra time of the Wi-Fi full scan over the recorded recon, s) and `p_learn.fullscan_wifi.<mover>.p`. The run refuses if either field is missing.
+- Spoofing an allow-listed source is left out: TCP needs the replies, so it needs an on-path position the DVD scenarios don't have.
+
+**Effect rows:** tagged `"standing": "outsider" | "member"`. `--effect-standing` keeps one standing plus untagged rows. Mixed tags without a choice are refused, and so is a standing that differs from the profile's.
+
+**Arms:** the ACL is forced on in every arm (`--force-on src_quarantine@1.0`). The comparison is intensity control on top of it.
+
+**Gates before the mixed population (d) is coded**
+- G1: the movers stop an active-scanning Wi-Fi member (smoke test, n=2 per mover, at 1.0).
+- G2: CTI tells an outsider window from a member window offline, per window.
+If either gate fails, (d) cannot show a difference and is not run.
+
+**(d), if both gates pass**
+- A per-episode CRN draw of the type, hidden from the policy.
+- Mix ratio (assumption): 0.5 for the main run, 0.25 and 0.75 for sensitivity. Results are reported per type.
+
+**Predictions (registered now)**
+- P1, outsider alone with the ACL forced: every arm ties at R ≈ 1 (the ACL stops it). Reported, not a test.
+- P2, member alone: only the movers and the Wi-Fi mechanisms act. PPO beats the fine constant rate only if CTI's stage signal varies during the member's attack. Given §22 (CTI nearly constant during the attacks the movers stop), the expected result is a tie, |ΔR| < 0.01.
+- P3, mix: a gain over the constant rate is possible only if CTI separates the types (G2). Mover cost then goes to member episodes. Expected ΔR ≤ +0.02, and a tie is not excluded. The decision rule is that of §20.

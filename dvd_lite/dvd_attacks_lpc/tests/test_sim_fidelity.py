@@ -405,3 +405,18 @@ def test_effect_rows_of_another_capability_are_not_pooled(tmp_path):
         assert mm.load_effect(str(f))[0][("mav_port_hop", 1.0, "mode_inject")] == 0.0
     finally:
         mm.EFFECT_CAPABILITY = None
+
+
+def test_effect_rows_of_another_standing_are_not_pooled(tmp_path):
+    # the source ACL stops an outsider but exempts an allow-listed member: the two must never be pooled
+    rows = ([{"mech": "none", "tech": "mode_inject", "achieved": True}] * 2
+            + [{"mech": "src_quarantine@1.0", "tech": "mode_inject", "achieved": False, "standing": "outsider"}] * 2
+            + [{"mech": "src_quarantine@1.0", "tech": "mode_inject", "achieved": True, "standing": "member"}] * 2)
+    f = tmp_path / "eff.json"
+    f.write_text(json.dumps({"rows": rows}))
+    for st, want in (("outsider", 1.0), ("member", 0.0)):
+        mm.EFFECT_STANDING = st
+        try:
+            assert mm.load_effect(str(f))[0][("src_quarantine", 1.0, "mode_inject")] == want
+        finally:
+            mm.EFFECT_STANDING = None
