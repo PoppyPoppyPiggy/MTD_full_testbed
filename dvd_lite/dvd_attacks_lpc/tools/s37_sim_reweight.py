@@ -11,6 +11,7 @@ usage: s37_sim_reweight.py CODE_DIR PATCH_JSON MERGED_DIR BLOCKS_JSON OUT_JSON -
 """
 import collections
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -60,7 +61,8 @@ def probe(env, B, **kw):
                                             for s, v in sorted(agg.items())},
                             "by_type_all_runs": ev["by_type"]}
     bl = json.loads(blocks.read_text())
-    done = {int(p.name[6:]) for p in blocks.parent.glob("done_b*")}
+    # S37_ALL_BLOCKS=1: weight by every registered block (the prediction registered before results)
+    done = set() if os.environ.get("S37_ALL_BLOCKS") else {int(p.name[6:]) for p in blocks.parent.glob("done_b*")}
     mb = [b["scenario"] for b in bl if b["type"] == "member" and (not done or b["block"] in done)]
     freq = collections.Counter(mb)
     res["block_scenarios_member"] = dict(freq)
