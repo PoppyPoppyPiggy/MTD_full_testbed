@@ -1166,6 +1166,22 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - 옛 allowdev link_flood 2/2(맥락 없음, §17 정정 전 하네스)는 쓰지 않는다.
 - 위 수정 뒤 1회 반복 점검을 통과했다(6ffc2e80). 입력은 runs/s31/main/{pred_s31.csv, inputs}다.
 
+### §27 진단 1 (2026-12-25 14:5x KST, 등록된 PPO 팔이 아님): PPO 학습 진단
+- **이유**: E1 b0.5에서 PPO는 R 0.874, constant_rate(src_quarantine@1.0만 사용)는 1.000이었다.
+  - u=1은 표현할 수 있다. 하지만 정책 분포가 μ=0.5, σ≈0.37에서 시작한다.
+  - μ=1이어도 표본의 약 절반이 1 아래로 잘린다. 그러면 실현 강도가 약 0.85가 되어 공격이 샐 수 있다.
+- **방법**: PR 4 990ca9f5(별도 worktree wt_diag)를 쓴다. 입력, 명령, 순서는 main2 E1 b0.5와 같다.
+  - seed 0–2에 `--ppo-init constant --ppo-init-report main2/E1_b0.5/merged`를 붙인다(시작점 = 조정된 constant 기준선).
+- **보고**: 다음 세 가지를 보고한다.
+  - ev.init_greedy R: 시작점이다. 약 1.0, 곧 constant와 같아야 한다.
+  - 학습 후 R
+  - ev.z_stats: 차원마다 μ, share_ge_1, σ
+- **판정**:
+  - 학습 후 R이 1.0 근처에 머물면 이전의 패배는 탐색이나 시작점 탓이다.
+  - 1.0에서 떨어지면 학습 자체가 정책을 더 나은 점에서 끌어낸다. 이 경우 목적 함수나 Lagrangian 단계가 의심 대상이고, 혼합 결과를 읽기 전에 고쳐야 한다.
+- 이 진단의 결과로 등록된 E1 판정을 바꾸지 않는다.
+- §31 혼합 보고에도 z_stats를 붙인다. 저장된 정책을 990ca9f5로 다시 병합한다. 평가는 결정적이다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
