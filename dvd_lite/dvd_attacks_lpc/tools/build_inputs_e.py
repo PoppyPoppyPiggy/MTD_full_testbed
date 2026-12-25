@@ -186,6 +186,7 @@ def main():
     ap.add_argument("--s30", action="store_true",
                     help="EVAL_CRITERIA 30/31 inputs: every row tagged standing outsider|member, member rows, member "
                          "timing keys (E-E main's frozen inputs are not touched: write to another OUTDIR)")
+    ap.add_argument("--pred-recon", default="", help="PRED.recon.json of build_pred_s30: tm.recon of member runs")
     x = ap.parse_args()
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -305,6 +306,13 @@ def main():
     fullscan_timing(tm, eff)
     if x.s30:
         member_timing(tm, eff)
+    if x.pred_recon:
+        # §31: tm.recon (recon window per run) for the member traces of the §30/§30b PRED (build_pred_s30 writes
+        # PRED.recon.json from each run's meta, the same rule as fit_timing.recon_table)
+        pr = json.loads(Path(x.pred_recon).read_text())
+        new = {k: v for k, v in pr.items() if k not in tm["recon"]}
+        tm["recon"] = {**tm["recon"], **new}
+        tm["recon_member_runs"] = len(new)
     (out / "timing_e.json").write_text(json.dumps(tm, indent=1, default=str))
     print(json.dumps({"effect": src, "resources": rs, "timing_relearn": bool(tm.get("relearn_s"))}))
 

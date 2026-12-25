@@ -109,24 +109,80 @@ def mb_dirs(roots):
                 yield d, f"{Path(root).name}_{cid}", "member_active", Path(root).name
 
 
+def chain_dirs(root):
+    """§30b: in-flight Wi-Fi member attack chains, no MTD (closed_loop --attacker-fingerprint --policy none)"""
+    for m in sorted(Path(root).glob("*/meta.json")):
+        try:
+            j = json.loads(m.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if (j.get("attacker_fingerprint") and j.get("standing") == "member" and j.get("policy") == "none"
+                and j.get("valid_run")):
+            yield m.parent, j["run_id"], "member_active", "s30b_chain"
+
+
+def recon_of(d):
+    """[recon start, recon end] in capture time, as fit_timing.recon_table (tm.recon of the trainer)"""
+    m = json.loads((Path(d) / "meta.json").read_text())
+    st = m.get("steps") or []
+    if st and st[0].get("technique") == "recon_scan" and "t_end" in st[0]:
+        t0 = m["t_capture_start"]
+        return [round(st[0]["t_start"] - t0, 2), round(st[0]["t_end"] - t0, 2)]
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
+    ap.add_argument("--members", default="chains", choices=["chains", "interim"],
+                    help="chains = §30b attack-chain runs (registered §31 run); interim = single-technique member "
+                         "cells + §16 recon variants (pipeline check only, trace_source interim_single_technique)")
+    ap.add_argument("--chains", default="/home/user/tifs/data/mtd_closed_loop")
+    ap.add_argument("--cache", default="/home/user/tifs/results/s30_pred/cache")
     ap.add_argument("--mb", nargs="*", default=["/home/user/tifs/results/s30_mb", "/home/user/tifs/results/s30_g1"])
     x = ap.parse_args()
     base = pd.read_csv(BASE)
     base["standing"], base["attacker_type"] = "outsider", "outsider_active"
     base["trace_source"], base["cti_pred"] = "flow40_eval_v2_oof", "oof_pooled_recipe"
     cti = LiveCTIHier(str(MODEL))
-    parts, skipped, n = [base], [], {}
+    parts, skipped, n, recon = [base], [], {}, {}
     with tempfile.TemporaryDirectory(dir="/home/user/tifs/results") as tmp:
-        for d, rid, typ, src in list(rv_dirs(tmp)) + list(mb_dirs(x.mb)):
+        if x.members == "chains":
+            src_runs = list(chain_dirs(x.chains))
+        else:
+            src_runs = [(d, rid, typ, "interim_single_technique:" + s) for d, rid, typ, s in
+                        list(rv_dirs(tmp)) + list(mb_dirs(x.mb)) if typ != "member_passive"]   # not a mix type
+        cache = Path(x.cache)
+        cache.mkdir(parents=True, exist_ok=True)
+        for d, rid, typ, src in src_runs:
             try:
-                parts.append(predict_run(cti, d, rid, typ, src))
+                cf = cache / f"{rid}.csv"           # per-run prediction cache (deployed model fixed, run data fixed)
+                if cf.exists():
+                    p = pd.read_csv(cf)
+                    p["trace_source"] = src
+                else:
+                    p = predict_run(cti, d, rid, typ, src)
+                    p.to_csv(cf, index=False)
+                parts.append(p)
                 n[typ] = n.get(typ, 0) + 1
+                rc = recon_of(d)
+                if rc:
+                    recon[rid] = rc
             except Exception as e:  # noqa: BLE001
                 skipped.append({"run": rid, "error": repr(e)})
     out = pd.concat(parts, ignore_index=True)
+    # checks asked for the mix (PR 4 6ffc2e80): unique run ids across types, same probability columns
+    tp = out.groupby("run_id")["attacker_type"].nunique()
+    if (tp > 1).any():
+        raise SystemExit(f"run ids shared across types: {list(tp[tp > 1].index)[:5]}")
+    prob = lambda cols: {c for c in cols if c.startswith(("pt_", "ps_", "pn_"))}  # noqa: E731
+    extra_cols = prob(out.columns) - prob(base.columns)
+    if extra_cols:
+        raise SystemExit(f"member probability columns not in the outsider traces: {sorted(extra_cols)}")
+    sc_run = out.groupby("run_id").agg(t=("attacker_type", "first"), s=("scenario", lambda s: next(
+        (v for v in s if v != "none"), "none")), c=("context", "first"))
+    per_sc = sc_run.groupby(["s", "t"]).size()
+    few = {f"{s}|{t}": int(k) for (s, t), k in per_sc.items() if k < 2}
     cols = LEAD + [c for c in base.columns if c not in LEAD] + [c for c in out.columns if c not in base.columns]
     out = out[cols]
     for c in out.columns:
@@ -134,7 +190,12 @@ def main():
             out[c] = out[c].fillna(0.0)
     Path(x.out).parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(x.out, index=False)
+    Path(x.out).with_suffix(".recon.json").write_text(json.dumps(recon, indent=1))
     info = {"rows": len(out), "runs_by_type": {"outsider_active": int(base.run_id.nunique()), **n}, "skipped": skipped,
+            "members": x.members, "member_recon_entries": len(recon),
+            "runs_per_scenario_type": {f"{s}|{t}": int(k) for (s, t), k in per_sc.items()},
+            "scenario_type_below_2": few,
+            "member_context": sc_run[sc_run.t != "outsider_active"].c.value_counts().to_dict(),
             "model": str(MODEL), "base": str(BASE)}
     Path(x.out).with_suffix(".json").write_text(json.dumps(provenance(args=vars(x)) | info, indent=1, default=str))
     print(json.dumps(info))

@@ -1114,6 +1114,46 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 멤버 trace는 단일 기법 칸(탐색 + 기법 1개, 비행)이다. Wi-Fi 공격 사슬 trace는 지상 r92 none 팔 4개뿐이다. 그래서 멤버 에피소드의 침해는 단일 기법 단위다.
 - 멤버 행은 n=3(+G1 n=2)이다.
 
+### §27 편차 4 (2026-12-25 14:0x KST): E3(member_passive) 실행 불가
+- main2에서 E3의 b0.5와 b0.25, 20개 작업이 모두 거부되었다. 메시지: "--effect-capability fullscan but the attacker's recon capability is passive".
+- 원인: E3를 "E1 + `--attack-surface member_passive`"로 등록하면서 E1의 fullscan 효과 행을 그대로 물려받았다. passive 정찰 공격자에 맞는 효과 행(capability passive)은 측정된 적이 없다.
+- 그 행을 가정으로 채우지 않는다. G2에서 passive 멤버는 CTI로 구분되지 않았다(AUC 0.5, n=3). 그래서 CTI 연계 정책의 비교 대상이 되기 어렵다.
+- E3는 빼고 결과를 보고하지 않는다.
+- 한계는 §20의 member_passive 결과로 보고한다: 모든 정책에서 침해 0.941.
+
+### §31 추가 1 (2026-12-25 14:0x KST, 학습 전)
+- **코드**: PR 4 6ffc2e80(유형별 기법 점검 수정)이다.
+- **PRED**: 외부자는 pooled 학습법의 5-fold OOF이고, 멤버는 배치된 cti_live_pooled의 §30b 사슬 예측(held-out)이다.
+  - 두 예측 모두 표본 밖이다.
+  - 두 유형의 CTI가 서로 다른 예측기(OOF 앙상블과 배치 모델)에서 나온다. 그래서 예측기 차이 자체가 유형 정보를 담을 수 있다.
+  - 이를 재기 위해 외부자 실행 몇 개를 배치 모델(표본 내)로도 예측한다. 같은 window에서 pt_/ps_/pn_ 차이, argmax 일치, 경보 규칙 일치를 비교한다(tools/compare_pred_s31.py, results/s30_pred/compare_oof_vs_deployed.json).
+  - 차이가 크면 한계로 적는다.
+  - **비교 결과** (학습 전, 외부자 12개 실행, 1828 window):
+
+    | 열 | 평균 \|차이\| | argmax 일치 |
+    |---|---|---|
+    | pt_ (기법) | 0.0015 | 0.993 |
+    | ps_ (시나리오) | 0.0051 | 0.61 |
+    | pn_ (다음 기법) | 0.018 | 0.72 |
+
+    - 경보 규칙 일치는 0.995이다. 경보율은 OOF 0.433, 배치 모델 0.434다.
+  - **해석**: 정책이 쓰는 기법 확률과 경보는 두 예측기에서 거의 같다.
+    - 시나리오와 다음 기법의 argmax는 30–40 %의 window에서 다르다. 확률 차이는 작은데 분포가 평평해서 그렇다.
+    - 그래서 ps_/pn_ 관측이 예측기 차이를 통해 약한 유형 정보를 줄 수 있다. 이를 한계로 적는다.
+    - 확인 방법: by_type 결과와 noCTI 팔의 차이를 함께 본다.
+- **멤버 trace 조건**: 다음을 build_pred_s30에서 점검한다.
+  - 열은 외부자와 같다(pt_/ps_/pn_ 64개).
+  - run_id는 유형 사이에 겹치지 않는다.
+  - SC 이름은 외부자와 같다.
+  - (scenario, type)마다 실행이 2개 이상이다.
+  - context는 측정값 그대로다(§30b는 모두 비행).
+  - recon_scan 단계가 있는 실행은 모두 tm.recon에 있다(meta 기준, fit_timing.recon_table과 같은 규칙).
+- **점검 실행**: 단일 기법 멤버 칸으로 한 점검은 "no held-out run of type member_active"로 거부되었다.
+  - 단일 칸 trace는 경로마다 실행이 3개 미만이라 split_runs가 held-out을 두지 않는다.
+  - 이 설정에서는 trace 구조만으로 유형을 알 수 있다. 그래서 점검에만 쓰고 결과로 보고하지 않는다.
+  - 등록된 실행은 §30b 사슬로 한다.
+- **§30b 무효 1회**: SC1 r1은 valid_run False여서 넣지 않는다(n=2). 스택이 비면 다시 잰다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
