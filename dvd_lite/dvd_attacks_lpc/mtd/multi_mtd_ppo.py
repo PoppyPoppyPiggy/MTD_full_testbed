@@ -1176,6 +1176,9 @@ def main():
     # parallel seeds (2026-12-23, EVAL_CRITERIA §20): train only some seeds in this process and save each one's
     # network and evaluation; a later run with --from-seed-dirs loads them in place of training and does the seed
     # selection and the comparisons unchanged.  Seeds are independent (env.rng.seed(s) before each training).
+    ap.add_argument("--skip-baselines", action="store_true",
+                    help="with --seed-list: train and save the seeds only; the baselines are computed once in the "
+                         "--from-seed-dirs merge (identical results, tests/test_seed_parallel.py)")
     ap.add_argument("--seed-list", default="", help="train only these seeds (comma list); saves seed_f{b}_s{s}.pt")
     ap.add_argument("--from-seed-dirs", default="",
                     help="comma list of output dirs of --seed-list runs: load seed s from the dir that has it")
@@ -1330,6 +1333,8 @@ def main():
         if surf is not None:
             asf.validate(surf, x)
             x.attacker_standing = surf["standing"]
+    if x.skip_baselines and (not x.seed_list or x.warm_start == "static"):
+        raise SystemExit("--skip-baselines is for --seed-list training processes without --warm-start static")
     if x.stop_rule == "until_end" and (x.timing_model or x.train_profile == "A2" or x.attacker_levels):
         raise SystemExit("--stop-rule until_end ignores the timing model and the A2 retries: use first_contact "
                          "with --timing-model / --train-profile A2 / --attacker-levels")
@@ -1672,34 +1677,39 @@ def main():
     for frac in [float(v) for v in x.budgets.split(",")]:
         B = np.full(len(RESOURCES), frac)
         env.budgets = B                       # used only by the on_mass_proj decoding of the PPO policy
-        lv_s, _ = best_static(env, B)
-        best = {"levels": dict(zip(MECHS, np.array(LEVELS)[lv_s].tolist()))}
-        best["static"] = evaluate(env, static_policy(lv_s), budgets=B)
-        best["threshold"] = evaluate(env, threshold_policy(lv_s, pt_b), budgets=B)
-        rep["baselines"][f"best_feasible_static_f{frac}"] = best
-        lv_t, _ = best_static(env, B, make=lambda lv: threshold_policy(lv, pt_b))
-        rep["baselines"][f"best_feasible_threshold_f{frac}"] = {
-            "levels": dict(zip(MECHS, np.array(LEVELS)[lv_t].tolist())),
-            "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
-        rep["baselines"][f"urs_f{frac}"] = {"epoch_s": x.urs_epoch,
-                                            "urs": evaluate(env, urs_policy(x.urs_epoch), budgets=B)}
-        if rate:
-            # best constant rates (FlipIt-style, no CTI) and the closed-form myopic CTI rate policy, static mechanisms
-            # at the best static vector; both chosen on the training runs
-            fine = x.const_rate_search == "fine"
-            rho_c, _, lv_c = rp.best_constant_rate(env, B, lv_s, fine=fine, tune_static=fine)
-            rep["baselines"][f"constant_rate_f{frac}"] = {
-                "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)), "search": x.const_rate_search,
-                "static_levels": {MECHS[i]: (float(lv_c[i]) if env.cont else LEVELS[int(lv_c[i])]) for i in env.stat},
-                "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
-            # continuous static intensity: the myopic rule's static part is the constant baseline's tuned intensities
-            # (the closed form covers the moving mechanisms only); levels mode keeps the registered best static
-            st_my = lv_c if env.cont else lv_s
-            mu_my, _ = rp.best_myopic(env, B, st_my, fine=fine)
-            rep["baselines"][f"myopic_rate_f{frac}"] = {
-                "mu": mu_my, "search": x.const_rate_search, "mu_trace": getattr(env, "_myopic_trace", None),
-                "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, st_my), budgets=B)
-                                             if mu_my is not None else None)}
+        skip = bool(x.seed_list and x.skip_baselines)
+        # training-only process (--skip-baselines): the baselines do not depend on the seed (training reseeds
+        # env.rng and torch; evaluations use their own generators), so the --from-seed-dirs merge computes them
+        lv_s = None
+        if not skip:
+            lv_s, _ = best_static(env, B)
+            best = {"levels": dict(zip(MECHS, np.array(LEVELS)[lv_s].tolist()))}
+            best["static"] = evaluate(env, static_policy(lv_s), budgets=B)
+            best["threshold"] = evaluate(env, threshold_policy(lv_s, pt_b), budgets=B)
+            rep["baselines"][f"best_feasible_static_f{frac}"] = best
+            lv_t, _ = best_static(env, B, make=lambda lv: threshold_policy(lv, pt_b))
+            rep["baselines"][f"best_feasible_threshold_f{frac}"] = {
+                "levels": dict(zip(MECHS, np.array(LEVELS)[lv_t].tolist())),
+                "threshold": evaluate(env, threshold_policy(lv_t, pt_b), budgets=B)}
+            rep["baselines"][f"urs_f{frac}"] = {"epoch_s": x.urs_epoch,
+                                                "urs": evaluate(env, urs_policy(x.urs_epoch), budgets=B)}
+            if rate:
+                # best constant rates (FlipIt-style, no CTI) and the closed-form myopic CTI rate policy, static mechanisms
+                # at the best static vector; both chosen on the training runs
+                fine = x.const_rate_search == "fine"
+                rho_c, _, lv_c = rp.best_constant_rate(env, B, lv_s, fine=fine, tune_static=fine)
+                rep["baselines"][f"constant_rate_f{frac}"] = {
+                    "rho": dict(zip([MECHS[i] for i in env.mov], rho_c)), "search": x.const_rate_search,
+                    "static_levels": {MECHS[i]: (float(lv_c[i]) if env.cont else LEVELS[int(lv_c[i])]) for i in env.stat},
+                    "constant_rate": evaluate(env, rp.constant_rate_policy(rho_c, lv_c), budgets=B)}
+                # continuous static intensity: the myopic rule's static part is the constant baseline's tuned intensities
+                # (the closed form covers the moving mechanisms only); levels mode keeps the registered best static
+                st_my = lv_c if env.cont else lv_s
+                mu_my, _ = rp.best_myopic(env, B, st_my, fine=fine)
+                rep["baselines"][f"myopic_rate_f{frac}"] = {
+                    "mu": mu_my, "search": x.const_rate_search, "mu_trace": getattr(env, "_myopic_trace", None),
+                    "myopic_rate": (evaluate(env, rp.myopic_rate_policy(mu_my, st_my), budgets=B)
+                                                 if mu_my is not None else None)}
         res, nets = [], []
         seed_list = [int(v) for v in x.seed_list.split(",")] if x.seed_list else range(x.seeds)
         seed_dirs = [Path(v) for v in x.from_seed_dirs.split(",") if v]
