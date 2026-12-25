@@ -928,6 +928,14 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - C-loo / C-one: 6개 메커니즘마다 `--exclude m` / `--only m`, `--seeds 0`(기준선만).
 - 순서: E1, E1-noCTI 먼저, 그다음 나머지.
 
+**실행 변경 (2026-12-25 11:4x KST, 본 학습 전).**
+- 학습 코드 = PR 4 head **fd5713f8**(5ccd4897 → 0d9da507 `--skip-baselines` → fd5713f8 공격면 프로필의 능력). ~/tifs/wt_rate를 fast-forward했다(push 없음).
+- 본 학습 명령의 공격자 능력: `--attack-surface outsider_active --effect-capability fullscan`, `--recon-capability`는 주지 않는다. 공격면이 있으면 능력은 프로필에서 나온다(outsider_active는 1–65535를 스캔하므로 fullscan). 5ccd4897에서는 이 조합이 거부됐다(attack_surface.validate와 효과 능력 검사가 서로 막음).
+- 시간: p_learn.fullscan은 §25d의 saw_current, 추가 탐색 시간은 §25d recon_extra_fullscan_s × scale(scan_ports)(outsider_active에서 1), ip_shuffle 재시도 간격은 §23 M3 relearn_s.
+- `--skip-baselines`: seed 프로세스는 기준선을 건너뛰고, `--from-seed-dirs` 병합이 (run, budget)마다 한 번 계산한다. 결과는 같다(PR 4 tests/test_seed_parallel.py가 baselines·ppo 블록 동일을 확인). 병합은 이 동일성 검사가 이 PC에서 통과한 뒤에만 돈다.
+- 순서(조정자 지시): E1 b0.5 → E1-noCTI b0.5 → E1 b0.25 → E2 → E3 → E4 → C-loo / C-one. E-F 스모크는 E1 b0.5 병합이 정책을 고르면 바로 시작한다(b0.25를 기다리지 않는다).
+- 파일럿(topports, seed 3개)은 5ccd4897로 돌았고 탐색용이다. 주 판정에 쓰지 않는다.
+
 **미리 정한 규칙.** 메커니즘 하나만으로(C-one) 모든 메커니즘의 R에서 0.01 안에 들면, "이 위협 모델에서는 메커니즘 하나로 충분하다"고 쓴다. 숨기지 않는다. 판정은 결과와 무관하게 그대로 보고한다.
 
 **스모크(E-F 조건).** E1 budget 0.5 seed 0의 학습된 정책이 (a) 오류 없이 평가를 끝내고, (b) 모든 메커니즘의 강도가 [0, 1] 안의 유한한 값인지(메커니즘별 평균·에피소드 안 표준편차를 보고하되, 상수 정책이어도 스모크는 통과), (c) 제약 위반률이 예산 이하인지 확인한다. 셋 다 통과해야 E-F를 시작한다.
