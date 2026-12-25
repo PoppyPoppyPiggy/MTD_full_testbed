@@ -1229,6 +1229,33 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 **보고.** §20 판정, by_type, 메커니즘별 강도 표(>90 % 표시), z_stats를 등록된 PPO 팔과 나란히 보고한다.
 
+### §31 추가 3 (2026-12-25 16:5x KST, §31 결과를 본 뒤의 수정; 재실행 전 등록)
+- **발견**: §31 병합(혼합 0.5, noCTI, 0.25)에서 모든 정책의 R이 1.000, 침해가 0이었다. 무MTD 기준선도 유형별로 멤버 0, 외부자 0이었다.
+  - 외부자 0은 설계대로다. `--force-on src_quarantine@1.0`이 모든 팔에 있고, 외부자는 이것으로 막힌다(E1에서 확인).
+  - 멤버 0은 버그다. `--force-on`을 빼도 멤버 무MTD 침해가 0이었다(점검 스크립트, 같은 입력과 인자).
+- **원인**: `tifs/attacks/success.py`의 recon_scan 판정이 "CC_IP(유선 브리지 주소)에 열린 포트"였다.
+  - Wi-Fi 멤버는 Wi-Fi 구간을 스캔하고, 거기서 CC는 CC_WIFI_IP(192.168.13.1)다.
+  - s30_mb 비행 멤버 recon_scan 행은 공격 도구가 5760(MAVLink 지문 확인)과 3000을 찾았는데도 실패로 채점되었다.
+  - 그래서 멤버 recon_scan의 비행 무MTD 성공률이 0/3이 되었다. recon_scan으로 시작하는 멤버 사슬은 어떤 정책에서도 침해가 될 수 없었다.
+  - 나머지 held-out 멤버 사슬 3개는 link_flood를 포함한다. link_flood의 비행 무MTD 성공률은 측정값 0/6이다(§31 추가 2). 그래서 멤버 held-out 6개 전부가 침해 0이었다.
+- **수정**:
+  - success.py: recon_scan은 공격자 구간의 CC 주소(CC_IP 또는 CC_WIFI_IP)에 열린 포트로 판정한다. 테스트는 test_wifi_recon_score다.
+  - `tools/rescore_wifi_recon.py`: 고정된 §31 입력의 Wi-Fi 공격자 recon_scan 행만 시도 로그로 다시 채점한다. 유선 행은 건드리지 않는다(CC_IP가 스택마다 다르다).
+  - 그 행에서 복사한 member_exempt 행은 새 값을 따른다. 바뀐 행은 옛 값을 `rescored_wifi_recon`에 남긴다.
+  - 바뀐 행은 37개다. s30_mb 10개(none 3, mav_port_hop 3, web_port_hop 3, ip_shuffle_move 1, 모두 → 성공)와 member_exempt 복사 27개다. 나머지 행, 자원·시간 파일, PRED는 그대로다.
+  - 멤버 recon_scan 비행 무MTD 성공률: 0/3 → 3/3.
+  - E-E main2 입력에는 Wi-Fi 공격자 recon_scan 행 중 시도 로그가 있는 행이 없어 바뀌지 않는다. 등록된 E1 판정은 영향이 없다.
+- **확인**: 수정 입력에서 무MTD 멤버 침해는 0.500이다(`--force-on` 유무와 무관, 멤버는 ACL 면제). 외부자는 force-on에서 0, 없으면 0.974다.
+- **sha256**:
+  - 수정 effect: runs/s31/fix1/inputs/effect_e.json `0a5f46d1f85cda03713bf150f0d9b37e16766ac9205e4526a409ce0f5aaa8ba7`
+  - 이전 effect: `7ba189d8e8ef2cc9e03cc052dd3b1eed801ce33a8266e6e117ca39b7d298aff0`
+  - resources `93f23819ac6f8298…`, timing `17500f372b645d31…`: 바뀌지 않음
+- **재실행**: §31의 네 혼합 팔(0.5, 0.5 noCTI, 0.25, 0.75)을 같은 코드(PR 4 6ffc2e80), 같은 인자, 같은 PRED로 다시 돌린다. 바뀌는 것은 `--effect`뿐이다.
+  - §32의 혼합 팔도 수정 입력으로 돌린다. E1 팔은 그대로 둔다.
+  - 판정 규칙(§20)과 §31의 결정 규칙은 바꾸지 않는다.
+- **보고**: 수정 전 §31 결과(모든 팔 R 1.000)를 무효로 밝히고 원인과 함께 보고한다. 파일은 runs/s31/main에 둔다.
+- **한계로 쓸 것**: 외부자는 모든 팔에서 ACL로 막히므로, 혼합 결과의 차이는 멤버 에피소드에서만 생긴다. 멤버 held-out은 사슬 6개(그중 3개가 link_flood)다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.

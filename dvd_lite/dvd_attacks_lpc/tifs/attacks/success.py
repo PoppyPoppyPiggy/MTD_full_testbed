@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, Optional
 
-from ..config import CC_IP
+from ..config import CC_IP, CC_WIFI_IP
 
 # techniques whose effect is visible in the FC state that testbed.fc_state() reads (mode / armed / mission count)
 STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
@@ -22,7 +22,10 @@ C2_IMPAIRED_GAP_S = 2.0       # 1 Hz heartbeat: two consecutive heartbeats missi
 
 # technique -> (key the attack tool writes, test on the log)
 RESULT: Dict[str, tuple] = {
-    "recon_scan": ("open_ports", lambda log: bool((log["open_ports"] or {}).get(CC_IP))),
+    # the CC's address on the attacker's own segment: CC_IP on the bridge, CC_WIFI_IP for a Wi-Fi attacker
+    # (2026-12-25, EVAL_CRITERIA §31 addendum 3: a member's Wi-Fi scan that found 5760/3000 was scored "failed")
+    "recon_scan": ("open_ports", lambda log: bool((log["open_ports"] or {}).get(CC_IP)
+                                                 or (log["open_ports"] or {}).get(CC_WIFI_IP))),
     "mavlink_fingerprint": ("msg_types", lambda log: (log["msg_types"] or 0) > 0),
     "cc_bruteforce": ("success", lambda log: bool(log["success"])),
     "param_extract": ("params", lambda log: (log["params"] or 0) > 0 or bool(log.get("has_batt"))),
