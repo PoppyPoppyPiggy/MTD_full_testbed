@@ -31,7 +31,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal"), str(ROOT / "mtd")]
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import ATTACKER, CC_IP, GCS, HARNESS_VERSION, MAV_PORT, MECHS, STACK, WEB_PORT  # noqa: E402
+from tifs.config import ATTACKER, CC_IP, GCS, HARNESS_VERSION, LEVELS, MAV_PORT, MECHS, STACK, WEB_PORT  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.scenario_runner import objective_reached  # noqa: E402
@@ -94,7 +94,7 @@ def member_loop(mm, lock, store, stop_evt):
 
 
 def arm_policy(arm, report, budget):
-    if arm == "ppo":
+    if arm in ("ppo", "none"):
         return None, None
     bl = report["baselines"]
     if arm == "constant":
@@ -109,6 +109,8 @@ def make_policy(arm, ctl, report, budget):
     """the same policy functions the simulator evaluated, with the report's tuned values"""
     if arm == "ppo":
         return None
+    if arm == "none":                  # no MTD (only what --force-on puts in every arm), the simulator's no_mtd
+        return rp.constant_rate_policy([0.0] * len(ctl.mov), np.zeros(len(MECHS)))
     b, c = arm_policy(arm, report, budget)
     lv = np.zeros(len(MECHS))
     for m, v in c["static_levels"].items():
@@ -118,6 +120,29 @@ def make_policy(arm, ctl, report, budget):
     if b["mu"] is None:
         raise SystemExit("the report has no myopic mu (no feasible myopic policy)")
     return rp.myopic_rate_policy(b["mu"], lv)
+
+
+def parse_force_on(spec, ctl):
+    """--force-on m@l,...: the simulator's TraceEnv.forced (a minimum level every arm has, e.g. the ACL); static
+    mechanisms only, as the trainer requires with the rate action space"""
+    out = {}
+    for s in [x for x in (spec or "").split(",") if x]:
+        m, _, l = s.partition("@")
+        i, l = MECHS.index(m), float(l or 1.0)
+        if i in ctl.mov:
+            raise SystemExit(f"--force-on {s}: {m} is a moving mechanism (not allowed with the rate action space)")
+        out[i] = LEVELS.index(l)
+    return out
+
+
+def apply_forced(ctl, forced, s):
+    """the trainer's step: lv = max(lv, forced) where the context mask allows the level; the controller's lv (which
+    the next observation reads) and this window's settings both take it"""
+    for i, j in forced.items():
+        if ctl._mk[i, j] and ctl.lv[i] < j:
+            ctl.lv[i] = j
+            s["level"][MECHS[i]] = LEVELS[j]
+    return s
 
 
 def x_cti(ctl, pt, ps, pn):
@@ -153,7 +178,7 @@ class PoissonMoves:
 
 def run(a):
     rng = random.Random(a.seed)
-    tag = f"{a.scenario}_{a.context}_{a.arm}_f{a.budget}_r{a.rep}"
+    tag = f"{a.scenario}_{a.context}_{a.arm}_{a.attacker_type}_f{a.budget}_r{a.rep}"
     rid = f"{time.strftime('%Y%m%dT%H%M%S')}_s{STACK}_{tag}"
     rdir = Path(a.out) / rid
     rdir.mkdir(parents=True, exist_ok=True)
@@ -175,7 +200,34 @@ def run(a):
         text=True).stdout.strip(), "pr4_git": subprocess.run(
         ["git", "-c", "safe.directory=*", "-C", str(PR4), "rev-parse", "--short", "HEAD"], capture_output=True,
         text=True).stdout.strip()}
+    forced = parse_force_on(a.force_on, ctl)
+    meta["forced_on"] = a.force_on or None
+    meta["attacker_type"] = a.attacker_type
+    meta["block"] = a.block
     meta["prepare"] = prepare(a.context)
+    wifi = None
+    if a.attacker_type == "member":
+        # §33: the §30/§30b member (allow-listed Wi-Fi device, full sweep + fingerprint), as closed_loop.py
+        # --wifi-attacker-ip --attacker-fingerprint
+        from tifs import wifi_attacker as wa
+        from tifs.config import CC_WIFI_IP, EXTRA_ALLOW
+        if a.wifi_attacker_ip not in EXTRA_ALLOW:
+            raise SystemExit(f"--wifi-attacker-ip {a.wifi_attacker_ip} must be in TIFS_EXTRA_ALLOW ({EXTRA_ALLOW})")
+        j = wa.join(ip=a.wifi_attacker_ip)
+        meta["wifi_attacker"] = {"ip": a.wifi_attacker_ip, "join": j, "extra_allow": EXTRA_ALLOW}
+        if not j["associated"] or not j["ping_replies"]:
+            meta["error"] = "wifi attacker could not join"
+            meta["valid_run"] = False
+            (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
+            wa.leave()
+            raise SystemExit("wifi attacker could not join")
+        scan = f" -e ATT_SCAN=full -e ATT_SCAN_HOST=auto -e ATT_FINGERPRINT=1 -e ATT_SCAN_CC={CC_WIFI_IP}"
+        wifi = {"endpoints": wa.endpoints(),
+                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}" + scan}
+        meta["attacker_fingerprint"] = True
+        meta["standing"] = "member"
+    else:
+        meta["standing"] = "outsider"
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True,
                   event_moves=movers)
     mm.revert_all()
@@ -200,7 +252,7 @@ def run(a):
     mem = threading.Thread(target=member_loop, args=(mm, mlock, meta["member_probes"], stop_evt), daemon=True)
     mem.start()
     done = threading.Event()
-    att = threading.Thread(target=cl.attacker_thread, args=(path, random.Random(a.seed + 7), meta, done, None,
+    att = threading.Thread(target=cl.attacker_thread, args=(path, random.Random(a.seed + 7), meta, done, wifi,
                                                             "A2", a.retries))
     t_attack = t0 + BENIGN_S
     t_end = t_attack + WINDOW_S
@@ -219,7 +271,7 @@ def run(a):
                 pt, ps, pn = cti.infer(rows)
                 x = x_cti(ctl, pt, ps, pn)
                 t_rel = float(w_last + 1)
-                s = ctl.step(x, t_rel, pol)
+                s = apply_forced(ctl, forced, ctl.step(x, t_rel, pol))
                 vec = [0.0] * len(MECHS)
                 for m, r in s["rho"].items():
                     vec[MECHS.index(m)] = 1.0 if r > 0 else 0.0
@@ -266,6 +318,12 @@ def run(a):
         stop_evt.set()
         mem.join(timeout=30)
         stop(procs)
+        if wifi is not None:
+            from tifs import wifi_attacker as wa
+            try:
+                wa.leave()
+            except Exception as e:  # noqa: BLE001
+                meta["wifi_leave_error"] = repr(e)
         meta["t_capture_end"] = time.time()
         meta["t_attack_start"] = meta["steps"][0]["t_start"] if meta["steps"] else None
         meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
@@ -344,7 +402,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", default="SC2_mode_hijack")
     ap.add_argument("--context", default="flight", choices=["flight", "ground"])
-    ap.add_argument("--arm", default="ppo", choices=["ppo", "constant", "myopic"])
+    ap.add_argument("--arm", default="ppo", choices=["ppo", "constant", "myopic", "none"])
+    ap.add_argument("--force-on", default="", help="m@l,...: minimum level in every arm (the trainer's --force-on)")
+    ap.add_argument("--attacker-type", default="outsider", choices=["outsider", "member"],
+                    help="outsider: wired A2; member: allow-listed Wi-Fi device, full sweep + fingerprint (§30)")
+    ap.add_argument("--wifi-attacker-ip", default="192.168.13.200")
+    ap.add_argument("--block", type=int, default=-1, help="§33 block index (recorded in meta)")
     ap.add_argument("--policy-dir", required=True)
     ap.add_argument("--budget", default="0.5")
     ap.add_argument("--seed-pol", type=int, default=0)
