@@ -929,7 +929,7 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 순서: E1, E1-noCTI 먼저, 그다음 나머지.
 
 **실행 변경 (2026-12-25 11:4x KST, 본 학습 전).**
-- 학습 코드 = PR 4 head **fd5713f8**(5ccd4897 → 0d9da507 `--skip-baselines` → fd5713f8 공격면 프로필의 능력). ~/tifs/wt_rate를 fast-forward했다(push 없음).
+- 학습 코드 = PR 4 head **fd5713f8**(5ccd4897 → 0d9da507 `--skip-baselines` → fd5713f8 공격면 프로필의 능력). ~/tifs/wt_rate를 fast-forward했다(push 없음). 본 학습은 **10c429aa**로 시작했다(fd5713f8 + 빠졌던 테스트 고정 입력 pred.csv만 추가, 모델 코드 동일). 이 PC에서 tests/test_seed_parallel.py 통과, 전체 159 통과(11:4x KST). 입력은 §25d n = 3(84칸) 완료 뒤 고정했다(ip_shuffle 1/53, mav_port_hop 24/24, web_port_hop 6/7).
 - 본 학습 명령의 공격자 능력: `--attack-surface outsider_active --effect-capability fullscan`, `--recon-capability`는 주지 않는다. 공격면이 있으면 능력은 프로필에서 나온다(outsider_active는 1–65535를 스캔하므로 fullscan). 5ccd4897에서는 이 조합이 거부됐다(attack_surface.validate와 효과 능력 검사가 서로 막음).
 - 시간: p_learn.fullscan은 §25d의 saw_current, 추가 탐색 시간은 §25d recon_extra_fullscan_s × scale(scan_ports)(outsider_active에서 1), ip_shuffle 재시도 간격은 §23 M3 relearn_s.
 - `--skip-baselines`: seed 프로세스는 기준선을 건너뛰고, `--from-seed-dirs` 병합이 (run, budget)마다 한 번 계산한다. 결과는 같다(PR 4 tests/test_seed_parallel.py가 baselines·ppo 블록 동일을 확인). 병합은 이 동일성 검사가 이 PC에서 통과한 뒤에만 돈다.
