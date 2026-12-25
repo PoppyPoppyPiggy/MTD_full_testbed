@@ -1466,6 +1466,12 @@ def main():
     ap.add_argument("--rate-logprob", default="gaussian", choices=["gaussian", "clipped"],
                     help="log-prob of the rate / intensity action: gaussian (registered, pre-clip density) or clipped "
                          "(Fujita & Maeda, ICML 2018: bound actions carry the Gaussian tail mass)")
+    ap.add_argument("--gae-lambda", type=float, default=0.95,
+                    help="GAE lambda of the rate PPO (registered 0.95).  The R reward is paid once, at the episode's "
+                         "end, while costs accrue at every decision: with 1 s decisions, lambda^n carries the breach "
+                         "signal back n decisions (0.95^40 = 0.13), so 1.0 (Monte-Carlo advantage, unbiased; Schulman "
+                         "et al., ICLR 2016) is the principled choice for a terminal reward")
+    ap.add_argument("--eps-per-iter", type=int, default=16, help="episodes per PPO iteration (registered 16)")
     ap.add_argument("--rate-init-std", type=float, default=None,
                     help="initial std of the rate / intensity head (registered: exp(-1) = 0.37)")
     ap.add_argument("--ppo-init", default="none", choices=["none", "constant"],
@@ -1821,11 +1827,13 @@ def main():
     if x.gamma is None:
         x.gamma = 1.0 if rate else 0.995
     h_src["gamma"] = x.gamma
-    h_src["rate_training"] = {"logprob": x.rate_logprob, "init_std": x.rate_init_std, "init": x.ppo_init}
+    h_src["rate_training"] = {"logprob": x.rate_logprob, "init_std": x.rate_init_std, "init": x.ppo_init,
+                              "gae_lambda": x.gae_lambda, "eps_per_iter": x.eps_per_iter}
     trainer = ((lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
                                                      use_price=kw["use_price"], gamma=x.gamma,
                                                      init=kw.get("init"), logprob=x.rate_logprob,
-                                                     init_std=x.rate_init_std)) if rate else
+                                                     init_std=x.rate_init_std, lam_gae=x.gae_lambda,
+                                                     eps_per_iter=x.eps_per_iter)) if rate else
                (lambda env_, B_, **kw: train(env_, B_, gamma=x.gamma, **kw)))
     policy_of = rp.rate_policy if rate else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
