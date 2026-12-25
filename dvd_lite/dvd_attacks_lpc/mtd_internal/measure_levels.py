@@ -115,16 +115,25 @@ PLANS["mb"] = [(MB_PREFIX + s[len(FS_PREFIX):], t) for s, t in PLANS["fs"]]
 S36_LEVELS = ("20", "60", "180", "600", "static")
 PLANS["s36"] = ([(MB_PREFIX + f"ip_shuffle_rate@{p}", t) for p in S36_LEVELS for t in _G1_T["none"]]
                 + [(MB_PREFIX + "none", t) for t in _G1_T["none"]])
-SHUFFLE_SEED = {"s36": 3600}
+# §39 (2026-12-26): the same for the keyed port hops (TIFS_HOP_SCHEDULE=1, event moves = next hop slot, as in the
+# closed loop): mav_port_hop x the MAVLink techniques a member runs, web_port_hop x cc_bruteforce, + none controls
+S39_LEVELS = ("20", "60", "120", "600", "static")
+PLANS["s39"] = ([(MB_PREFIX + f"mav_port_hop_rate@{p}", t) for p in S39_LEVELS for t in ("param_extract", "mode_inject")]
+                + [(MB_PREFIX + f"web_port_hop_rate@{p}", "cc_bruteforce") for p in S39_LEVELS]
+                + [(MB_PREFIX + "none", t) for t in _G1_T["none"]])
+SHUFFLE_SEED = {"s36": 3600, "s39": 3900}
+RATE_SEED = {"s36": 36000, "s39": 39000}
+RATE_MECHS = {"ip_shuffle_rate": "ip_shuffle", "mav_port_hop_rate": "mav_port_hop", "web_port_hop_rate": "web_port_hop"}
 
 
 class RateStepper:
     """§36: one thread steps the mechanisms every 0.2 s and makes the keyed ip_shuffle moves as Poisson events at
     rate rho (exponential gaps from switch-on), as mtd/closed_loop_rate.py does; rho = 0: the switch-on alias only"""
 
-    def __init__(self, mm, a, rho, rng):
+    def __init__(self, mm, a, rho, rng, mover="ip_shuffle"):
         import threading
         self.mm, self.a, self.rho, self.rng, self.stop = mm, a, rho, rng, threading.Event()
+        self.mover = mover
         self.th = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
@@ -132,7 +141,7 @@ class RateStepper:
         while not self.stop.is_set():
             self.mm.step(self.a)
             if nxt is not None and time.time() >= nxt:
-                self.mm.move_now("ip_shuffle")
+                self.mm.move_now(self.mover)
                 nxt = time.time() + self.rng.expovariate(self.rho)
             time.sleep(0.2)
 
@@ -233,7 +242,7 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    shared = x.plan in ("prio", "prio2", "s36")
+    shared = x.plan in ("prio", "prio2", "s36", "s39")
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
@@ -288,9 +297,11 @@ def cmd_run(x):
             known0, lnet, lskip = DEFAULT_KNOWN, "", ()
         mech, _, lvl = spec.partition("@")
         ips_mode, rho = None, None
-        if mech == "ip_shuffle_rate":                 # §36: keyed alias, Poisson event moves at rho = 1 / P
+        if mech in RATE_MECHS:                        # §36/§39: keyed mover, Poisson event moves at rho = 1 / P
             rho = 0.0 if lvl == "static" else 1.0 / float(lvl)
-            mech, ips_mode, lvl = "ip_shuffle", "move", 1.0
+            mech, lvl = RATE_MECHS[mech], 1.0
+            if mech == "ip_shuffle":
+                ips_mode = "move"
         lvl = float(lvl or 0.0)
         if mech == "ip_shuffle_move":                 # keyed move variant (§23), mechanism slot ip_shuffle
             mech, ips_mode = "ip_shuffle", "move"
@@ -301,7 +312,7 @@ def cmd_run(x):
         rdir = out / "runs" / cid
         rdir.mkdir(parents=True, exist_ok=True)
         mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode,
-                      event_moves=("ip_shuffle",) if rho is not None else ())
+                      event_moves=(mech,) if rho is not None else ())
         mm.revert_all()
         procs, _br = start_captures(rdir)
         t_cap0 = time.time()
@@ -366,19 +377,26 @@ def cmd_run(x):
         join = None
         if member:
             join = wa.join(ip=wa.IP)                       # PSK holder on the C2 Wi-Fi with its own address
+        # §39: measured CC CPU over the cell (CC container cgroup + this process, as measure_mtd_resources); the
+        # attack's own load on the CC is included, so it is compared with the none cells of the same technique
+        from measure_mtd_resources import cg_usage, self_cpu
+        from tifs.config import CC as CC_CT
+        cpu0 = (cg_usage(CC_CT), self_cpu(), time.time())
         t_on = time.time()
         try:
             if member and not (join.get("associated") and join.get("ping_replies")):
                 attempts.append({"achieved": False, "status": "env_error", "attacker_log": {"error": "wifi join failed"},
                                  "join": join})
             elif mech != "none":
-                with (RateStepper(mm, a, rho, random.Random(36000 + PLANS[x.plan].index((s, tech)) + 1000 * k))
+                with (RateStepper(mm, a, rho, random.Random(RATE_SEED.get(x.plan, 36000)
+                                                            + PLANS[x.plan].index((s, tech)) + 1000 * k), mover=mech)
                       if rho is not None else Stepper(mm, a)):
                     time.sleep(1.0)
                     run()
             else:
                 run()
         finally:
+            cpu1 = (cg_usage(CC_CT), self_cpu(), time.time())
             acts = [e for e in mm.log if e["t"] >= t_on - 1]
             mm.revert_all()
             if member:
@@ -412,7 +430,10 @@ def cmd_run(x):
                "harness_version": HARNESS_VERSION, "standing": "member" if member else "outsider", "join": join,
                "attacker": ("member_wifi_active_fullscan" if member else
                             "outsider_A2_rescan_fullscan" if fs else "outsider_A2_rescan"), "stack": STACK,
-               "prepare": prep, "run_dir": str(rdir), "t": time.time()}
+               "prepare": prep, "run_dir": str(rdir), "t": time.time(),
+               "cc_cpu_s": (None if cpu0[0] is None or cpu1[0] is None else
+                            (cpu1[0] - cpu0[0] + cpu1[1] - cpu0[1]) / max(cpu1[2] - cpu0[2], 1e-6)),
+               "cpu_window_s": round(cpu1[2] - cpu0[2], 1)}
         with rows_f.open("a") as f:
             f.write(json.dumps(row, default=str) + "\n")
         if not row_valid(row):

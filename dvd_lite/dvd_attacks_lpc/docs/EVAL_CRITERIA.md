@@ -1618,6 +1618,64 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - noCTI: |ΔR| ≤ 0.005다.
 - 물리 단위로 C2 예산 0.5는 1.2 kB/s다. 이 값의 근거는 docs/BUDGET_BASIS.md에서 따로 다룬다.
 
+## §39 포트 이동률별 멤버 p_learn (2026-12-26 07:5x KST 등록, 측정 전)
+
+**왜.**
+- §37 폐루프에서 PPO는 ip_shuffle을 끄고 mav_port_hop ρ 0.025, web_port_hop ρ 0.028로 멤버 도달을 5/30으로 낮췄다. constant와 ACL만은 24/30이었다.
+- 시뮬레이터는 멤버가 포트 이동을 따라온다고 본다. 근거는 다음과 같다.
+  - member p_learn: mav_port_hop 0.97, web_port_hop 0.0. 20 s 한 주기에서 쟀고, 모든 이동률에 같은 값을 쓴다.
+  - 포트 시야는 a = 1.0이다.
+- 그래서 §37 예측이 constant 0.555, PPO 0.560으로 빗나갔다.
+
+**측정 (1).**
+- measure_levels.py `--plan s39`, results/s39에 쓴다.
+- 이동 방식은 §36과 같다. 키 기반 포트 이동(TIFS_HOP_SCHEDULE=1)을 켜고, 다음 슬롯으로 넘기는 이벤트 이동을 켠 순간부터 ρ = 1/P의 포아송으로 일으킨다. closed_loop_rate.py와 같다. "static"은 켤 때 슬롯 하나만 적용하고 옮기지 않는다.
+- 칸 구성:
+  - mav_port_hop_rate@{20, 60, 120, 600, static} × (param_extract, mode_inject)
+  - web_port_hop_rate@{같은 수준} × cc_bruteforce
+  - none × (param_extract, mode_inject, cc_bruteforce)
+- 반복은 10이다. 그래서 mav는 수준당 20, web은 수준당 10, none은 기법당 10칸이고, 모두 180칸이다.
+- 공격자는 §36과 같은 Wi-Fi 멤버다(능동 전체 스캔, 지문 확인, 스니핑 없음, 재시도 2).
+- 칸 유효성은 measure_levels.row_valid로 판단한다. 무효 칸은 3번까지 다시 잰다.
+- 스택 0–4를 쓴다. 각 스택의 tifs_testbed 잠금과 hwsim 공유 잠금을 잡는다.
+- 새로 CC CPU를 잰다(cc_cpu_s: CC 컨테이너 cgroup + 측정 프로세스, 칸 전체 구간). 공격 부하가 들어가므로 같은 기법의 none 칸과 비교한다. 다음 폐루프부터는 closed_loop_rate 감싸개로 같은 값을 기록한다(PR 4 코드는 고치지 않는다).
+
+**적합 (2, §36과 같다).**
+- tools/s36_fit.py를 포트 이동에 쓴다. 수준마다 다음을 첫 시도 기준과 모든 시도 기준으로 낸다.
+  - 주변 확률 P(saw_current): mav는 ATT_ROUTER, web은 ATT_WEB
+  - 조건부 확률: (시야, recon 끝] 사이에 이동이 없을 때
+  - known_at_connect
+  - 모두 Wilson CI를 붙인다.
+- 패치 규칙: 조건부 CI가 모두 겹치면 수준을 합친다. 아니면 PAVA로 맞춘다. 조건부 p_learn_c(ρ)가 시뮬레이터에 들어가고, 주변 확률은 검증에만 쓴다.
+- 추가 항(측정이 보여 줄 때만 넣는다):
+  - 정의: P(achieved | 연결 시점에 현재 포트를 앎)
+  - 조건: 어떤 ρ에서 이 값의 Wilson CI가 static 수준의 CI와 겹치지 않을 때
+  - 내용: 멤버 단계마다 끊김 확률 p_break(ρ) = 1 − 비율을 둔다(PAVA로 단조).
+  - 이유: 연결 뒤 기법 도중에 일어나는 이동이 세션을 끊는 경우다.
+- 검증: 예측한 known_at_connect와 achieved를 수준별 측정 CI와 비교한다.
+
+**ip_shuffle C2 행 (3).**
+- §38a 표의 ip_shuffle C2 추가분은 0 / 2,396 / 1,370 B/s로 단조롭지 않다. 이동률이 높을수록 이동이 많고 이동마다 비용은 0 이상이므로, 수준이 높은데 추가분이 줄 수는 없다.
+- 줄어든 것은 세션 흐름이다(s23_m1 안에서 30.4 → 24.5 kB/s). §38a에서 constant가 이 틈을 이용했다.
+- tools/resources_monotone.py로 수준을 PAVA로 합친다(가중치 = 행 수). 결과는 0 / 2,054 / 2,054 B/s이고, runs/s39/inputs/resources_e_sessref_mono.json에 쓴다.
+- 다시 재는 것(한 세션에서 none과 번갈아)은 테스트베드 약 2시간이 들어 이번에는 하지 않는다. 한계로 적는다.
+
+**재학습 (4).**
+- 입력은 단조 표와 p_learn 패치다(§36 ip_shuffle과 §39 포트 이동 합침).
+- 팔은 등록 팔과 §35a 팔, 혼합 0.5와 noCTI, seed 0–9다. 주 조건은 예산 0.5다(정규화, 등록대로).
+- 병합에서 constant와 myopic을 다시 맞춘다. 판정은 s31_report로 한다.
+
+**재현 검사 (5, 재학습과 무관하게 먼저 한다).**
+- §37의 고정 정책(PPO s36 fix seed 2, 그 병합의 constant, ACL만)을 고친 시뮬레이터에 넣는다. tools/s37_sim_reweight.py로 30블록 가중을 한다.
+- 각 팔의 멤버 도달 예측이 §37 폐루프 95% CI 안에 들면 "재현"으로 본다. 기준은 ACL만 [0.63, 0.93], constant [0.63, 0.93], PPO [0.03, 0.30]다.
+- 하나라도 밖이면 "재현 못함"으로 적고 어느 팔인지 적는다.
+
+**예측 (측정 전).**
+- mav_port_hop의 조건부 p_learn_c는 높다(≥ 0.9). 멤버 전체 스캔은 열린 포트를 찾는다.
+- 주변 known_at_connect는 ρ와 함께 떨어진다. 20 s에서 0.5 아래다.
+- web_port_hop static p_learn이 0.0이라는 기존 값은 다시 확인한다.
+- 재현 검사에서 PPO 예측은 0.56에서 0.35 아래로 내려간다. ACL만은 그대로다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
