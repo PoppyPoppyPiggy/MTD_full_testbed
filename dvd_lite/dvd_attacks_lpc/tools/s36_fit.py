@@ -15,6 +15,7 @@ usage: s36_fit.py RESULTS_DIR OUT_DIR [--a 0.07]
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -74,9 +75,11 @@ def main():
     x = ap.parse_args()
     rows = [json.loads(l) for f in sorted(Path(x.results).glob("rows_stack*.jsonl")) for l in f.read_text().splitlines()
             if l.strip()]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mtd_internal"))
+    from measure_levels import row_valid             # the registered validity rule (§36: as measure_levels)
     valid = {}
     for r in rows:                                    # last valid row per cell
-        if r.get("status") in ("ok", "attack_timeout"):
+        if row_valid(r):
             valid[r["cell_id"]] = r
     by = {}
     for r in valid.values():
@@ -156,12 +159,13 @@ def main():
             rr = np.linspace(0, 0.05, 200)
             ax.plot(rr, np.exp(-rr * d), ls="--", lw=1.2, color="#868e96", label=f"exp(-rho d), d = {d:.1f} s (comparison)")
         ax.axhline(0.0606, ls=":", lw=1, color="#495057")
-        ax.text(0.0005, 0.08, "registered constant 4/66 (20 s)", fontsize=7, color="#495057")
+        ax.text(0.0495, 0.075, "registered constant 4/66 (20 s, used at every rate)", fontsize=7, color="#495057",
+                ha="right")
         ax.set_xlabel("ip_shuffle move rate rho (1/s)")
         ax.set_ylabel("probability (first recon attempt, Wilson 95% CI)")
         ax.set_ylim(-0.02, 1.05)
         ax.set_title("Member recon vs keyed ip_shuffle move rate (EVAL_CRITERIA 36)", fontsize=9)
-        ax.legend(fontsize=7, loc="lower left", frameon=False)
+        ax.legend(fontsize=7, loc="center right", frameon=True, framealpha=0.9)
         ax.grid(alpha=0.25)
         fig.tight_layout()
         fig.savefig(o / "fig_s36_plearn.png")
