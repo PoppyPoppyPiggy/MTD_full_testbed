@@ -105,7 +105,7 @@ def main():
         for scope in ("all", "member", "outsider"):
             d0 = df if scope == "all" else df[df.type == scope]
             for col in ("R_600", "breach_600"):
-                x = d0.pivot_table(index="block", columns="arm", values=col, aggfunc="first")
+                x = d0.pivot_table(index="block", columns="arm", values=col, aggfunc="first").astype(float)
                 for p, q in PAIRS:
                     if p not in x or q not in x:
                         continue
