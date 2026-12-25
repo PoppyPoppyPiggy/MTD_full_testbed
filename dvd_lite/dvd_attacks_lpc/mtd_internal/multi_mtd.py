@@ -147,13 +147,25 @@ class MultiMTD:
                 f.write(json.dumps(e, default=str) + "\n")
         return e
 
-    def _hop_rules(self, mech, real, ports):
+    def _swap(self, mech, rules):
+        """replace the chain's rules in ONE iptables-restore transaction per table (flush + add commit atomically).
+        Before 2026-12-25 a re-apply was `-F` followed by one `-A` per rule, each its own nsenter call: for the
+        ~0.1-0.3 s in between the real port / published address was open to everyone (EVAL_CRITERIA §30 G1, a
+        web_port_hop breach through the old :3000 at an overlap end).  rules: {"nat": [spec, ...], "filter": [...]},
+        spec = the part after `-A CHAIN`."""
         ch = self._chain(mech)
-        self._flush(mech)
-        for p in ports:
-            ns(CC, f"iptables -t nat -A {ch} -p tcp --dport {p} -j REDIRECT --to-ports {real}")
-        ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
-               f"--ctorigdstport {real} -j REJECT --reject-with tcp-reset")
+        lines = []
+        for t in ("nat", "filter"):
+            if t in CHAINS.get(mech, ()) or rules.get(t):
+                lines += [f"*{t}", f"-F {ch}"] + [f"-A {ch} {s}" for s in rules.get(t, ())] + ["COMMIT"]
+        # here-document through the shell of ns(): the rule text stays in the command log (TIFS_CMDLOG)
+        ns(CC, "iptables-restore --noflush <<'TIFS_RULES'\n" + "\n".join(lines) + "\nTIFS_RULES")
+
+    def _hop_rules(self, mech, real, ports):
+        self._swap(mech, {
+            "nat": [f"-p tcp --dport {p} -j REDIRECT --to-ports {real}" for p in ports],
+            "filter": [f"! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
+                       f"--ctorigdstport {real} -j REJECT --reject-with tcp-reset"]})
 
     # ------------------------------------------------------------------ ip_shuffle variants (§23)
     def _ips_block_rules(self, ch):
@@ -168,12 +180,10 @@ class MultiMTD:
     def _ips_move_rules(self, ch, closed=()):
         """move mode: NEW connections to the published addresses and to retired aliases are refused for every client
         but the testbed infrastructure; established sessions are kept (as the port hops)"""
-        self._flush("ip_shuffle")
-        for a in IPS_INFRA:
-            ns(CC, f"iptables -A {ch} -s {a} -j RETURN")
-        for dst in [CC_IP] + ([CC_WIFI_IP] if HARNESS_V3 else []) + [d for d in closed if d]:
-            ns(CC, f"iptables -A {ch} -p tcp -m conntrack --ctstate NEW --ctorigdst {dst} -m multiport "
-                   f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
+        self._swap("ip_shuffle", {"filter": [f"-s {a} -j RETURN" for a in IPS_INFRA] + [
+            f"-p tcp -m conntrack --ctstate NEW --ctorigdst {dst} -m multiport --dports {SERVICES},{DECOY} "
+            f"-j REJECT --reject-with tcp-reset"
+            for dst in [CC_IP] + ([CC_WIFI_IP] if HARNESS_V3 else []) + [d for d in closed if d]]})
 
     def _slot(self, mech, P):
         if mech in self.event_moves:
@@ -262,11 +272,10 @@ class MultiMTD:
             old = self.param.get(mech)
             new = f"{NET3}.{random.choice([x for x in range(100, 200) if f'{NET3}.{x}' != old])}"
             ns(CC, f"ip addr add {new}/24 dev {self.cc_dev}")
-            self._flush(mech)
             # match the ORIGINAL destination: REDIRECT (port hop) rewrites the destination to the primary address
-            self._allow_rules(ch, "")
-            ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_IP} -p tcp -m multiport --dports {SERVICES},{DECOY} "
-                   f"-j REJECT --reject-with tcp-reset")
+            rej = lambda dst: (f"-m conntrack --ctorigdst {dst} -p tcp -m multiport --dports {SERVICES},{DECOY} "  # noqa: E731
+                               f"-j REJECT --reject-with tcp-reset")
+            filt = [f"-s {a} -j RETURN" for a in ALLOW] + [rej(CC_IP)]
             extra = {}
             if HARNESS_V3:
                 # the Wi-Fi segment too: the CC's Wi-Fi address stops serving non-members, the services move to a
@@ -274,8 +283,9 @@ class MultiMTD:
                 old_w = self.param.get("ip_shuffle_wifi")
                 new_w = f"192.168.13.{random.choice([x for x in range(150, 200) if f'192.168.13.{x}' != old_w])}"
                 ns(CC, f"ip addr add {new_w}/24 dev {CC_WIFI_DEV}", check=False)
-                ns(CC, f"iptables -A {ch} -m conntrack --ctorigdst {CC_WIFI_IP} -p tcp -m multiport "
-                       f"--dports {SERVICES},{DECOY} -j REJECT --reject-with tcp-reset")
+                filt.append(rej(CC_WIFI_IP))
+            self._swap(mech, {"filter": filt})              # one transaction: no window with the address open
+            if HARNESS_V3:
                 if old_w:
                     ns(CC, f"ip addr del {old_w}/24 dev {CC_WIFI_DEV}", check=False)
                 self.param["ip_shuffle_wifi"] = new_w
@@ -305,11 +315,10 @@ class MultiMTD:
         if mech in ("mav_port_hop", "web_port_hop"):
             real = MAV if mech == "mav_port_hop" else WEB
             port = random.randrange(20000, 60000)
-            self._flush(mech)
-            ns(CC, f"iptables -t nat -A {ch} -p tcp --dport {port} -j REDIRECT --to-ports {real}")
             # only NEW connections are refused on the old port: sessions opened before the move keep working
-            ns(CC, f"iptables -A {ch} ! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
-                   f"! --ctorigdstport {port} -j REJECT --reject-with tcp-reset")
+            self._swap(mech, {"nat": [f"-p tcp --dport {port} -j REDIRECT --to-ports {real}"],
+                              "filter": [f"! -i lo -p tcp --dport {real} -m conntrack --ctstate NEW "
+                                         f"! --ctorigdstport {port} -j REJECT --reject-with tcp-reset"]})
             self.param[mech] = port
             return self._rec(mech, "move", port=port, apply_s=round(time.time() - t0, 3))
         if mech == "mav_decoy":
