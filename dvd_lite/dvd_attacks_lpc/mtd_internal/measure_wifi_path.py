@@ -24,7 +24,8 @@ from tifs.probes import decoy_lines, gcs_heartbeat_monitor, max_gap_since  # noq
 from tifs.provenance import provenance  # noqa: E402
 from tifs.scenario_runner import attack_status, step_achieved  # noqa: E402
 from tifs.taxonomy import CHANGES_VEHICLE  # noqa: E402
-from tifs.testbed import fc_state, kill_attacks, parse_events, prepare, run_attack, sh, state_changed  # noqa: E402
+from tifs.testbed import (fc_state, kill_attacks, mission_clear, parse_events, prepare, run_attack, sh,  # noqa: E402
+                          state_changed)
 
 DUR = {"cc_bruteforce": 20}
 RATE = {"cc_bruteforce": 4.0, "battery_spoof": 5.0, "mode_inject": 0.5}
@@ -149,6 +150,11 @@ def main():
         # without it every cell after the first saw the previous cell's injected mission (AUTHENTICITY_AUDIT)
         if i % 6 == 0 or t in CHANGES_VEHICLE:
             res.setdefault("prepare", []).append(prepare("ground"))
+        if t == "waypoint_inject":
+            from tifs.attacks.success import holds_payload
+            if holds_payload(fc_state()):
+                # the SITL reset keeps the stored mission: clear what an earlier cell injected (harness reset)
+                res.setdefault("mission_clear", []).append({"cell": [m, t, k], "ack": mission_clear()})
         try:
             row = one(m, t, x.spoof_member, x.attacker_ip)
         except Exception as e:

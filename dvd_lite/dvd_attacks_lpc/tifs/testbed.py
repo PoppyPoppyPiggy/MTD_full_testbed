@@ -170,6 +170,24 @@ def fc_state() -> Dict:
         return {"error": r.stderr[-200:]}
 
 
+MISSION_CLEAR = r'''
+import time
+from pymavlink import mavutil
+c=mavutil.mavlink_connection("tcp:127.0.0.1:5760",source_system=250,source_component=191)
+c.wait_heartbeat(timeout=8)
+c.mav.mission_clear_all_send(1,1)
+a=c.recv_match(type="MISSION_ACK",blocking=True,timeout=3)
+print(a.type if a else "noack")
+'''
+
+
+def mission_clear() -> str:
+    """Clear the FC mission on the CC loopback (harness reset, not an attack): the SITL reset keeps the stored
+    mission, so a ground cell after a successful waypoint_inject would start with the payload (2026-12-25, stack 3)"""
+    r = sh(f"docker exec {CC} python3 -c '{MISSION_CLEAR}'", timeout=30)
+    return (r.stdout or "").strip()[-40:]
+
+
 def state_changed(before: Dict, after: Dict) -> Optional[bool]:
     """True / False when every field was read both times; None (unknown) if a read failed or timed out, so a
     missing MISSION_COUNT under load is not mistaken for a manipulated mission."""
