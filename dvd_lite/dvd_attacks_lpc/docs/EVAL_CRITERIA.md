@@ -1094,6 +1094,77 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 멤버 trace는 단일 기법 칸(탐색 + 기법 1개, 비행)이다. Wi-Fi 공격 사슬 trace는 지상 r92 none 팔 4개뿐이다. 그래서 멤버 에피소드의 침해는 단일 기법 단위다.
 - 멤버 행은 n=3(+G1 n=2)이다.
 
+### §30 추가 1 (2026-12-25 12:5x KST, 혼합 학습 전)
+- **CTI 모델**: 혼합과 멤버 실험은 path-pooled CTI를 쓴다(cti_live_pooled, 유선 + Wi-Fi 특징 합산).
+  - sim PRED: 외부자 trace는 pooled 학습법의 5-fold OOF 예측(flow40_eval_v2/ppo_pred_hier_pooled.csv)을 쓴다. E-E 본 학습도 같은 파일을 썼다.
+  - 배치 모델로 외부자 trace를 다시 예측하지 않는다. 148개 실행이 모두 그 모델의 학습·보정·조기 종료 실행이라 표본 내 예측이 되기 때문이다.
+  - 멤버 trace(학습에 없던 Wi-Fi 실행)는 배치된 cti_live_pooled로 예측한다. 라이브 호출과 같은 방식이다.
+  - 폐루프(E-F)도 `--cti-dir cti_live_pooled`로 돌린다.
+  - E-E 본 학습(외부자만)은 등록대로 sim PRED는 위 pooled OOF, 폐루프 기본값은 cti_live다.
+  - 파일: tools/build_pred_s30.py. 열 attacker_type, standing, trace_source, cti_pred를 넣는다. member_passive는 혼합에 넣지 않는다.
+- **G1 web_port_hop 침해 1건**: 원인은 하네스 버그였다(규칙 교체 틈).
+  - 이동이나 강도가 바뀔 때 체인을 `-F` 한 뒤 규칙을 한 줄씩 다시 넣었다. nsenter 호출이 따로라 약 0.1–0.3 s 동안 실제 포트나 공개 주소가 열렸다.
+  - multi_mtd._swap: 테이블마다 iptables-restore 한 트랜잭션으로 바꿨다(debe016, b6ada4e). 테스트는 test_atomic_swap이다.
+  - 닫힌 끝점으로 성공한 침해 행은 무효로 하고 다시 잰다. eb25 5행, G1 1행이다(results/gap_scan_20261225.json, `_superseded_gap_20261225*`).
+  - 실패한 행은 틈의 영향을 받지 않는다. 틈은 끝점을 열기만 한다.
+- **멤버 탐색 시간**: 바닥값 0을 쓰지 않는다. 멤버의 Wi-Fi 전 포트 스캔 시간을 직접 쓴다(`recon_s_wifi_member.samples`, 무MTD 대조 칸의 시도별 recon_s).
+  - `recon_extra_fullscan_wifi_s`는 바닥 없이 같이 적는다(음수 가능).
+  - `relearn_s_member.ip_shuffle`: ip_shuffle_move 칸에서 멤버의 recon_s(Wi-Fi /24 훑기).
+  - `p_learn.fullscan_wifi`: 멤버 시도의 saw_current.
+
+### §27 편차 3 (2026-12-25 12:5x KST)
+- 11:41에 시작한 본 학습은 11:46에 모든 작업이 거부되어 실패했다. 결과는 없다.
+  - 원인: 입력에 link_flood 무MTD 행이 없었다("no usable no-MTD rate"). 파일럿은 --interim-wifi의 옛 행으로 이 값을 받았다.
+- 수정: 새 측정에 무MTD 행이 없는 (기법, 맥락)은 §17의 무MTD 측정 행을 쓴다(source s17_v2_no_mtd).
+  - link_flood: 비행 0/3, 지상 0/3
+  - flight_termination 지상: 0/3
+- 입력은 12:5x에 다시 만들었다. runs/ee27/main2/inputs다.
+  - 그때까지의 행이 들어간다. §25b는 완료분이다.
+  - 틈 침해 5행은 빠졌다.
+- 명령, 코드(10c429aa), 순서, 시드는 그대로다. 결과는 아직 아무도 보지 않았다.
+
+## §31 혼합 공격자 학습 (외부자 + Wi-Fi 멤버) (2026-12-25 KST 등록, 학습 전)
+
+**근거.** PR 4 docs/MTD_MECHANISM_REDESIGN.md §9와 §30이다. 공격자 모델을 바꾼 것은 파일럿 뒤이고, 그렇게 밝힌다.
+
+**코드와 명령.**
+- 코드: PR 4 head 5010db98 이후. 유형별 기법 점검 수정이 들어간 head를 쓰고, 실행 전에 해시를 이 절에 적는다. 별도 worktree wt_mix에서 돌린다.
+- 공통 인자: `--attack-surface-mix outsider_active:W,member_active:1-W --effect-capability fullscan --force-on src_quarantine@1.0 --pred <§30 PRED>`
+  - `--attack-surface`와 `--effect-standing`은 쓰지 않는다.
+  - 나머지 인자는 E-E 본 학습과 같다: rate 행동, 보상 R, first_contact, 비행 평가, `--exclude fc_stream_div`, keyed ip_shuffle, `--mech-rows ip_shuffle=ip_shuffle_move`, `--missing-effect refuse`, iters 300, 시드 10, eval-reps 20, `--skip-baselines` 후 병합.
+- 입력: `build_inputs_e.py --s30`. 모든 효과 행에 standing을 붙인다.
+  - 외부자: §23, §25, §25b, §25d의 행.
+  - 멤버: §30 mb(n=3)와 G1(n=2) 행, 옛 허용 목록 Wi-Fi 행(effect_for_ppo_v2, §17 채점; none·정적·Wi-Fi 메커니즘만 쓴다).
+  - §25b Wi-Fi 메커니즘 행의 멤버 사본: 링크 메커니즘이고 그 칸에서 ACL이 꺼져 있었다.
+  - member_exempt: src_quarantine, rate_limit, mav_decoy는 허용 목록 RETURN 규칙으로 멤버를 면제한다. 지상 측정에서도 21/21 침해였다.
+  - 시간 필드는 §30 추가 1의 것이다.
+
+**팔.**
+- 주: 비율 W = 0.5, 예산 0.5, 시드 10.
+- noCTI 팔: E1-noCTI와 같은 CTI 가림(같은 방식, 같은 시드).
+- 민감도: W = 0.25와 0.75.
+- 모든 팔에서 ACL(src_quarantine@1.0)이 켜져 있다. 비교는 그 위의 강도 조절이다.
+
+**지표와 결정 규칙.**
+- §20의 짝 R 통계, Holm 규칙, fine 기준선(constant_rate, myopic_rate, 같은 예산)을 쓴다.
+- PPO가 낫다고 쓰려면 다음을 모두 만족해야 한다. 아니면 "비율에 따라 다르다" 또는 "차이 없음"이라고 쓴다.
+  - W = 0.5에서 규칙을 통과한다.
+  - 0.25와 0.75에서 부호가 같다.
+  - noCTI 팔보다 낫다.
+- 유형별(by_type) R과 침해를 함께 보고한다.
+- 메커니즘별 평균 강도 표(tools/intensity_mass.py)를 보고한다. 한 메커니즘이 90 %를 넘으면 표시한다. src_quarantine은 강제로 켜 두므로 표에서 따로 표시한다.
+
+**예측(지금 등록).** PR 4 §9의 P1–P3다.
+- 외부자만 있으면 모든 팔이 R ≈ 1로 같다.
+- 멤버만 있으면 같을 것으로 본다(|ΔR| < 0.01).
+- 혼합에서는 ΔR ≤ +0.02로 보고, 차이가 없을 수도 있다.
+
+**순서.** 혼합 0.5와 noCTI를 먼저 하고, 그다음 민감도다. 그 뒤 E-F를 따로 등록한다. E-F는 블록마다 같은 비율로 공격자 유형을 뽑고, 모든 팔에서 ACL을 켜며, 신뢰구간을 둔 실현 가능성 점검이다.
+
+**한계(지금 적는다).**
+- 멤버 trace는 단일 기법 칸(탐색 + 기법 1개, 비행)이다. Wi-Fi 공격 사슬 trace는 지상 r92 none 팔 4개뿐이다. 그래서 멤버 에피소드의 침해는 단일 기법 단위다.
+- 멤버 행은 n=3(+G1 n=2)이다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.
