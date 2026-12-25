@@ -164,7 +164,20 @@ class InternalMTD:
         return self._rec("fc_stream_randomize", rates=rates, acked=r.stdout.strip(), apply_s=round(time.time() - t0, 3))
 
     # ------------------------------------------------------------- revert
+    def _sync_wifi_state(self):
+        """read the AP's live PSK / channel: a rotation left by another process (one that died before its revert)
+        is not in this object's state, and the next join with the default PSK would fail (2026-12-25, stack 3:
+        a HarnessError under wifi_psk_rot left the AP rotated and 150 later cells could not join)"""
+        r = sh(f"docker exec {CC} grep -a '^wpa_passphrase=\\|^channel=' /etc/hostapd.conf", check=False)
+        for line in (r.stdout or "").splitlines():
+            k, _, v = line.strip().partition("=")
+            if k == "wpa_passphrase" and v:
+                self.state["psk"] = v
+            elif k == "channel" and v.isdigit():
+                self.state["channel"] = int(v)
+
     def revert_all(self) -> List[Dict]:
+        self._sync_wifi_state()
         out = [self.mav_endpoint_restore()]
         if self.state["psk"] != PSK_DEFAULT:
             out.append(self.wifi_psk_rotate(PSK_DEFAULT, force=True))

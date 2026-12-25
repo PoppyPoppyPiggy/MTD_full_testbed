@@ -398,6 +398,8 @@ class MultiMTD:
         if mech == "mav_decoy":
             sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
             self.im.state["decoy"] = False
+        if mech in ("wifi_psk_rot", "wifi_chan_hop"):
+            self.im._sync_wifi_state()       # the AP's live values, not this process's memory
         if mech == "wifi_psk_rot" and self.im.state["psk"] != "1234567890":
             self.im.wifi_psk_rotate("1234567890", force=True)
         if mech == "wifi_chan_hop" and self.im.state["channel"] != 6:
@@ -458,6 +460,13 @@ class MultiMTD:
         for mech in list(self.active):
             self._revert(mech)
         self.active.clear()
+        # a Wi-Fi rotation left by a process that died before its revert is not in self.active: restore it from the
+        # AP's live config (no-op when the AP is at the defaults)
+        self.im._sync_wifi_state()
+        if self.im.state["psk"] != "1234567890":
+            self.im.wifi_psk_rotate("1234567890", force=True)
+        if self.im.state["channel"] != 6:
+            self.im.wifi_channel_hop(6, force=True)
         for mech in CHAINS:
             self._flush(mech)
         ns(CC, f"iptables -F {QUAR_OUT}", check=False)       # harmless when the chain does not exist (v1/v2)
