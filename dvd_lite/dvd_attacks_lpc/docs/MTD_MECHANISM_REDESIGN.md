@@ -104,7 +104,7 @@ If `ip_shuffle_block` matches src_quarantine on those techniques (same achieved 
 - **The policy network** has a Gaussian head for every mechanism (no categorical head in continuous mode). PPO-Lagrangian runs over SMDP decision epochs as before.
 - **Baselines use the same action space:**
   - Fine constant intensity: rates by bisection and golden section, and static intensities tuned by the measured levels plus a golden section.
-  - Closed-form myopic rates on top of the constant baseline's tuned static intensities.
+  - Closed-form myopic rates on top of the constant baseline's tuned static intensities. The closed form sets **only the movers' rates** from the CTI belief; it does not choose static intensities from CTI. This is stated as a limit of that baseline in the paper. Its μ is reported with its trace; ties go to the higher μ, so a reported μ = 1000 means the movers add nothing at any price, not a search ceiling.
   - URS over the measured levels.
 - **The CTI link:**
   - The observation carries the CTI's current-technique (pt_), stage (ps_) and next-technique (pn_) posteriors.
