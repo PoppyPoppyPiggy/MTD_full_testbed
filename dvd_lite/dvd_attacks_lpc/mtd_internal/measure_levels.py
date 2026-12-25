@@ -110,6 +110,40 @@ PLANS["g1"] = [(MB_PREFIX + m, t) for m, ts in _G1_T.items() for t in ts]
 # §30 member rows (after G1/G2): the §25d cells (movers at top level x the techniques they can touch, none controls)
 # against the Wi-Fi member, n = 3
 PLANS["mb"] = [(MB_PREFIX + s[len(FS_PREFIX):], t) for s, t in PLANS["fs"]]
+# §36 (2026-12-25 23:4x): the member's p_learn as a function of the move rate.  Keyed ip_shuffle moved as in the
+# closed loop (event moves, Poisson at rho = 1/P from switch-on; "static" = one alias applied, no move) + none controls
+S36_LEVELS = ("20", "60", "180", "600", "static")
+PLANS["s36"] = ([(MB_PREFIX + f"ip_shuffle_rate@{p}", t) for p in S36_LEVELS for t in _G1_T["none"]]
+                + [(MB_PREFIX + "none", t) for t in _G1_T["none"]])
+SHUFFLE_SEED = {"s36": 3600}
+
+
+class RateStepper:
+    """§36: one thread steps the mechanisms every 0.2 s and makes the keyed ip_shuffle moves as Poisson events at
+    rate rho (exponential gaps from switch-on), as mtd/closed_loop_rate.py does; rho = 0: the switch-on alias only"""
+
+    def __init__(self, mm, a, rho, rng):
+        import threading
+        self.mm, self.a, self.rho, self.rng, self.stop = mm, a, rho, rng, threading.Event()
+        self.th = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        nxt = time.time() + self.rng.expovariate(self.rho) if self.rho > 0 else None
+        while not self.stop.is_set():
+            self.mm.step(self.a)
+            if nxt is not None and time.time() >= nxt:
+                self.mm.move_now("ip_shuffle")
+                nxt = time.time() + self.rng.expovariate(self.rho)
+            time.sleep(0.2)
+
+    def __enter__(self):
+        self.mm.step(self.a)
+        self.th.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.th.join(timeout=10)
 
 
 def closed_loop_techs():
@@ -126,7 +160,7 @@ def plan_cells(name, reps, part):
         tiers = sorted({tier(s) for s, _ in cells}) if name in ("prio", "prio2") else [None]
         for tr in tiers:
             blk = [c for c in cells if tr is None or tier(c[0]) == tr]
-            random.Random(2000 + k + (0 if tr is None else 100 * tr)).shuffle(blk)
+            random.Random(SHUFFLE_SEED.get(name, 2000) + k + (0 if tr is None else 100 * tr)).shuffle(blk)
             if tr == 0:
                 blk.sort(key=lambda c: c[1] not in cl)          # closed-loop techniques first (stable: shuffled)
             (extra if tr == EXTRA_TIER else out).extend((s, t, k) for s, t in blk)
@@ -199,7 +233,7 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    shared = x.plan in ("prio", "prio2")
+    shared = x.plan in ("prio", "prio2", "s36")
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
@@ -253,8 +287,11 @@ def cmd_run(x):
                        if fs else STACK_ENV)
             known0, lnet, lskip = DEFAULT_KNOWN, "", ()
         mech, _, lvl = spec.partition("@")
+        ips_mode, rho = None, None
+        if mech == "ip_shuffle_rate":                 # §36: keyed alias, Poisson event moves at rho = 1 / P
+            rho = 0.0 if lvl == "static" else 1.0 / float(lvl)
+            mech, ips_mode, lvl = "ip_shuffle", "move", 1.0
         lvl = float(lvl or 0.0)
-        ips_mode = None
         if mech == "ip_shuffle_move":                 # keyed move variant (§23), mechanism slot ip_shuffle
             mech, ips_mode = "ip_shuffle", "move"
         a = [0.0] * len(MECHS)
@@ -263,7 +300,8 @@ def cmd_run(x):
         prep = prepare(x.context)
         rdir = out / "runs" / cid
         rdir.mkdir(parents=True, exist_ok=True)
-        mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode)
+        mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode,
+                      event_moves=("ip_shuffle",) if rho is not None else ())
         mm.revert_all()
         procs, _br = start_captures(rdir)
         t_cap0 = time.time()
@@ -334,7 +372,8 @@ def cmd_run(x):
                 attempts.append({"achieved": False, "status": "env_error", "attacker_log": {"error": "wifi join failed"},
                                  "join": join})
             elif mech != "none":
-                with Stepper(mm, a):
+                with (RateStepper(mm, a, rho, random.Random(36000 + PLANS[x.plan].index((s, tech)) + 1000 * k))
+                      if rho is not None else Stepper(mm, a)):
                     time.sleep(1.0)
                     run()
             else:
@@ -369,6 +408,7 @@ def cmd_run(x):
                "status": last.get("status", "ok"), "attack_rc": last.get("attack_rc"),
                "attack_timeout": last.get("attack_timeout", False), "deceived": False, "attempts": attempts,
                "static_intensity": "prob", "moves": sum(1 for e in acts if e.get("what") == "move"),
+               "move_rate": rho, "move_times": [e["t"] for e in acts if e.get("what") == "move"],
                "harness_version": HARNESS_VERSION, "standing": "member" if member else "outsider", "join": join,
                "attacker": ("member_wifi_active_fullscan" if member else
                             "outsider_A2_rescan_fullscan" if fs else "outsider_A2_rescan"), "stack": STACK,
