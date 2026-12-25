@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "mtd_internal")]
 
 import multi_mtd  # noqa: E402
+from _ipt import expand  # noqa: E402
 from tifs.attacks.success import achieved  # noqa: E402
 from tifs.config import MECHS  # noqa: E402
 
@@ -27,7 +28,7 @@ class FakeIM:
 def make(monkeypatch, async_decoy, decoy_s=1.4):
     calls = []
     ok = types.SimpleNamespace(returncode=0, stdout="")
-    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.append((time.time(), cmd)) or ok)
+    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.extend((time.time(), x) for x in expand(cmd)) or ok)
     monkeypatch.setattr(multi_mtd, "sh", lambda cmd, check=False: calls.append((time.time(), cmd)) or ok)
     monkeypatch.setattr(multi_mtd, "InternalMTD", lambda: FakeIM(decoy_s))
     mm = multi_mtd.MultiMTD(in_flight=True, async_decoy=async_decoy)    # in flight: Wi-Fi mechanisms refused

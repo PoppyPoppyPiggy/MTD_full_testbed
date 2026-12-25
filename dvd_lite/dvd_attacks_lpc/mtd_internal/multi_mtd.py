@@ -147,17 +147,22 @@ class MultiMTD:
                 f.write(json.dumps(e, default=str) + "\n")
         return e
 
-    def _swap(self, mech, rules):
+    def _swap(self, mech, rules, filter_extra=None):
         """replace the chain's rules in ONE iptables-restore transaction per table (flush + add commit atomically).
         Before 2026-12-25 a re-apply was `-F` followed by one `-A` per rule, each its own nsenter call: for the
         ~0.1-0.3 s in between the real port / published address was open to everyone (EVAL_CRITERIA §30 G1, a
         web_port_hop breach through the old :3000 at an overlap end).  rules: {"nat": [spec, ...], "filter": [...]},
-        spec = the part after `-A CHAIN`."""
+        spec = the part after `-A CHAIN`.  filter_extra: {other filter chain: [spec, ...]} replaced in the same filter
+        commit (src_quarantine's egress chain)."""
         ch = self._chain(mech)
         lines = []
         for t in ("nat", "filter"):
             if t in CHAINS.get(mech, ()) or rules.get(t):
-                lines += [f"*{t}", f"-F {ch}"] + [f"-A {ch} {s}" for s in rules.get(t, ())] + ["COMMIT"]
+                body = [f"-F {ch}"] + [f"-A {ch} {s}" for s in rules.get(t, ())]
+                if t == "filter":
+                    for c2, specs in (filter_extra or {}).items():
+                        body += [f"-F {c2}"] + [f"-A {c2} {s}" for s in specs]
+                lines += [f"*{t}"] + body + ["COMMIT"]
         # here-document through the shell of ns(): the rule text stays in the command log (TIFS_CMDLOG)
         ns(CC, "iptables-restore --noflush <<'TIFS_RULES'\n" + "\n".join(lines) + "\nTIFS_RULES")
 
@@ -326,13 +331,11 @@ class MultiMTD:
                 if not self.param.get(mech):
                     self.im._start_decoy()
                     self.im.state["decoy"] = True
-                self._flush(mech)
                 # legitimate members (GCS on the wired and on the Wi-Fi side, FC, SIM) keep the real router
-                for src in ALLOW:
-                    ns(CC, f"iptables -t nat -A {ch} -s {src} -j RETURN")
                 prob = self.static_intensity == "prob" and a < 0.999
                 stat = f"-m statistic --mode random --probability {a:.4f} " if prob else ""
-                ns(CC, f"iptables -t nat -A {ch} ! -i lo -p tcp --dport {MAV} {stat}-j REDIRECT --to-ports {DECOY}")
+                self._swap(mech, {"nat": [f"-s {src} -j RETURN" for src in ALLOW]
+                                  + [f"! -i lo -p tcp --dport {MAV} {stat}-j REDIRECT --to-ports {DECOY}"]})
                 self.param[mech] = DECOY
                 return self._rec(mech, "move", decoy_port=DECOY, p_redirect=(round(a, 4) if prob else 1.0),
                                  apply_s=round(time.time() - t0, 3))
@@ -346,33 +349,30 @@ class MultiMTD:
             # stronger a -> lower allowed rate (new TCP connections / s and packets / s per source)
             conn = max(1, int(round(10 * (1.5 - a))))
             pps = max(20, int(round(400 * (1.5 - a))))
-            self._flush(mech)
-            self._allow_rules(ch, "")
-            ns(CC, f"iptables -A {ch} -p tcp --syn -m hashlimit --hashlimit-name tm_conn --hashlimit-mode srcip "
-                   f"--hashlimit-above {conn}/sec --hashlimit-burst {conn * 2} -j DROP")
-            ns(CC, f"iptables -A {ch} -m hashlimit --hashlimit-name tm_pps --hashlimit-mode srcip "
-                   f"--hashlimit-above {pps}/sec --hashlimit-burst {pps} -j DROP")
+            self._swap(mech, {"filter": [f"-s {s} -j RETURN" for s in ALLOW] + [
+                f"-p tcp --syn -m hashlimit --hashlimit-name tm_conn --hashlimit-mode srcip "
+                f"--hashlimit-above {conn}/sec --hashlimit-burst {conn * 2} -j DROP",
+                f"-m hashlimit --hashlimit-name tm_pps --hashlimit-mode srcip "
+                f"--hashlimit-above {pps}/sec --hashlimit-burst {pps} -j DROP"]})
             self.param[mech] = {"conn_per_s": conn, "pkt_per_s": pps}
             return self._rec(mech, "set", **self.param[mech], apply_s=round(time.time() - t0, 3))
         if mech == "src_quarantine":
-            self._flush(mech)
-            self._allow_rules(ch, "")
+            allow = [f"-s {s} -j RETURN" for s in ALLOW]
+            out_ex = {QUAR_OUT: []} if HARNESS_V3 else {}
             if self.static_intensity == "prob" and a < 0.999:
                 # a non-member NEW connection is dropped with probability a, decided once (connmark); connections
                 # that drew "pass" work normally, so there is no egress drop at this level
-                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
-                       f"-m statistic --mode random --probability {a:.4f} -j CONNMARK --set-xmark {QMARK_DROP}/{QMARK_MASK}")
-                ns(CC, f"iptables -A {ch} -m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
-                       f"-j CONNMARK --set-xmark {QMARK_PASS}/{QMARK_MASK}")
-                ns(CC, f"iptables -A {ch} -m connmark --mark {QMARK_DROP}/{QMARK_MASK} -j DROP")
+                self._swap(mech, {"filter": allow + [
+                    f"-m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} -m statistic --mode random "
+                    f"--probability {a:.4f} -j CONNMARK --set-xmark {QMARK_DROP}/{QMARK_MASK}",
+                    f"-m conntrack --ctstate NEW -m connmark --mark 0x0/{QMARK_MASK} "
+                    f"-j CONNMARK --set-xmark {QMARK_PASS}/{QMARK_MASK}",
+                    f"-m connmark --mark {QMARK_DROP}/{QMARK_MASK} -j DROP"]}, filter_extra=out_ex)
                 self.param[mech] = {"p_drop": round(a, 4)}
                 return self._rec(mech, "set", p_drop=round(a, 4), apply_s=round(time.time() - t0, 3))
-            ns(CC, f"iptables -A {ch} -j DROP")
             if HARNESS_V3:                             # both directions: no reply / retransmission to a non-member
-                for d in ALLOW:
-                    ns(CC, f"iptables -A {QUAR_OUT} -d {d} -j RETURN")
-                ns(CC, f"iptables -A {QUAR_OUT} -o lo -j RETURN")
-                ns(CC, f"iptables -A {QUAR_OUT} -j DROP")
+                out_ex = {QUAR_OUT: [f"-d {d} -j RETURN" for d in ALLOW] + ["-o lo -j RETURN", "-j DROP"]}
+            self._swap(mech, {"filter": allow + ["-j DROP"]}, filter_extra=out_ex)
             self.param[mech] = "allow-list only"
             return self._rec(mech, "set", apply_s=round(time.time() - t0, 3))
         if mech == "fc_stream_div":

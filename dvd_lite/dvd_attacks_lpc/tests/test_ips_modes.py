@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "mtd_internal")]
 
 import multi_mtd  # noqa: E402
+from _ipt import expand  # noqa: E402
 from tifs import hop  # noqa: E402
 from tifs.config import CC_IP, GCS_IP, GCS_WIFI_IP, MECHS, NET3, move_period_s  # noqa: E402
 
@@ -31,7 +32,7 @@ def make(monkeypatch, mode, t=1_000_000.0):
     ok = types.SimpleNamespace(returncode=0, stdout="")
     clk = Clock(t)
     monkeypatch.setattr(multi_mtd, "time", clk)
-    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.append(cmd) or ok)
+    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.extend(expand(cmd)) or ok)
     monkeypatch.setattr(multi_mtd, "sh", lambda cmd, check=False: calls.append(cmd) or ok)
     monkeypatch.setattr(multi_mtd, "InternalMTD", lambda: types.SimpleNamespace(state={}))
     monkeypatch.setattr(multi_mtd, "load_key", lambda: KEY)
@@ -150,7 +151,7 @@ def test_event_moves_only_on_move_now(monkeypatch):
 def make_static(monkeypatch, si):
     calls = []
     ok = types.SimpleNamespace(returncode=0, stdout="")
-    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.append(cmd) or ok)
+    monkeypatch.setattr(multi_mtd, "ns", lambda c, cmd, check=True: calls.extend(expand(cmd)) or ok)
     monkeypatch.setattr(multi_mtd, "sh", lambda cmd, check=False: calls.append(cmd) or ok)
     im = types.SimpleNamespace(state={}, _start_decoy=lambda: None)
     monkeypatch.setattr(multi_mtd, "InternalMTD", lambda: im)

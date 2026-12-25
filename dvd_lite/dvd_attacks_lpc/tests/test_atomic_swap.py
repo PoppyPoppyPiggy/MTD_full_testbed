@@ -62,6 +62,19 @@ def test_hop_moves_and_overlap_end_are_atomic(monkeypatch, mech):
         assert "REDIRECT" in nat                    # the new port mapping is in the same transaction
 
 
+@pytest.mark.parametrize("mech", ["src_quarantine", "rate_limit"])
+def test_static_level_changes_are_atomic(monkeypatch, mech):
+    mm, calls, _ = make(monkeypatch)
+    mm.static_intensity = "prob"
+    for lv in (0.5, 1.0, 0.75, 1.0):
+        mm.step(vec(mech, lv))
+    ch = mm._chain(mech)
+    assert sum(1 for c in calls if c.startswith("iptables-restore") and ch in c) >= 3
+    for c in calls:
+        assert not re.search(rf"-F {ch}\b", c) or c.startswith("iptables-restore"), c
+        assert not re.match(rf"iptables (-t \w+ )?-A {ch}\b", c), c
+
+
 def test_ip_shuffle_move_is_atomic(monkeypatch):
     mm, calls, clk = make(monkeypatch, "move")
     mm.step(vec("ip_shuffle"))
