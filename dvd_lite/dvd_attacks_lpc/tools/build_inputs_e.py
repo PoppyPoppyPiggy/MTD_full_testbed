@@ -13,10 +13,12 @@ usage: build_inputs_e.py OUTDIR [--interim-wifi OLD_WIFI_JSON]
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 R = Path("/home/user/tifs/results")
 OLD_TIMING = Path("/home/user/tifs/e2e/e2e_20261217/results/mtd_timing/timing_model.json")
+OLD_V2 = Path("/home/user/tifs/e2e/e2e_20261217/results/mtd_wifi_path/effect_for_ppo_v2.json")
 
 
 # EVAL_CRITERIA 25c: pairs whose mechanism rules never match the technique's traffic (port, protocol, interface).
@@ -36,7 +38,8 @@ STRUCTURAL_NO_CONTACT = (
 
 def structural_rows(eff, context="flight"):
     """stop = 0 written so the loader computes it exactly: the no-MTD outcomes of the same (technique, context),
-    relabelled with the mechanism and source="structural_no_contact" (success rate = base -> stop 0)"""
+    relabelled with the mechanism and source="structural_no_contact" (success rate = base -> stop 0).
+    A copied control keeps its standing (EVAL_CRITERIA 30): member rows come from member controls only."""
     out = []
     for m, l, t, why in STRUCTURAL_NO_CONTACT:
         base = [r for r in eff if r.get("mech") == "none" and r.get("tech") == t and r.get("context") == context
@@ -45,9 +48,99 @@ def structural_rows(eff, context="flight"):
                  "source": "structural_no_contact", "reason": why, "copied_from": r.get("cell_id"),
                  # a copied control keeps its recon capability (a mover's structural row per capability; the static
                  # mav_decoy's rows stay untagged = shared)
-                 **({"capability": r["capability"]} if r.get("capability") and m != "mav_decoy" else {})}
+                 **({"capability": r["capability"]} if r.get("capability") and m != "mav_decoy" else {}),
+                 **({"standing": r["standing"]} if r.get("standing") else {})}
                 for r in base if not (m == "mav_decoy" and r.get("capability") == "fullscan")]
     return out
+
+
+# EVAL_CRITERIA 30: the allow-listed member is exempt from the three static source-based mechanisms by rule: each
+# chain starts with `-s <allow-list entry> -j RETURN` for every ALLOW_LIST entry (TIFS_EXTRA_ALLOW included)
+# (mtd_internal/multi_mtd.py: src_quarantine, rate_limit, mav_decoy).  Measured on the ground against the
+# allow-listed Wi-Fi member (effect_for_ppo_v2, attacker 192.168.13.15): 21/21 breached under each, as with no MTD.
+MEMBER_EXEMPT = {m: "multi_mtd.py: `-s <ALLOW_LIST entry> -j RETURN` first in the chain (members exempt); measured "
+                    "ground allow-dev rows 21/21 breached" for m in ("src_quarantine", "rate_limit", "mav_decoy")}
+
+
+def member_exempt_rows(eff, levels=(0.5, 0.75, 1.0)):
+    out = []
+    for r in eff:
+        if r.get("standing") != "member" or r.get("mech") != "none" or r.get("achieved") is None:
+            continue
+        for m, why in MEMBER_EXEMPT.items():
+            for l in levels:
+                out.append({"mech": f"{m}@{l}", "tech": r["tech"], "achieved": r["achieved"], "context": r["context"],
+                            "status": "ok", "standing": "member", "source": "member_exempt", "reason": why,
+                            "copied_from": r.get("cell_id") or r.get("source"),
+                            **({"capability": r["capability"]} if r.get("capability") else {})})
+    return out
+
+
+def member_rows():
+    """§30 member effect rows: plan mb (n=3) and the G1 smoke (n=2) of measure_levels (Wi-Fi member, fullscan,
+    flight), valid rows only; the old allow-listed Wi-Fi rows of effect_for_ppo_v2 (ground, already re-scored with
+    the §17 rules) for the mechanisms whose design has not changed since (none, static, Wi-Fi).  Their movers
+    (old random hop / legacy ip_shuffle, non-atomic rule swap) are not used."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mtd_internal"))
+    from measure_levels import row_valid
+    rows, src = [], {}
+    for name in ("s30_mb", "s30_g1"):
+        last = {}
+        for f in sorted((R / name).glob("rows_*.jsonl")):
+            for r in jl(f):
+                if r.get("standing") == "member" and (r["cell_id"] not in last or row_valid(r)):
+                    last[r["cell_id"]] = r
+        ok = [dict(r, source=name) for r in last.values() if row_valid(r)]
+        rows += ok
+        src[name] = len(ok)
+    v2 = json.loads(OLD_V2.read_text())["rows"]
+    keep = {"none", "src_quarantine", "mav_decoy", "rate_limit", "wifi_psk_rot", "wifi_chan_hop"}
+    old = []
+    for r in v2:
+        if r.get("attacker_ip") != "192.168.13.15" or r.get("achieved") is None:
+            continue
+        m = str(r["mech"]).split("@")[0]
+        if m not in keep:
+            continue
+        mech = "none" if m == "none" else (r["mech"] if "@" in str(r["mech"]) else f"{m}@1.0")
+        old.append({k: v for k, v in r.items() if k not in ("attacker_log",)} |
+                   {"mech": mech, "context": r.get("context") or "ground", "standing": "member",
+                    "source": "old_allowdev_v2"})
+    rows += old
+    src["old_allowdev_v2"] = len(old)
+    return rows, src
+
+
+def member_timing(tm, eff):
+    """§30 member timing (PR 4 attack_surface member_active keys): recon_s_wifi_member (measured duration of the
+    member's Wi-Fi full scan + fingerprint, no-MTD controls), relearn_s_member.ip_shuffle (the member's Wi-Fi /24
+    sweep under the keyed alias, i.e. its recon durations in ip_shuffle_move cells), p_learn.fullscan_wifi (saw_current
+    at recon end, as for the outsider).  recon_extra_fullscan_wifi_s: the same durations minus the outsider's top-ports
+    median, NOT floored (negative = the member's scan is shorter than the recorded wired recon)."""
+    mb = [r for r in eff if r.get("standing") == "member" and r.get("source") in ("s30_mb", "s30_g1")]
+    att = lambda pred: [a for r in mb if pred(r) for a in r.get("attempts", []) if a.get("recon_s") is not None]  # noqa: E731
+    none = [a["recon_s"] for a in att(lambda r: r["mech"] == "none")]
+    ips = [a["recon_s"] for a in att(lambda r: r["mech"].split("@")[0] == "ip_shuffle_move")]
+    if not none:
+        return
+    tm["recon_s_wifi_member"] = {"samples": sorted(none), "n": len(none),
+                                 "source": "EVAL_CRITERIA 30 member no-MTD controls (s30_mb + s30_g1), recon_s"}
+    med = (tm.get("recon_extra_fullscan_s") or {}).get("topports_median_s")
+    if med is not None:
+        tm["recon_extra_fullscan_wifi_s"] = {"samples": sorted(round(s - med, 2) for s in none),
+                                             "topports_median_s": med, "floored": False,
+                                             "source": "recon_s_wifi_member minus the outsider top-ports median"}
+    if ips:
+        tm["relearn_s_member"] = {"ip_shuffle": {"samples": sorted(ips), "n": len(ips),
+                                                 "source": "EVAL_CRITERIA 30 member Wi-Fi /24 sweep under keyed "
+                                                           "ip_shuffle_move (recon_s of those attempts)"}}
+    for mech, key in FS_KEY.items():
+        a = [x for x in att(lambda r, m=mech: r["mech"].split("@")[0] == m) if isinstance(x.get("saw_current"), dict)]
+        if a:
+            k = sum(bool(x["saw_current"].get(key)) for x in a)
+            tm["p_learn"].setdefault("fullscan_wifi", {})["ip_shuffle" if mech == "ip_shuffle_move" else mech] = {
+                "n_runs": len(a), "learned": k, "p": round(k / len(a), 4),
+                "source": "EVAL_CRITERIA 30 member attempts, saw_current at recon end"}
 
 
 FS_KEY = {"mav_port_hop": "ATT_ROUTER", "web_port_hop": "ATT_WEB", "ip_shuffle_move": "ATT_ROUTER"}
@@ -90,6 +183,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--interim-wifi", default="")
+    ap.add_argument("--s30", action="store_true",
+                    help="EVAL_CRITERIA 30/31 inputs: every row tagged standing outsider|member, member rows, member "
+                         "timing keys (E-E main's frozen inputs are not touched: write to another OUTDIR)")
     x = ap.parse_args()
     out = Path(x.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -123,6 +219,19 @@ def main():
                 and key(r) not in have]
         eff += [dict(r, context=r.get("context") or "ground", source="interim_old_wifi_path_1.0") for r in rows]
         src["interim_old_wifi_path_1.0"] = len(rows)
+    # link_flood has no no-MTD row in §23/§25 (not part of those plans); its measured no-MTD rate is the §17 one,
+    # 0/3 in flight and 0/3 on the ground against the wired outsider (effect_for_ppo_v2, kept by effect_corrected).
+    # Without it the trainer refuses every link_flood cell ("no usable no-MTD rate"); with rate 0 the cells cannot
+    # change an outcome and are skipped (missing_effect_cells).  E-E main 2026-12-25 11:46 failed on exactly this.
+    # Same for flight_termination on the ground (0/3: the vehicle is disarmed, §17c G1), which §25b did not plan.
+    # Rule: a (technique, context) with no no-MTD row in the new measurements takes the §17 no-MTD rows of it.
+    have = {(r.get("tech"), r.get("context")) for r in eff if r.get("mech") == "none"}
+    lf = [{k: v for k, v in r.items() if k != "attacker_log"} | {"source": "s17_v2_no_mtd"}
+          for r in json.loads(OLD_V2.read_text())["rows"]
+          if r.get("mech") == "none" and r.get("attacker_ip") is None and r.get("achieved") is not None
+          and r.get("context") and (r.get("tech"), r.get("context")) not in have]
+    eff += lf
+    src["s17_v2_no_mtd"] = sorted({f"{r['tech']}|{r['context']}" for r in lf})
     # EVAL_CRITERIA 25d: recon capability of each mover row and its no-MTD control.  §23 M2 and §25 E-B rows were
     # measured with the top-ports outsider; §25d rows carry "fullscan" themselves; static-mechanism rows are shared
     movers = {"ip_shuffle", "ip_shuffle_move", "ip_shuffle_block", "mav_port_hop", "web_port_hop"}
@@ -133,10 +242,28 @@ def main():
                 r["capability"] = "topports"
             else:
                 r.pop("capability", None)
+    if x.s30:
+        # every row measured so far is an outsider row: wired outsider (§23, §25, §25d) or the Wi-Fi attacker of
+        # §25b, which joined the C2 Wi-Fi but is NOT on the allow-list (extra_allow [])
+        for r in eff:
+            r.setdefault("standing", "outsider")
+        # §25b's Wi-Fi mechanisms (PSK rotation, channel hop) act on the link, not on the source: with the ACL off in
+        # those cells the allow-list entry changes nothing, so the same rows stand for the member (copies, labelled)
+        cp = [dict(r, standing="member", source="s25b_wifi_member_copy",
+                   reason="link mechanism, ACL off in the cell: allow-list entry irrelevant")
+              for r in eff if r.get("source") == "s25b_wifi"]
+        mrows, msrc = member_rows()
+        eff += cp + mrows
+        src.update(msrc, s25b_wifi_member_copy=len(cp))
+        ex = member_exempt_rows(eff)
+        eff += ex
+        src["member_exempt"] = len(ex)
     src["capability"] = {c: sum(1 for r in eff if r.get("capability") == c) for c in ("topports", "fullscan")}
     st = structural_rows(eff)
     eff += st
     src["structural_no_contact"] = len(st)
+    if x.s30:
+        src["standing"] = {s: sum(1 for r in eff if r.get("standing") == s) for s in ("outsider", "member")}
     (out / "effect_e.json").write_text(json.dumps({"rows": eff, "sources": src}, default=str))
 
     res, rs = [], {}
@@ -176,6 +303,8 @@ def main():
         tm["p_learn_note"] = (tm.get("p_learn_note", "") + " | ip_shuffle replaced by the keyed-alias M3 sweep "
                               "(2026-12-25)")
     fullscan_timing(tm, eff)
+    if x.s30:
+        member_timing(tm, eff)
     (out / "timing_e.json").write_text(json.dumps(tm, indent=1, default=str))
     print(json.dumps({"effect": src, "resources": rs, "timing_relearn": bool(tm.get("relearn_s"))}))
 
