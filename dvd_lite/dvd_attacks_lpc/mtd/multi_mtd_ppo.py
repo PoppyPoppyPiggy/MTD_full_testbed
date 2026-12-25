@@ -1726,7 +1726,10 @@ def main():
     if getattr(env, "types", None):
         env.set_type(env.mix_w[0][0])
         for nm, t in env.types.items():                # every type's own rows must cover the cells
-            miss_t = missing_effect_cells(t["S"], t["base"], techs, env._masks, t["base_ctx"],
+            # typed traces: only the techniques this type's own traces contain (a member trace has no link_flood)
+            techs_t = ({tc for g in env.all_runs if str(g["attacker_type"].iloc[0]) == nm
+                        for tc in g["path"].iloc[0].split(">")} if env.typed else techs)
+            miss_t = missing_effect_cells(t["S"], t["base"], techs_t, env._masks, t["base_ctx"],
                                           top_only=(set(t["timing"]["moving"]) & set(rp_movers()))
                                           if x.action_space == "rate" else set())
             if miss_t and x.missing_effect == "refuse":
@@ -1738,7 +1741,9 @@ def main():
     # rate action: the movers' effect rows are read at their top allowed level only (RateEnv.step sets it; the
     # rate itself acts through the timing race and the per-level COST rows, rate_policy._use_at)
     movers = (set((env.timing or {}).get("moving", {})) & set(rp_movers())) if x.action_space == "rate" else set()
-    miss = missing_effect_cells(env.S, env.base, techs, env._masks, env.base_ctx, top_only=movers)
+    # mixed population: checked per type above (each type's rows, each type's techniques)
+    miss = ([] if getattr(env, "types", None) else
+            missing_effect_cells(env.S, env.base, techs, env._masks, env.base_ctx, top_only=movers))
     h_src["missing_effect_cells"] = {"policy": x.missing_effect, "cells": [list(c) for c in miss]}
     # the rate action's cost line interpolates the movers' per-level cost rows (rate_policy._use_at): a level with
     # no cost row reads as 0 use there and would understate the cost of mid rates

@@ -73,3 +73,27 @@ def test_typed_traces_weight_types_by_replays(tmp_path):
     bt = rep["baselines"]["no_mtd"]["by_type"]
     share = bt["member_active"]["n"] / (bt["member_active"]["n"] + bt["outsider_active"]["n"])
     assert abs(share - 0.75) < 0.15
+
+
+def test_each_type_is_checked_only_on_its_own_techniques(tmp_path):
+    # member traces without mode_inject, and no member-standing reference for mode_inject: the member type must not
+    # be refused for cells it never meets (PC dry run: member traces have no link_flood)
+    d = pd.read_csv(FX / "pred.csv")
+    m = d.copy()
+    m["run_id"] = m["run_id"].astype(str) + "_m"
+    m = m[m["label"] != "mode_inject"]
+    m["path"] = "recon_scan>mavlink_fingerprint"
+    d["attacker_type"], m["attacker_type"] = "outsider_active", "member_active"
+    pd.concat([d, m]).to_csv(tmp_path / "pred.csv", index=False)
+    eff, tm = inputs(tmp_path)
+    e = json.loads(eff.read_text())
+    e["rows"] = [dict(r, standing="outsider") if r["tech"] == "mode_inject" and "standing" not in r else r
+                 for r in e["rows"]]
+    e["rows"] = [r for r in e["rows"] if not (r["tech"] == "mode_inject" and r.get("standing") == "member")]
+    eff2 = tmp_path / "eff2.json"
+    eff2.write_text(json.dumps(e))
+    r = cli(tmp_path, tmp_path / "pred.csv", "--attack-surface-mix", "outsider_active:0.5,member_active:0.5",
+            "--effect", str(eff2))
+    if r.returncode != 0 and "no held-out run of type" in r.stderr:
+        pytest.skip("the fixture's split left one type without a held-out run")
+    assert r.returncode == 0, r.stderr[-2000:]
