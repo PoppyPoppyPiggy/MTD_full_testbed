@@ -1676,6 +1676,22 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - web_port_hop static p_learn이 0.0이라는 기존 값은 다시 확인한다.
 - 재현 검사에서 PPO 예측은 0.56에서 0.35 아래로 내려간다. ACL만은 그대로다.
 
+### §39b 추가: 두 포트 이동 동시 (2026-12-26 07:4x KST, s39 측정 중 등록)
+
+- 이 추가를 등록할 때 s39 첫 8칸(수준 섞임)의 결과 줄을 봤다. 모두 목표 도달이었다.
+- 이유:
+  - §37 PPO는 mav_port_hop과 web_port_hop을 함께 켰다.
+  - 둘 다 켜면 MAVLink 끝점이 모호해진다. 멤버에게 알 수 없는 높은 포트가 두 개 보이고, 공격자 규칙(tifs/testbed.py unknown_mav_port)은 그중 가장 낮은 포트를 고른다.
+  - 시뮬레이터에는 이 효과가 _ambiguity_stop(q)으로 있다. 다만 외부자에게서 잰 값이다.
+- 측정:
+  - plan s39b: both_port_hop_rate@{20, 60, 120, 600, static} × (param_extract, mode_inject), 반복 10, 모두 100칸.
+  - 두 포트는 같은 ρ에서 각자 포아송 이벤트로 옮긴다. results/s39b에 쓴다.
+- 적합:
+  - 칸 도달률과 P(연결 시점에 현재 MAVLink 포트를 앎)을 수준별 Wilson CI로 낸다.
+  - 멤버의 q(ρ)는 다음 비율로 둔다: 1 − P(현재 MAVLink 포트를 앎 | both) / P(현재 MAVLink 포트를 앎 | mav만, 같은 ρ).
+  - q(ρ)가 수준 사이에서 다르지 않으면(CI 겹침) 합친 q를 쓴다.
+  - 시뮬레이터의 멤버 ambiguity q를 이 값으로 바꾼다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.

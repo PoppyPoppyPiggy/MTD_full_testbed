@@ -121,9 +121,13 @@ S39_LEVELS = ("20", "60", "120", "600", "static")
 PLANS["s39"] = ([(MB_PREFIX + f"mav_port_hop_rate@{p}", t) for p in S39_LEVELS for t in ("param_extract", "mode_inject")]
                 + [(MB_PREFIX + f"web_port_hop_rate@{p}", "cc_bruteforce") for p in S39_LEVELS]
                 + [(MB_PREFIX + "none", t) for t in _G1_T["none"]])
-SHUFFLE_SEED = {"s36": 3600, "s39": 3900}
-RATE_SEED = {"s36": 36000, "s39": 39000}
-RATE_MECHS = {"ip_shuffle_rate": "ip_shuffle", "mav_port_hop_rate": "mav_port_hop", "web_port_hop_rate": "web_port_hop"}
+# §39b (addendum): both port hops on at the same rate (as the §37 PPO ran them), each its own Poisson stream, x the
+# MAVLink techniques (the two unknown high ports make the MAVLink endpoint ambiguous)
+PLANS["s39b"] = [(MB_PREFIX + f"both_port_hop_rate@{p}", t) for p in S39_LEVELS for t in ("param_extract", "mode_inject")]
+SHUFFLE_SEED = {"s36": 3600, "s39": 3900, "s39b": 3950}
+RATE_SEED = {"s36": 36000, "s39": 39000, "s39b": 39500}
+RATE_MECHS = {"ip_shuffle_rate": "ip_shuffle", "mav_port_hop_rate": "mav_port_hop", "web_port_hop_rate": "web_port_hop",
+              "both_port_hop_rate": "mav_port_hop"}
 
 
 class RateStepper:
@@ -137,12 +141,14 @@ class RateStepper:
         self.th = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
-        nxt = time.time() + self.rng.expovariate(self.rho) if self.rho > 0 else None
+        movers = self.mover if isinstance(self.mover, (list, tuple)) else [self.mover]
+        nxt = {m: (time.time() + self.rng.expovariate(self.rho) if self.rho > 0 else None) for m in movers}
         while not self.stop.is_set():
             self.mm.step(self.a)
-            if nxt is not None and time.time() >= nxt:
-                self.mm.move_now(self.mover)
-                nxt = time.time() + self.rng.expovariate(self.rho)
+            for m in movers:
+                if nxt[m] is not None and time.time() >= nxt[m]:
+                    self.mm.move_now(m)
+                    nxt[m] = time.time() + self.rng.expovariate(self.rho)
             time.sleep(0.2)
 
     def __enter__(self):
@@ -242,7 +248,7 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    shared = x.plan in ("prio", "prio2", "s36", "s39")
+    shared = x.plan in ("prio", "prio2", "s36", "s39", "s39b")
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
@@ -296,7 +302,7 @@ def cmd_run(x):
                        if fs else STACK_ENV)
             known0, lnet, lskip = DEFAULT_KNOWN, "", ()
         mech, _, lvl = spec.partition("@")
-        ips_mode, rho = None, None
+        ips_mode, rho, both = None, None, mech == "both_port_hop_rate"
         if mech in RATE_MECHS:                        # §36/§39: keyed mover, Poisson event moves at rho = 1 / P
             rho = 0.0 if lvl == "static" else 1.0 / float(lvl)
             mech, lvl = RATE_MECHS[mech], 1.0
@@ -308,11 +314,14 @@ def cmd_run(x):
         a = [0.0] * len(MECHS)
         if mech != "none":
             a[MECHS.index(mech)] = lvl
+        if both:
+            a[MECHS.index("web_port_hop")] = lvl
+        movers_ev = ("mav_port_hop", "web_port_hop") if both else (mech,)
         prep = prepare(x.context)
         rdir = out / "runs" / cid
         rdir.mkdir(parents=True, exist_ok=True)
         mm = MultiMTD(in_flight=(x.context == "flight"), static_intensity="prob", ips_mode=ips_mode,
-                      event_moves=(mech,) if rho is not None else ())
+                      event_moves=movers_ev if rho is not None else ())
         mm.revert_all()
         procs, _br = start_captures(rdir)
         t_cap0 = time.time()
@@ -389,7 +398,8 @@ def cmd_run(x):
                                  "join": join})
             elif mech != "none":
                 with (RateStepper(mm, a, rho, random.Random(RATE_SEED.get(x.plan, 36000)
-                                                            + PLANS[x.plan].index((s, tech)) + 1000 * k), mover=mech)
+                                                            + PLANS[x.plan].index((s, tech)) + 1000 * k),
+                                 mover=list(movers_ev))
                       if rho is not None else Stepper(mm, a)):
                     time.sleep(1.0)
                     run()
