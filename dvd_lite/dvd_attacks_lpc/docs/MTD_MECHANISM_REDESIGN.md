@@ -151,3 +151,17 @@ If either gate fails, (d) cannot show a difference and is not run.
 - P1, outsider alone with the ACL forced: every arm ties at R ≈ 1 (the ACL stops it). Reported, not a test.
 - P2, member alone: only the movers and the Wi-Fi mechanisms act. PPO beats the fine constant rate only if CTI's stage signal varies during the member's attack. Given §22 (CTI nearly constant during the attacks the movers stop), the expected result is a tie, |ΔR| < 0.01.
 - P3, mix: a gain over the constant rate is possible only if CTI separates the types (G2). Mover cost then goes to member episodes. Expected ΔR ≤ +0.02, and a tie is not excluded. The decision rule is that of §20.
+
+**Gates passed (PC, 2026-12-25).**
+- G1: against an active Wi-Fi member, mav_port_hop@1.0 does not stop it (4/4 breach). web_port_hop@1.0 does: 1/2 breach, through a possible rule-swap gap that the PC is checking. Keyed ip_shuffle lets 1/6 through.
+- G2: the wired-only CTI is blind to members (AUC 0.5). The pooled wired + Wi-Fi CTI separates outsider from member at AUC 1.0, 0.93 and 0.80 at 10, 30 and 60 s.
+- The mix therefore uses the pooled CTI trace (PRED with column `attacker_type`). E-E main stays on cti_live, as registered.
+
+**Code (PR 4)**
+- `--attack-surface-mix outsider_active:0.5,member_active:0.5`.
+- Each type has its own effect rows (its standing), its own timing race, and its own relearn times (`relearn_s` / `relearn_s_member`).
+- The member's measured Wi-Fi full-scan duration (`recon_s_wifi_member.samples`) replaces recorded recon + extra.
+- Untyped traces: the type is a CRN draw per episode.
+- Typed traces (`attacker_type`): training draws the type from the weights. Evaluation replays each held-out run `round(reps · w_t N / n_t)` times, so each type's share of episodes matches its weight.
+- The type never enters the observation. Reports carry `by_type` and `type_ep`.
+- Limitation: the trajectory-cluster bootstrap resamples runs, so the type share varies across resamples. That makes the intervals somewhat wider; it does not bias them.

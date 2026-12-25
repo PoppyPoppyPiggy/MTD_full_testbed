@@ -334,6 +334,8 @@ class TraceEnv:
         # knows before any recon (published default endpoints), whether a re-scan must find the moved endpoint, and
         # whether the CTI sees the recon windows.
         self.surface = None
+        # mixed attacker population (--attack-surface-mix): per-type surface, timing and effect rows; None = one type
+        self.types, self.mix_w, self.typed, self.type_rep, self.atype = None, None, False, {}, None
 
     # --------------------------------------------------------------- common random numbers (2026-12-17)
     # Every random decision of an episode is a uniform draw named by (site, step k, mechanism i, retry r).  In
@@ -347,6 +349,7 @@ class TraceEnv:
     U_MOVE, U_EXPO = 13, 14                         # move-rate policy only (mtd/rate_policy.py)
     U_RELEARN_S = 15                                # measured per-mechanism relearn time (timing "relearn_s")
     U_DITHER = 16                                   # continuous static intensity: time-sharing draw (rate_policy)
+    U_TYPE, U_RDIRECT, U_RDIRECT_RETRY = 17, 18, 19  # mixed population: attacker type; measured recon duration
 
     def _u(self, *name):
         v = self._draw.get(name)
@@ -608,7 +611,33 @@ class TraceEnv:
                         mk[i, j] = False
         return mk
 
+    def set_type(self, name):
+        """switch the episode's attacker type (mixed population): its surface, timing race and effect rows"""
+        t = self.types[name]
+        self.atype = name
+        self.surface, self.timing, self.S, self.base, self.base_ctx = (t["surface"], t["timing"], t["S"], t["base"],
+                                                                       t["base_ctx"])
+
+    def _draw_type(self):
+        """attacker type of an untyped episode: a common-random-number draw against the mix weights"""
+        u, c = self._u(self.U_TYPE), 0.0
+        for name, w in self.mix_w:
+            c += w
+            if u < c:
+                return name
+        return self.mix_w[-1][0]
+
     def reset(self, run=None):
+        if run is None and self.types and self.typed:
+            # typed traces: draw the type from the mix weights, then one of its training runs
+            u, c, name = self.rng.random(), 0.0, self.mix_w[-1][0]
+            for nm, w in self.mix_w:
+                c += w
+                if u < c:
+                    name = nm
+                    break
+            pool = [g for g in self.runs if str(g["attacker_type"].iloc[0]) == name] or self.runs
+            run = pool[self.rng.randrange(len(pool))]
         self.g = self.runs[self.rng.randrange(len(self.runs))] if run is None else run
         self.t, self.lv = 0, np.zeros(M, dtype=int)
         self.path = self.g["path"].iloc[0].split(">")
@@ -632,6 +661,8 @@ class TraceEnv:
         self.on_since = [None] * M           # window from which each mechanism has been on without a break
         self.on_hist = [[] for _ in range(M)]  # (window, on) at every on/off transition
         self._draw = {}
+        if self.types:
+            self.set_type(str(self.g["attacker_type"].iloc[0]) if self.typed else self._draw_type())
         self.phase = [self._u(self.U_PHASE, i) for i in range(M)] if self.timing else None
         if self.timing:
             pl = self.timing["p_learn_used"]
@@ -657,6 +688,15 @@ class TraceEnv:
                     self._D_ep = float(ds[min(len(ds) - 1, int(self._u(self.U_D) * len(ds)))])
                 durs = [b - a for a, b in self.timing["recon"].values()] or [0.0]
                 self._recon_median = float(np.median(durs))
+                dr = self.timing.get("recon_direct_samples")
+                if dr:
+                    # measured duration of this attacker's own scan: the recorded recon window is replaced by it
+                    # (the extra is the difference, negative for a scan shorter than the recorded one)
+                    rt = self._recon_times()
+                    rd = (rt[1] - rt[0]) if rt else self._recon_median
+                    pick = lambda u: float(dr[min(len(dr) - 1, int(u * len(dr)))])      # noqa: E731
+                    self.recon_extra = pick(self._u(self.U_RDIRECT)) - rd
+                    self.recon_extra_retry = pick(self._u(self.U_RDIRECT_RETRY)) - rd
         self.hop_seen = {}                   # step k -> mav_port_hop was on in some window of the step
         self.amb_done = set()                # steps whose port-hop outcome _ambiguity_stop decided
         self.amb_ident = None                # last scan's MAVLink identification: None (no scan yet), True, False
@@ -894,7 +934,11 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
         reps = env.eval_reps
     for ri, run in enumerate(env.test_runs if runs is None else runs):
         rk = run_key(run)
-        for rep in range(reps):
+        reps_r = reps
+        if getattr(env, "typed", False) and env.type_rep:
+            # typed traces: replays per run scaled so that the episodes of each type match the mix weights
+            reps_r = max(1, int(round(reps * env.type_rep[str(run["attacker_type"].iloc[0])])))
+        for rep in range(reps_r):
             env.rng.seed(seed * 100003 + rk % 100003 * 1009 + rep)
             env.crn = (seed, rk, rep)                      # CRN table: draws named per episode (TraceEnv._u)
             env._tg = torch.Generator().manual_seed(seed * 7919 + rk * 31 + rep)   # stochastic-policy sampling
@@ -919,6 +963,7 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
             if info["breach"] and t_last is not None and t_att is not None:
                 q[max(0, t_last - t_att):] = 0.0
             out.append({"run": str(run["run_id"].iloc[0]), "scenario": run_scenario(run), "context": env.ctx,
+                        "type": env.atype or "",
                         "breach": info["breach"],
                         "R": float(q.mean()), **dict(zip(RESOURCES, u / n))})
             lvl.append(lv_sum / n)
@@ -932,6 +977,10 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
                               "resource_use": {k: float(g[k].mean()) for k in RESOURCES}}
                           for c, g in df.groupby("context")},
            "mean_intensity": dict(zip(MECHS, np.mean(lvl, 0).round(3).tolist())),
+           # mixed population: results per attacker type (reported per type, MTD_MECHANISM_REDESIGN §9)
+           "by_type": ({t: {"n": int(len(g)), "breach": float(g.breach.mean()), "R": float(g.R.mean())}
+                        for t, g in df.groupby("type")} if (df["type"] != "").any() else None),
+           "type_ep": df["type"].tolist() if (df["type"] != "").any() else None,
            # per episode, in a fixed (run, rep) order with common random numbers: for paired comparisons
            "breach_ep": df.breach.astype(int).tolist(),
            "R_ep": df.R.astype(float).tolist(),              # per-episode resilience, same order (paired R)
@@ -941,6 +990,118 @@ def evaluate(env, policy, runs=None, reps=20, seed=123, budgets=None, tol=0.02):
         res["feasible"] = {k: bool(use[k] <= b + tol) for k, b in zip(RESOURCES, budgets)}
         res["feasible_all"] = all(res["feasible"].values())
     return res
+
+
+def type_rep_factors(env):
+    """typed traces: replay factor per type so that each type's share of the evaluated episodes equals its mix
+    weight (factor = w_t N / n_t over the held-out runs; rounded per run, max(1, .))"""
+    if not env.typed:
+        return {}
+    ts = [str(g["attacker_type"].iloc[0]) for g in env.test_runs]
+    n = {t: ts.count(t) for t in set(ts)}
+    missing = [t for t, _ in env.mix_w if not n.get(t)]
+    if missing:
+        raise SystemExit(f"--attack-surface-mix: no held-out run of type {missing}")
+    return {t: w * len(ts) / n[t] for t, w in env.mix_w}
+
+
+def surface_timing(surf, tm, base_timing, x):
+    """timing of the race for one attack-surface profile: a copy of base_timing with the profile's P(learn), recon
+    duration (extra over the recorded recon, or a measured duration of its own), retry re-scan, observe delay and
+    relearn times.  Returns (timing, report entry)."""
+    from tifs import attack_surface as asf
+    t = dict(base_timing)
+    name = surf.get("file") or surf.get("name") or x.attack_surface
+    if x.attack_surface_mix:                        # mixed population: each type's standing decides its moving set
+        mv = dict(TraceEnv.ENDPOINT_MOVING)
+        if surf["standing"] == "member" and x.ip_shuffle_design == "legacy":
+            mv.pop("ip_shuffle")
+        t["moving"] = mv
+    rk = asf.timing_key(surf, "recon_extra")
+    dk = asf.timing_key(surf, "recon_s")
+    direct = dk is not None and dk in tm
+    if surf["recon"] == "active" and not direct and rk not in tm:
+        raise SystemExit(f"timing model has no {rk}" + (f" or {dk}" if dk else "") + f" (needed by {name})")
+    full_x = tm[rk]["samples"] if rk in tm else []
+    n_ports = lambda r: r[1] - r[0]                         # noqa: E731
+    # recon time of an active scan grows with the ports it covers: the measured full-scan extra (65535 ports,
+    # over the recorded top-251 recon) scaled by the share of ports scanned (assumption, stated in the report)
+    scale = lambda r: max(0.0, (n_ports(r) - 251) / (65535 - 251))   # noqa: E731
+    t["recon_direct_samples"] = None
+    if surf["recon"] == "active":
+        t["p_learn_used"] = asf.p_learn(surf, tm, "scan_ports")
+        t["p_learn_retry"] = asf.p_learn(surf, tm, "rescan_ports")
+        if direct:
+            # a measured duration of this attacker's own full scan (e.g. the member's Wi-Fi scan, shorter than the
+            # recorded wired recon): replaces recorded recon + extra, for the first scan and every re-scan
+            if asf.capability(surf) != "fullscan" or not port_overlap_full(surf["rescan_ports"]):
+                raise SystemExit(f"{dk}: a measured full-scan duration needs full-range scans and re-scans ({name})")
+            t["recon_direct_samples"] = [float(v) for v in tm[dk]["samples"]]
+            t["recon_extra_samples"] = t["recon_extra_retry_samples"] = [0.0]
+        else:
+            t["recon_extra_samples"] = [scale(surf["scan_ports"]) * v for v in full_x]
+            t["recon_extra_retry_samples"] = [scale(surf["rescan_ports"]) * v for v in full_x]
+    else:
+        t["p_learn_used"] = asf.p_learn(surf, tm)
+        t["p_learn_retry"] = asf.p_learn(surf, tm)
+        if not x.observe_delay_samples:
+            raise SystemExit("a passive --attack-surface needs --observe-delay-samples (measured delays)")
+        ds = json.loads(Path(x.observe_delay_samples).read_text())
+        if isinstance(ds, dict) and "samples" not in ds and "hops" in ds:
+            # raw observe-delay measurement (tools/measure_observe_delay: one record per hop): the delay from
+            # the hop to the member seeing the new port on the wire
+            ds = [h["d_wire_s"] for h in ds["hops"] if h.get("d_wire_s") is not None]
+        elif isinstance(ds, dict):
+            if "samples" not in ds:
+                raise SystemExit(f"{x.observe_delay_samples}: expected a list, {{'samples': [...]}} or "
+                                 f"{{'hops': [{{'d_wire_s': ...}}]}}")
+            ds = ds["samples"]
+        surf["observe_delay_samples"] = [float(v) for v in ds]
+        t["observe_delay_samples"] = surf["observe_delay_samples"]
+        t["observe_delay_s"] = float(np.median(ds))
+    # measured relearn time per mechanism, of THIS attacker's standing (relearn_s / relearn_s_member): never pooled
+    t["relearn_s"] = tm.get(asf.timing_key(surf, "relearn"))
+    rep_ = {**{k: v for k, v in surf.items() if k != "observe_delay_samples"},
+            "p_learn_used": t["p_learn_used"], "p_learn_retry": t["p_learn_retry"],
+            "recon_duration": (f"measured {dk}" if direct else f"recorded recon + {rk} x port share"),
+            "relearn_field": asf.timing_key(surf, "relearn") if t["relearn_s"] else None,
+            "observe_delay_file": x.observe_delay_samples or None,
+            "n_observe_delay_samples": len(surf.get("observe_delay_samples") or [])}
+    return t, rep_
+
+
+def port_overlap_full(r):
+    return r[0] <= 1 and r[1] >= 65536
+
+
+def build_mix(env, mix, tm, x, h_src, pred):
+    """mixed attacker population (MTD_MECHANISM_REDESIGN §9 (d)): each episode's attacker type is drawn from the
+    mix weights (or is the trace's own type, pred column attacker_type) and hidden from every policy.  Per type:
+    the profile's timing race and the effect rows of its own standing (never pooled across standings)."""
+    global EFFECT_STANDING
+    types = {}
+    for name, w, prof in mix:
+        EFFECT_STANDING = prof["standing"]
+        S_t, base_t = load_effect(x.effect)
+        bctx_t = load_effect_base_ctx(x.effect)
+        tim, rep_ = surface_timing(prof, tm, env.timing, x)
+        types[name] = {"w": w, "surface": prof, "timing": tim, "S": S_t, "base": base_t, "base_ctx": bctx_t}
+        h_src.setdefault("attack_surface_mix", {})[name] = {"weight": w, **rep_}
+    EFFECT_STANDING = None
+    env.types = types
+    env.mix_w = [(n, w) for n, w, _ in mix]
+    env.typed = "attacker_type" in pred.columns
+    if env.typed:
+        bad = sorted(set(pred["attacker_type"].astype(str)) - set(types))
+        if bad:
+            raise SystemExit(f"pred column attacker_type has types {bad} not in --attack-surface-mix")
+    # the setup below (masks, missing-cell checks) sees the union of the types' moving sets
+    mv = {}
+    for t in types.values():
+        mv.update(t["timing"]["moving"])
+    env.timing = {**env.timing, "moving": mv}
+    env.surface = types[mix[0][0]]["surface"]
+    env.set_type(mix[0][0])
 
 
 def run_scenario(g):
@@ -1284,6 +1445,10 @@ def main():
     ap.add_argument("--attack-surface", default="",
                     help="attack-surface / recon profile (tifs/attack_surface.py): outsider_active, member_passive, "
                          "or a JSON file; empty or 'registered' = the registered attacker. Needs --timing-model")
+    ap.add_argument("--attack-surface-mix", default="",
+                    help="mixed attacker population, e.g. outsider_active:0.5,member_active:0.5: each episode's type "
+                         "is drawn from these weights (or read from pred column attacker_type) and hidden from the "
+                         "policy; each type uses its own timing race and the effect rows of its own standing")
     ap.add_argument("--observe-delay-samples", default="",
                     help="with a passive --attack-surface: JSON list (or {'samples': [...]}) of measured observe delays")
     # move-rate action and decision epochs (2026-12-23, mtd/rate_policy.py, docs/PPO_RATE_POLICY.md)
@@ -1343,6 +1508,27 @@ def main():
         if surf is not None:
             asf.validate(surf, x)
             x.attacker_standing = surf["standing"]
+    mix = None
+    if x.attack_surface_mix:
+        from tifs import attack_surface as asf
+        if x.attack_surface or x.effect_standing:
+            raise SystemExit("--attack-surface-mix sets the profiles and their standings itself: drop "
+                             "--attack-surface / --effect-standing")
+        mix = []
+        for kv in x.attack_surface_mix.split(","):
+            name, _, w = kv.partition(":")
+            prof = asf.load(name)
+            if prof is None:
+                raise SystemExit(f"--attack-surface-mix: {name} is not a profile")
+            asf.validate(prof, x)
+            prof["name"] = name
+            mix.append((name, float(w or "nan"), prof))
+        ws = [w for _, w, _ in mix]
+        if len({n for n, _, _ in mix}) != len(mix) or not all(w > 0 for w in ws) or abs(sum(ws) - 1) > 1e-6:
+            raise SystemExit("--attack-surface-mix: distinct profiles with positive weights summing to 1")
+        if len({asf.capability(p) for _, _, p in mix}) > 1:
+            raise SystemExit("--attack-surface-mix: the profiles must share one recon capability (one set of "
+                             "capability-tagged effect rows)")
     if x.skip_baselines and (not x.seed_list or x.warm_start == "static"):
         raise SystemExit("--skip-baselines is for --seed-list training processes without --warm-start static")
     if x.stop_rule == "until_end" and (x.timing_model or x.train_profile == "A2" or x.attacker_levels):
@@ -1377,8 +1563,10 @@ def main():
     if len(caps) > 1 and EFFECT_CAPABILITY is None:
         raise SystemExit(f"effect file has rows of several recon capabilities {sorted(caps)}: choose one with "
                          f"--effect-capability (they must not be pooled)")
-    if x.attack_surface and x.attack_surface != "registered":
-        from tifs import attack_surface as _asf
+    from tifs import attack_surface as _asf
+    if mix is not None:
+        cap_eff = _asf.capability(mix[0][2])
+    elif x.attack_surface and x.attack_surface != "registered":
         cap_eff = _asf.capability(_asf.load(x.attack_surface))      # the profile sets the capability itself
     else:
         cap_eff = x.recon_capability
@@ -1389,6 +1577,8 @@ def main():
     global EFFECT_STANDING
     EFFECT_STANDING = x.effect_standing or None
     stands = {r.get("standing") for r in json.loads(Path(x.effect).read_text())["rows"]} - {None}
+    if mix is not None:
+        EFFECT_STANDING = mix[0][2]["standing"]        # setup only; build_mix loads every type's own rows
     if len(stands) > 1 and EFFECT_STANDING is None:
         raise SystemExit(f"effect file has rows of several attacker standings {sorted(stands)}: choose one with "
                          f"--effect-standing (they must not be pooled)")
@@ -1398,6 +1588,8 @@ def main():
             raise SystemExit(f"--effect-standing {EFFECT_STANDING} but --attack-surface {x.attack_surface} is a "
                              f"{st_prof}: the effect rows and the attacker would differ")
     S, base = load_effect(x.effect)
+    if mix is not None:
+        EFFECT_STANDING = None
     if x.scenarios:
         missing = sorted({t for r in pred["path"].unique() for t in r.split(">")} - set(base))
         if missing:
@@ -1440,6 +1632,8 @@ def main():
     env.obs_mask = None if x.obs_mask == "none" else x.obs_mask
     env.retries = x.retries
     h_src["obs_mask"] = x.obs_mask
+    if mix is not None and not x.timing_model:
+        raise SystemExit("--attack-surface-mix needs --timing-model")
     if x.timing_model:
         tm = json.loads(Path(x.timing_model).read_text())
         pl = {m: v["p"] for m, v in tm["p_learn"]["topports"].items()}
@@ -1469,44 +1663,10 @@ def main():
                                  "timing_mechanisms": sorted(moving), "observe_delay_s": x.observe_delay,
                                  "overlap_s": x.hop_overlap, "move_model": x.move_model}
     if surf is not None:
-        from tifs import attack_surface as asf
-        rk = asf.timing_key(surf, "recon_extra")
-        if surf["recon"] == "active" and rk not in tm:
-            raise SystemExit(f"timing model has no {rk} (needed by --attack-surface {x.attack_surface})")
-        full_x = tm[rk]["samples"] if rk in tm else []
-        n_ports = lambda r: r[1] - r[0]                         # noqa: E731
-        # recon time of an active scan grows with the ports it covers: the measured full-scan extra (65535 ports,
-        # over the recorded top-251 recon) scaled by the share of ports scanned (assumption, stated in the report)
-        scale = lambda r: max(0.0, (n_ports(r) - 251) / (65535 - 251))   # noqa: E731
-        if surf["recon"] == "active":
-            env.timing["p_learn_used"] = asf.p_learn(surf, tm, "scan_ports")
-            env.timing["p_learn_retry"] = asf.p_learn(surf, tm, "rescan_ports")
-            env.timing["recon_extra_samples"] = [scale(surf["scan_ports"]) * v for v in full_x]
-            env.timing["recon_extra_retry_samples"] = [scale(surf["rescan_ports"]) * v for v in full_x]
-        else:
-            env.timing["p_learn_used"] = asf.p_learn(surf, tm)
-            env.timing["p_learn_retry"] = asf.p_learn(surf, tm)
-            if not x.observe_delay_samples:
-                raise SystemExit("a passive --attack-surface needs --observe-delay-samples (measured delays)")
-            ds = json.loads(Path(x.observe_delay_samples).read_text())
-            if isinstance(ds, dict) and "samples" not in ds and "hops" in ds:
-                # raw observe-delay measurement (tools/measure_observe_delay: one record per hop): the delay from
-                # the hop to the member seeing the new port on the wire
-                ds = [h["d_wire_s"] for h in ds["hops"] if h.get("d_wire_s") is not None]
-            elif isinstance(ds, dict):
-                if "samples" not in ds:
-                    raise SystemExit(f"{x.observe_delay_samples}: expected a list, {{'samples': [...]}} or "
-                                     f"{{'hops': [{{'d_wire_s': ...}}]}}")
-                ds = ds["samples"]
-            surf["observe_delay_samples"] = [float(v) for v in ds]
-            env.timing["observe_delay_samples"] = surf["observe_delay_samples"]
-            env.timing["observe_delay_s"] = float(np.median(ds))
+        env.timing, h_src["attack_surface"] = surface_timing(surf, tm, env.timing, x)
         env.surface = surf
-        h_src["attack_surface"] = {**{k: v for k, v in surf.items() if k != "observe_delay_samples"},
-                                   "p_learn_used": env.timing["p_learn_used"],
-                                   "p_learn_retry": env.timing["p_learn_retry"],
-                                   "observe_delay_file": x.observe_delay_samples or None,
-                                   "n_observe_delay_samples": len(surf.get("observe_delay_samples") or [])}
+    if mix is not None:
+        build_mix(env, mix, tm, x, h_src, pred)
     env.breach_rule, env.decoy_model = x.breach_rule, x.decoy_model
     h_src["fidelity"] = {"breach_rule": x.breach_rule, "decoy_model": x.decoy_model}
     if x.endpoint_ambiguity:
@@ -1563,6 +1723,17 @@ def main():
     env._masks = {"flight": env.mask(True), "ground": env.mask(False)}
     techs = {t for g in env.all_runs for t in g["path"].iloc[0].split(">")}
     env.base_ctx = load_effect_base_ctx(x.effect)
+    if getattr(env, "types", None):
+        env.set_type(env.mix_w[0][0])
+        for nm, t in env.types.items():                # every type's own rows must cover the cells
+            miss_t = missing_effect_cells(t["S"], t["base"], techs, env._masks, t["base_ctx"],
+                                          top_only=(set(t["timing"]["moving"]) & set(rp_movers()))
+                                          if x.action_space == "rate" else set())
+            if miss_t and x.missing_effect == "refuse":
+                raise SystemExit(f"--attack-surface-mix {nm}: {len(miss_t)} cells have no measured effect of this "
+                                 f"standing (e.g. {miss_t[:4]})")
+        env.type_rep = type_rep_factors(env)
+        h_src["attack_surface_mix_eval_rep_factor"] = env.type_rep
     h_src["no_mtd_rate_per_context"] = {f"{t}|{c}": v for (t, c), v in sorted(env.base_ctx.items())}
     # rate action: the movers' effect rows are read at their top allowed level only (RateEnv.step sets it; the
     # rate itself acts through the timing race and the per-level COST rows, rate_policy._use_at)

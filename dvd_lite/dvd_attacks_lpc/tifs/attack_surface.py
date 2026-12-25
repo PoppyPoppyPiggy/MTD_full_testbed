@@ -106,7 +106,8 @@ PROFILES: Dict[str, Dict] = {
 # its timing comes from the timing file's Wi-Fi fields (TIMING_KEYS below), not from the wired scan.
 PROFILES["member_active"] = copy.deepcopy(PROFILES["outsider_active"])
 PROFILES["member_active"].update({"standing": "member", "timing_keys": {
-    "recon_extra": "recon_extra_fullscan_wifi_s", "p_learn": "fullscan_wifi"}})
+    "recon_extra": "recon_extra_fullscan_wifi_s", "p_learn": "fullscan_wifi",
+    "recon_s": "recon_s_wifi_member", "relearn": "relearn_s_member"}})
 PROFILES["member_active"]["source"].update({
     "recon": f"literature: {WIKI}, Wifi Analysis & Cracking (PSK) then Drone Discovery / Protocol Fingerprinting "
              "from the joined Wi-Fi link",
@@ -115,12 +116,15 @@ PROFILES["member_active"]["source"].update({
     "cti_during_recon": "assumption: the active scan crosses the companion computer's Wi-Fi interface the CTI "
                         "sensor reads (to be checked per window, gate G2)",
     "standing": "testbed: allow-listed Wi-Fi station (src_quarantine and ip_shuffle's allow-list exempt it)",
-    "timing_keys": "measured on the PC: the member's Wi-Fi full scan (recon_extra_fullscan_wifi_s samples, "
-                   "p_learn.fullscan_wifi per mover); the run refuses if they are missing",
+    "timing_keys": "measured on the PC: the member's Wi-Fi full scan duration (recon_s_wifi_member samples, used "
+                   "instead of recorded recon + extra when present; else recon_extra_fullscan_wifi_s), "
+                   "p_learn.fullscan_wifi per mover, the member's relearn times (relearn_s_member, e.g. the /24 "
+                   "alias sweep); the run refuses if the scan fields are missing and never uses the wired ones",
 })
 
 # timing-file fields a profile reads; a profile may name its own (member_active: the Wi-Fi scan)
-TIMING_KEYS = {"recon_extra": "recon_extra_fullscan_s", "p_learn": "fullscan"}
+TIMING_KEYS = {"recon_extra": "recon_extra_fullscan_s", "p_learn": "fullscan", "recon_s": None,
+               "relearn": "relearn_s"}
 
 
 def timing_key(prof: Dict, what: str) -> str:
