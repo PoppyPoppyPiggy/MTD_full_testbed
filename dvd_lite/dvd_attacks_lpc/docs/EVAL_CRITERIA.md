@@ -1154,6 +1154,18 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - 등록된 실행은 §30b 사슬로 한다.
 - **§30b 무효 1회**: SC1 r1은 valid_run False여서 넣지 않는다(n=2). 스택이 비면 다시 잰다.
 
+### §31 추가 2 (2026-12-25 14:4x KST, 학습 전)
+- **Wi-Fi 공격 라벨 버그**: `label`(attributed)은 attacker_pkts에서 나온다. 그런데 attacker_pkts가 유선 공격자 IP를 br 캡처에서만 셌다.
+  - 그래서 Wi-Fi 공격 실행의 window가 전부 benign이었고, 혼합 점검에서 멤버 사슬 29개가 모두 complete_runs에서 빠졌다.
+  - 수정: Featurizer의 label_src에 (IP, 캡처) 쌍을 넣는다. build_windows는 meta의 wifi_attacker.ip를 wifi 캡처에서 센다. 테스트는 test_wifi_label이다.
+  - 특징(feature)은 바뀌지 않는다. CTI 학습에는 Wi-Fi 실행이 없었다.
+  - 이전 Wi-Fi 평가의 영향: cti_path_eval(eval_wifi_r92)과 G2는 단계 시간 라벨을 써서 영향이 없다.
+- **멤버 무MTD 채움**: 규칙은 §27 편차 3과 같다. 멤버 행에 무MTD 측정이 없는 (기법, 맥락)만 채운다.
+  - link_flood 비행: §30b 사슬 단계 결과(0/6)를 쓴다. 홍수는 4k–12k 메시지 보냈지만 C2 거부 판정이 성립하지 않았다. 유선 외부자 비행 0/3(§17)과 같다.
+  - flight_termination 지상: §17 행(0/3)을 쓴다. 기체가 무장 해제 상태이기 때문이며, 이는 대상의 상태이지 공격자 경로와 무관하다(라벨 s17_no_mtd_member_copy).
+  - 옛 allowdev link_flood 2/2(맥락 없음, §17 정정 전 하네스)는 쓰지 않는다.
+- 위 수정 뒤 1회 반복 점검을 통과했다(6ffc2e80). 입력은 runs/s31/main/{pred_s31.csv, inputs}다.
+
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 
 **데이터.** §25·§25c 칸의 창별 표(`measure_levels.py windows` → windows_cti.csv). 1 s 창마다 배치 TCN 출력(pt_/ps_/pn_), 정답 label(공격자 패킷이 있는 창의 기법)·stage, 강도 u_*, 칸 결과가 있다.

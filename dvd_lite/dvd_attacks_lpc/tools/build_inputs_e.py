@@ -256,6 +256,32 @@ def main():
         mrows, msrc = member_rows()
         eff += cp + mrows
         src.update(msrc, s25b_wifi_member_copy=len(cp))
+        # §30b: a (technique, context) the member rows never measured without MTD takes the no-MTD step outcomes
+        # of the §30b chain runs (Wi-Fi member, flight, policy none; same rule as the §17 fill above).  This is
+        # link_flood: 0/6 in flight (SC5, F02; the flood ran, 4k-12k messages, the C2-denial check never held),
+        # as for the wired outsider (0/3 in flight, §17).
+        have_m = {(r.get("tech"), r.get("context")) for r in eff if r.get("standing") == "member" and r.get("mech") == "none"}
+        ch = []
+        for mf in sorted(Path("/home/user/tifs/data/mtd_closed_loop").glob("*_flight_none_wifi_A2_r*/meta.json")):
+            j = json.loads(mf.read_text())
+            if not (j.get("attacker_fingerprint") and j.get("standing") == "member" and j.get("valid_run")):
+                continue
+            for s in j.get("steps") or []:
+                if (s["technique"], j["context"]) not in have_m and s.get("achieved") is not None:
+                    ch.append({"mech": "none", "tech": s["technique"], "achieved": bool(s["achieved"]),
+                               "context": j["context"], "status": "ok", "standing": "member",
+                               "capability": "fullscan", "source": "s30b_chain_step", "cell_id": j["run_id"]})
+        # flight_termination on the ground: 0/3 because the vehicle is disarmed (§17c G1), a property of the target
+        # state, not of the attacker's path; the member takes the same §17 rows (labelled).  §25b (Wi-Fi mechanisms,
+        # ground only in flight masks) never planned flight_termination, so without them its cells are unmeasured.
+        ft = [dict(r, standing="member", source="s17_no_mtd_member_copy",
+                   reason="flight_termination on the ground fails because the vehicle is disarmed (target state)")
+              for r in eff if r.get("source") == "s17_v2_no_mtd" and r.get("tech") == "flight_termination"
+              and r.get("context") == "ground" and ("flight_termination", "ground") not in have_m]
+        ch += ft
+        eff += ch
+        src["s30b_chain_step"] = {f"{t}|{c}": sum(1 for r in ch if (r["tech"], r["context"]) == (t, c))
+                                  for t, c in sorted({(r["tech"], r["context"]) for r in ch})}
         ex = member_exempt_rows(eff)
         eff += ex
         src["member_exempt"] = len(ex)

@@ -42,8 +42,12 @@ class FlowParser:
 
 
 class Featurizer:
-    def __init__(self, t0: float):
+    def __init__(self, t0: float, label_src=None):
         self.t0 = t0
+        # (source IP, capture) pairs counted into attacker_pkts (labels only, never a feature).  Default: the wired
+        # attacker on the bridge.  2026-12-25: a Wi-Fi attacker (meta wifi_attacker.ip) sends on the Wi-Fi capture
+        # only, so its windows were all labelled benign before (build_windows passes it now).
+        self.label_src = set(label_src) if label_src else {(ATTACKER_IP, "br")}
         self.W = defaultdict(Counter)                           # window -> counters
         self.sets = defaultdict(lambda: defaultdict(set))       # window -> distinct-value sets
         self.attacker_pkts = Counter()                          # window -> attacker packets (labels only)
@@ -66,7 +70,7 @@ class Featurizer:
             return                                              # measurement probe (tifs/netprobe.py), not traffic
         c[f"{cap}_pkts"] += 1
         c[f"{cap}_bytes"] += len(pkt)
-        if ip.src == ATTACKER_IP and cap == "br":
+        if (ip.src, cap) in self.label_src:
             self.attacker_pkts[w] += 1
         s[f"{cap}_src"].add(ip.src)
         if l4 is None:

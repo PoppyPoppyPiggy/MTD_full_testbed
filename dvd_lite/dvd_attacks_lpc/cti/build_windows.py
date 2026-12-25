@@ -29,7 +29,9 @@ def window_rows(run_dir: Path):
     t0, t1 = meta["t_capture_start"], meta["t_capture_end"]
     ta, tb = meta.get("t_attack_start"), meta.get("t_attack_end")
     n = int(t1 - t0) + 1
-    fz = Featurizer(t0)
+    from tifs.config import ATTACKER_IP
+    wip = (meta.get("wifi_attacker") or {}).get("ip") or meta.get("wifi_attacker_ip")
+    fz = Featurizer(t0, label_src={(ATTACKER_IP, "br")} | ({(wip, "wifi")} if wip else set()))
     for cap in ("br", "wifi"):
         from tifs import pcapio                     # X.pcap or X.pcap.zst (tools/pcap_zstd.sh)
         f = pcapio.resolve(run_dir / f"{cap}.pcap")
