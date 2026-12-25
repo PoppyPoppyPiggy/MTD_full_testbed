@@ -181,10 +181,19 @@ def run(a):
             (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
             wa.leave()
             raise SystemExit("wifi attacker could not join")
+        # --attacker-fingerprint (EVAL_CRITERIA §30b): the §30 member attacker, i.e. full 1-65535 sweep of every
+        # CC-like host of the Wi-Fi segment + MAVLink / HTTP fingerprinting (attack_lib ATT_SCAN_HOST=auto), as in
+        # measure_levels plan mb
+        scan = ""
+        if a.attacker_fingerprint:
+            scan = f" -e ATT_SCAN=full -e ATT_SCAN_HOST=auto -e ATT_FINGERPRINT=1 -e ATT_SCAN_CC={CC_WIFI_IP}"
+        elif a.attacker_full_scan:
+            scan = f" -e ATT_SCAN=full -e ATT_SCAN_HOST={CC_WIFI_IP}"
         wifi = {"endpoints": wa.endpoints(),
-                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}" +
-                             (f" -e ATT_SCAN=full -e ATT_SCAN_HOST={CC_WIFI_IP}" if a.attacker_full_scan else "")}
-        meta["attacker_full_scan"] = bool(a.attacker_full_scan)
+                "recon_env": f"-e ATT_RECON_NET=192.168.13.0/24 -e ATT_RECON_HOSTS={CC_WIFI_IP}" + scan}
+        meta["attacker_full_scan"] = bool(a.attacker_full_scan or a.attacker_fingerprint)
+        meta["attacker_fingerprint"] = bool(a.attacker_fingerprint)
+        meta["standing"] = "member"
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True)
     mm.revert_all()
     if a.cti == "hier":                  # 40-flow hierarchical TCN (cti/live_cti_hier.py); needs torch (.venv_gpu)
@@ -363,6 +372,9 @@ def main():
                     help="rf = cti_model.pkl (v1 runs); hier = hierarchical TCN, run with the .venv_gpu python")
     ap.add_argument("--cti-dir", default="/home/user/tifs/results/cti_live")
     ap.add_argument("--ppo", default="")
+    ap.add_argument("--attacker-fingerprint", action="store_true",
+                    help="with --wifi-attacker-ip: full sweep of the CC-like hosts + MAVLink/HTTP fingerprinting "
+                         "(the §30 member attacker)")
     ap.add_argument("--wifi-attacker-ip", default="",
                     help="run the attacker over the drone Wi-Fi from this address (must be in TIFS_EXTRA_ALLOW)")
     ap.add_argument("--rep", type=int, default=0)
