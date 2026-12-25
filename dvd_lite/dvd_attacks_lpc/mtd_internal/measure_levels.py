@@ -107,6 +107,9 @@ MB_PREFIX = "mb/"
 _G1_T = {"none": ("param_extract", "mode_inject", "cc_bruteforce"), "mav_port_hop@1.0": ("param_extract", "mode_inject"),
          "web_port_hop@1.0": ("cc_bruteforce",), "ip_shuffle_move@1.0": ("param_extract", "mode_inject", "cc_bruteforce")}
 PLANS["g1"] = [(MB_PREFIX + m, t) for m, ts in _G1_T.items() for t in ts]
+# §30 member rows (after G1/G2): the §25d cells (movers at top level x the techniques they can touch, none controls)
+# against the Wi-Fi member, n = 3
+PLANS["mb"] = [(MB_PREFIX + s[len(FS_PREFIX):], t) for s, t in PLANS["fs"]]
 
 
 def closed_loop_techs():
