@@ -80,6 +80,11 @@ def probe(env, B, **kw):
            "member_p_learn_used": env.types["member_active"]["timing"]["p_learn_used"],
            "member_p_learn_retry": env.types["member_active"]["timing"]["p_learn_retry"]}
     res["registered"] = run()
+    grid = __import__("os").environ.get("CP_GRID")          # ip_shuffle rate grid (the rest of the constant kept)
+    if grid:
+        res["ips_grid"] = {r: run(rho={**rho0, "ip_shuffle": float(r)}) for r in grid.split(",")}
+        out.write_text(json.dumps(res, indent=1, default=str))
+        raise SystemExit(0)
     pl = TM["p_learn"]["fullscan_wifi"]
     d = float(np.median(TM["recon_s_wifi_member"]["samples"]))
     res["recon_median_member_s"] = d
