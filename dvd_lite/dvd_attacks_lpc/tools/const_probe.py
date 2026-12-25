@@ -115,6 +115,10 @@ def probe(env, B, **kw):
 
 
 rp.train_rate = probe
+if __import__("os").environ.get("PLEARN_PATCH"):            # §36: the rate-dependent member p_learn (plearn_patch)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import plearn_patch  # noqa: E402
+    plearn_patch.install(rp, mm, json.loads(Path(__import__("os").environ["PLEARN_PATCH"]).read_text()))
 sys.argv = ["multi_mtd_ppo.py"] + argv
 try:
     mm.main()
