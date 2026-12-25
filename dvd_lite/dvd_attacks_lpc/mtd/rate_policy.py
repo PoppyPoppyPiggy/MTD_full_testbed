@@ -336,6 +336,47 @@ def _dists(net, o, ms):
             torch.distributions.Normal(mu, ls.exp()), v, vc)
 
 
+def init_at(net, env, rho, stat_lv, margin=2.0):
+    """diagnostic start (--ppo-init constant): the policy starts AT the constant baseline, whatever the observation.
+    Mean head weights 0, bias = the baseline's z (rho / rho_max for the movers, u for continuous statics); a z at a
+    bound (0 or 1) is set `margin` standard deviations beyond it, so the stochastic training policy also realises
+    the bound (with z = 1 exactly, half the samples would fall below 1 and the realised intensity would be ~0.85).
+    Categorical statics: logits 0 weight, +5 on the baseline level.  If PPO from here loses R, the loss is the
+    training procedure's, not the policy class's."""
+    sd = float(net.log_std.detach().exp().mean())
+    z = [0.0 if r is None else float(r) / env.rho_max for r in rho] + [float(stat_lv[i]) for i in env.cont]
+    z = np.array([1.0 + margin * sd if v >= 1 - 1e-9 else (-margin * sd if v <= 1e-9 else v) for v in z])
+    with torch.no_grad():
+        net.mu.weight.zero_()
+        net.mu.bias.copy_(torch.as_tensor(z, dtype=torch.float32))
+        if net.n_stat:
+            net.pi.weight.zero_()
+            b = torch.zeros(net.n_stat, L)
+            for j, i in enumerate(env.cat):
+                b[j, int(stat_lv[i])] = 5.0
+            net.pi.bias.copy_(b.view(-1))
+
+
+def z_stats(net, env, runs, n_max=4000):
+    """representability check of the trained policy: per action dimension, the mean head's value over held-out
+    observations (mean, share at or above the upper bound 1, share at or below 0) and the Gaussian's std.  A
+    dimension whose greedy z sits inside (0, 1) is used at an intermediate intensity by choice, not by saturation."""
+    obs, pol, rng = [], rate_policy(net, True), np.random.default_rng(0)
+    for g in runs:                                     # observations along the greedy policy's own trajectories
+        o = env.reset(g)
+        done = False
+        while not done and len(obs) < n_max:
+            if env.decision_due(o):
+                obs.append(o)
+            o, _, _, done, _ = env.step(pol(o, env, rng))
+    with torch.no_grad():
+        _, mu, ls, _, _ = net(torch.as_tensor(np.array(obs)))
+    names = [MECHS[i] for i in env.mov] + [MECHS[i] for i in env.cont]
+    mu, sd = mu.numpy(), ls[0].exp().detach().numpy()
+    return {n: {"mean": float(mu[:, j].mean()), "share_ge_1": float((mu[:, j] >= 1).mean()),
+                "share_le_0": float((mu[:, j] <= 0).mean()), "std": float(sd[j])} for j, n in enumerate(names)}
+
+
 def _act(env, a_s, z):
     z = np.clip(np.asarray(z, dtype=float), 0.0, 1.0)
     lv = np.zeros(M, dtype=int)
@@ -382,12 +423,14 @@ def gae_smdp(rew, val, done, tau, gamma=0.995, lam=0.95):
 
 
 def train_rate(env, budgets, iters=300, eps_per_iter=16, seed=0, lr=3e-4, eta=2.0, avg_last=50, use_price=0.0,
-               gamma=0.995, lam_gae=0.95, clip=0.2, ent=0.01):
+               gamma=0.995, lam_gae=0.95, clip=0.2, ent=0.01, init=None):
     """PPO-Lagrangian on SMDP decision epochs with the joint (levels x rates) policy.  Returns net, history and the
     shadow prices averaged over the last `avg_last` iterations (as multi_mtd_ppo.train)."""
     torch.manual_seed(seed)
     K = len(RESOURCES)
     net = RateNet(env.obs_dim, K, len(env.cat), len(env.mov) + len(env.cont))
+    if init is not None:
+        init_at(net, env, *init)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     lam, hist, lam_hist = np.zeros(K), [], []
     for it in range(iters):

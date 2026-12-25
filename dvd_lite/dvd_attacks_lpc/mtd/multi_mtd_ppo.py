@@ -1005,6 +1005,24 @@ def type_rep_factors(env):
     return {t: w * len(ts) / n[t] for t, w in env.mix_w}
 
 
+def ppo_init_point(x, rep, frac, env):
+    """(rho, static intensities) of the constant baseline for --ppo-init constant: from this run's baselines, or
+    from --ppo-init-report (a report of the same inputs, for --skip-baselines seed processes)"""
+    src = rep
+    if x.ppo_init_report:
+        src = json.loads(Path(x.ppo_init_report).read_text())
+    b = (src.get("baselines") or {}).get(f"constant_rate_f{frac}")
+    if not b:
+        raise SystemExit(f"--ppo-init constant: no constant_rate_f{frac} baseline "
+                         f"({'in ' + x.ppo_init_report if x.ppo_init_report else 'run the baselines or pass --ppo-init-report'})")
+    rho = [b["rho"].get(MECHS[i]) for i in env.mov]
+    st = np.zeros(M)
+    for i in env.stat:
+        v = b["static_levels"][MECHS[i]]
+        st[i] = float(v) if env.cont else LEVELS.index(float(v))
+    return rho, st
+
+
 def surface_timing(surf, tm, base_timing, x):
     """timing of the race for one attack-surface profile: a copy of base_timing with the profile's P(learn), recon
     duration (extra over the recorded recon, or a measured duration of its own), retry re-scan, observe delay and
@@ -1445,6 +1463,12 @@ def main():
     ap.add_argument("--attack-surface", default="",
                     help="attack-surface / recon profile (tifs/attack_surface.py): outsider_active, member_passive, "
                          "or a JSON file; empty or 'registered' = the registered attacker. Needs --timing-model")
+    ap.add_argument("--ppo-init", default="none", choices=["none", "constant"],
+                    help="diagnostic: start the rate policy AT the tuned constant baseline (mean head = its rates and "
+                         "intensities, bounds pushed 2 sd past 0/1); reports the start point's own evaluation")
+    ap.add_argument("--ppo-init-report", default="",
+                    help="with --ppo-init constant and --skip-baselines: a report of the same inputs holding "
+                         "constant_rate_f<budget>")
     ap.add_argument("--attack-surface-mix", default="",
                     help="mixed attacker population, e.g. outsider_active:0.5,member_active:0.5: each episode's type "
                          "is drawn from these weights (or read from pred column attacker_type) and hidden from the "
@@ -1793,7 +1817,8 @@ def main():
         x.gamma = 1.0 if rate else 0.995
     h_src["gamma"] = x.gamma
     trainer = ((lambda env_, B_, **kw: rp.train_rate(env_, B_, iters=kw["iters"], seed=kw["seed"],
-                                                     use_price=kw["use_price"], gamma=x.gamma)) if rate else
+                                                     use_price=kw["use_price"], gamma=x.gamma,
+                                                     init=kw.get("init"))) if rate else
                (lambda env_, B_, **kw: train(env_, B_, gamma=x.gamma, **kw)))
     policy_of = rp.rate_policy if rate else net_policy
     keep =np.array([m not in env.exclude for m in MECHS])
@@ -1936,9 +1961,10 @@ def main():
                         (out / f).write_bytes((saved.parent / f).read_bytes())
                 continue
             env.rng.seed(s)
+            init = ppo_init_point(x, rep, frac, env) if rate and x.ppo_init == "constant" else None
             net, hist, lam = trainer(env, B, iters=x.iters, seed=s,
                                    warm=lv_s if x.warm_start == "static" else None, use_price=x.use_price,
-                                   dual_det_every=x.dual_det_every)
+                                   dual_det_every=x.dual_det_every, **({"init": init} if init else {}))
             ev = {"stochastic": evaluate(env, policy_of(net, False), budgets=B),
                   "greedy": evaluate(env, policy_of(net, True), budgets=B),
                   "train_runs_stochastic": evaluate(env, policy_of(net, False), runs=env.train_runs, reps=5, budgets=B),
@@ -1946,6 +1972,13 @@ def main():
                   "val_greedy": (evaluate(env, policy_of(net, True), runs=env.val_runs, reps=10, budgets=B)
                                  if env.val_runs else None),
                   "shadow_price": dict(zip(RESOURCES, lam.round(4).tolist()))}
+            if rate:                                  # representability: is a bound (u = 1) reached when chosen?
+                ev["z_stats"] = rp.z_stats(net, env, env.test_runs)
+            if init is not None:                      # the start point itself, evaluated like the trained policy
+                net0 = rp.RateNet(env.obs_dim, len(RESOURCES), len(env.cat), len(env.mov) + len(env.cont))
+                rp.init_at(net0, env, *init)
+                ev["init_greedy"] = {k: v for k, v in evaluate(env, policy_of(net0, True), budgets=B).items()
+                                     if k in ("R", "breach", "resource_use", "feasible_all", "mean_intensity")}
             ev.update({k: ev["greedy"][k] for k in ("breach", "resource_use")})   # deployed policy, as before
             res.append(ev)
             pd.DataFrame(hist).to_csv(out / f"hist_f{frac}_s{s}.csv", index=False)
