@@ -23,13 +23,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
-from tifs.config import CC_WIFI_IP, WIFI_SUBNET  # noqa: E402
+from tifs.attacks.success import cc_ports  # noqa: E402
+from tifs.config import WIFI_SUBNET  # noqa: E402
 
 
 def found(att):
     lg = att.get("attacker_log") if isinstance(att.get("attacker_log"), dict) else {}
-    op = lg.get("open_ports") or {}
-    return bool(op.get(CC_WIFI_IP))
+    op = {k: v for k, v in (lg.get("open_ports") or {}).items() if k.startswith(WIFI_SUBNET[:-4])}
+    return bool(cc_ports(op))           # Wi-Fi keys only: CC_WIFI_IP or a keyed alias 150-199
 
 
 def on_wifi(r):

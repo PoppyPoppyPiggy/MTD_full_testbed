@@ -20,12 +20,23 @@ from ..config import CC_IP, CC_WIFI_IP
 STATE_VISIBLE = {"waypoint_inject", "mode_inject", "flight_termination"}
 C2_IMPAIRED_GAP_S = 2.0       # 1 Hz heartbeat: two consecutive heartbeats missing at the GCS
 
+def cc_ports(open_ports) -> list:
+    """open ports of the CC on the attacker's segment: CC_IP (bridge), else CC_WIFI_IP or a keyed ip_shuffle alias
+    on the Wi-Fi (192.168.13.150-199), the same rule scenario_runner applies to a Wi-Fi attacker's recon"""
+    op = open_ports or {}
+    if op.get(CC_IP):
+        return op[CC_IP]
+    if op.get(CC_WIFI_IP):
+        return op[CC_WIFI_IP]
+    return next((v for k, v in op.items() if k.startswith("192.168.13.") and k.rsplit(".", 1)[1].isdigit()
+                 and 150 <= int(k.rsplit(".", 1)[1]) <= 199 and v), [])
+
+
 # technique -> (key the attack tool writes, test on the log)
 RESULT: Dict[str, tuple] = {
-    # the CC's address on the attacker's own segment: CC_IP on the bridge, CC_WIFI_IP for a Wi-Fi attacker
-    # (2026-12-25, EVAL_CRITERIA §31 addendum 3: a member's Wi-Fi scan that found 5760/3000 was scored "failed")
-    "recon_scan": ("open_ports", lambda log: bool((log["open_ports"] or {}).get(CC_IP)
-                                                 or (log["open_ports"] or {}).get(CC_WIFI_IP))),
+    # the CC on the attacker's own segment (cc_ports): 2026-12-25, EVAL_CRITERIA §31 addendum 3 (a member's Wi-Fi
+    # scan that found 5760/3000 was scored "failed" by measure_levels; scenario_runner already remapped it)
+    "recon_scan": ("open_ports", lambda log: bool(cc_ports(log["open_ports"]))),
     "mavlink_fingerprint": ("msg_types", lambda log: (log["msg_types"] or 0) > 0),
     "cc_bruteforce": ("success", lambda log: bool(log["success"])),
     "param_extract": ("params", lambda log: (log["params"] or 0) > 0 or bool(log.get("has_batt"))),

@@ -17,6 +17,8 @@ def test_success_rule_both_segments():
     assert rule({"open_ports": {CC_WIFI_IP: [22, 5760]}})
     assert not rule({"open_ports": {CC_WIFI_IP: [], "192.168.13.14": []}})
     assert not rule({"open_ports": {}})
+    assert rule({"open_ports": {"192.168.13.170": [22, 3000]}})          # keyed alias, as scenario_runner scores it
+    assert not rule({"open_ports": {"192.168.13.200": [22]}})            # another host on the Wi-Fi
 
 
 def _row(ports, env=f"-e ATT_RECON_NET={WIFI_SUBNET}", ach=False):

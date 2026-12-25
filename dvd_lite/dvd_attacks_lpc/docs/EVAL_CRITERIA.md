@@ -1239,21 +1239,31 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - 그래서 멤버 recon_scan의 비행 무MTD 성공률이 0/3이 되었다. recon_scan으로 시작하는 멤버 사슬은 어떤 정책에서도 침해가 될 수 없었다.
   - 나머지 held-out 멤버 사슬 3개는 link_flood를 포함한다. link_flood의 비행 무MTD 성공률은 측정값 0/6이다(§31 추가 2). 그래서 멤버 held-out 6개 전부가 침해 0이었다.
 - **수정**:
-  - success.py: recon_scan은 공격자 구간의 CC 주소(CC_IP 또는 CC_WIFI_IP)에 열린 포트로 판정한다. 테스트는 test_wifi_recon_score다.
+  - success.py: recon_scan은 공격자 구간의 CC에 열린 포트로 판정한다(`cc_ports`: CC_IP, 아니면 CC_WIFI_IP 또는 Wi-Fi의 keyed ip_shuffle 별칭 192.168.13.150–199). 테스트는 test_wifi_recon_score다.
+    - 이 규칙은 scenario_runner가 Wi-Fi 공격자의 recon에 이미 쓰던 규칙과 같다. 폐루프 경로(§30b 사슬, e2e Wi-Fi 폐루프)는 처음부터 이 규칙으로 채점되었다.
+    - 처음 수정(16:5x)은 CC_WIFI_IP만 셌다. 그러면 별칭만 찾은 ip_shuffle_move 행 2개가 실패로 남아 폐루프 규칙과 달랐다. 그래서 재실행을 시작 10분 만에 멈추고(파일은 `_superseded_fix1a_ccwifi_only_20261225`) 별칭 규칙으로 다시 시작했다.
   - `tools/rescore_wifi_recon.py`: 고정된 §31 입력의 Wi-Fi 공격자 recon_scan 행만 시도 로그로 다시 채점한다. 유선 행은 건드리지 않는다(CC_IP가 스택마다 다르다).
   - 그 행에서 복사한 member_exempt 행은 새 값을 따른다. 바뀐 행은 옛 값을 `rescored_wifi_recon`에 남긴다.
-  - 바뀐 행은 37개다. s30_mb 10개(none 3, mav_port_hop 3, web_port_hop 3, ip_shuffle_move 1, 모두 → 성공)와 member_exempt 복사 27개다. 나머지 행, 자원·시간 파일, PRED는 그대로다.
+  - 바뀐 행은 39개다. s30_mb 12개(none 3, mav_port_hop 3, web_port_hop 3, ip_shuffle_move 3, 모두 0 → 성공)와 member_exempt 복사 27개다. 나머지 행, 자원·시간 파일, PRED는 그대로다.
   - 멤버 recon_scan 비행 무MTD 성공률: 0/3 → 3/3.
   - E-E main2 입력에는 Wi-Fi 공격자 recon_scan 행 중 시도 로그가 있는 행이 없어 바뀌지 않는다. 등록된 E1 판정은 영향이 없다.
 - **확인**: 수정 입력에서 무MTD 멤버 침해는 0.500이다(`--force-on` 유무와 무관, 멤버는 ACL 면제). 외부자는 force-on에서 0, 없으면 0.974다.
 - **sha256**:
-  - 수정 effect: runs/s31/fix1/inputs/effect_e.json `0a5f46d1f85cda03713bf150f0d9b37e16766ac9205e4526a409ce0f5aaa8ba7`
+  - 수정 effect: runs/s31/fix1/inputs/effect_e.json `e66c2f32c03a117e4b22e5c3d544b4f6f46e60586a95c01d201cd07370a22e98`
   - 이전 effect: `7ba189d8e8ef2cc9e03cc052dd3b1eed801ce33a8266e6e117ca39b7d298aff0`
   - resources `93f23819ac6f8298…`, timing `17500f372b645d31…`: 바뀌지 않음
 - **재실행**: §31의 네 혼합 팔(0.5, 0.5 noCTI, 0.25, 0.75)을 같은 코드(PR 4 6ffc2e80), 같은 인자, 같은 PRED로 다시 돌린다. 바뀌는 것은 `--effect`뿐이다.
   - §32의 혼합 팔도 수정 입력으로 돌린다. E1 팔은 그대로 둔다.
   - 판정 규칙(§20)과 §31의 결정 규칙은 바꾸지 않는다.
 - **보고**: 수정 전 §31 결과(모든 팔 R 1.000)를 무효로 밝히고 원인과 함께 보고한다. 파일은 runs/s31/main에 둔다.
+- **다른 결과 점검** (저장된 모든 Wi-Fi 공격자 recon_scan 결과를 results/, e2e/, 폐루프 meta에서 찾아 고친 규칙으로 다시 채점):
+  - s30_mb 행(측정 경로 measure_levels → success.py): 영향 있음. 14행 중 12행이 0 → 성공(위 수정). 이 행을 쓴 입력은 §31·§32 혼합 입력뿐이다(effect_e.json의 s30_mb 행과 그 member_exempt 복사).
+  - G1(s30_g1): 영향 없음. 기법이 mode_inject, param_extract, cc_bruteforce뿐이고 recon_scan 행이 없다.
+  - p_learn.fullscan_wifi: 영향 없음. 시도 로그의 saw_current(정찰 끝에 현재 끝점을 봤는가)에서 오며, success.py를 쓰지 않는다.
+  - §30b 사슬 30개: 영향 없음. 폐루프 scenario_runner가 Wi-Fi recon을 CC_WIFI_IP 또는 별칭으로 바꿔 채점했다. recon 단계 22개 모두 그 규칙과 고친 규칙이 같다(성공).
+  - e2e Wi-Fi 폐루프(r92 등): 영향 없음. 같은 scenario_runner 경로다. recon 단계 104개 중 96개 성공, 8개 실패는 고친 규칙으로도 실패다(열린 포트 없음).
+  - 옛 v3b/e2e Wi-Fi 효과 칸(effect_for_ppo, effect_for_ppo_v2): 영향 없음. 24행 모두 두 규칙의 판정이 같다(성공 21, 실패 3).
+  - §25b Wi-Fi 강도 행(s25b_wifi)과 E-B 행(eb25): 영향 없음. s25b_wifi에는 recon_scan 행이 없고, eb25 recon 행 57개는 모두 유선(ATT_RECON_NET 10.x)이다.
 - **한계로 쓸 것**: 외부자는 모든 팔에서 ACL로 막히므로, 혼합 결과의 차이는 멤버 에피소드에서만 생긴다. 멤버 held-out은 사슬 6개(그중 3개가 link_flood)다.
 
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
