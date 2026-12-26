@@ -1728,6 +1728,28 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - PPO가 CI 밖인 이유: §37 PPO 값 0.17은 하니스 오류값이다(§37 결과 상자). 등록된 통과 기준은 형식상 실패다.
 - 비교할 진짜 기준은 §37b다. §37b 결과가 나오면 같은 가중으로 다시 적는다.
 
+### §39 재학습 결과 (2026-12-26 12:08 KST, runs/s39/train/*/merged, s31_report 판정, 예산 0.5)
+
+- 학습 작업 44개 중 실패는 0이다.
+- 쓴 것: 최종 §39 패치, 단조 교정 자원 표(runs/s39/inputs/resources_e_sessref_mono.json).
+
+| 팔 | 선택 seed | 판정 | PPO 멤버 침해 | constant 멤버 침해 | ΔR vs constant [95% CI] |
+|---|---|---|---|---|---|
+| §35a, CTI | 6 | beats neither | 0.498 | 0.50 | +0.0002 [−0.0001, 0.0007] |
+| 등록, CTI | 9 | beats neither | 0.50 | 0.50 | −0.0000 [−0.0001, −0.0] |
+| §35a, noCTI | 8 | beats neither | 0.50 | 0.50 | 0 [0, 0] |
+| 등록, noCTI | 3 | beats neither | 0.498 | 0.50 | +0.0002 [−0.0, 0.0008] |
+
+- 외부자 침해는 모든 팔에서 0이다.
+- 새 constant: web_port_hop ρ 0.05, decoy 0.5, rate_limit 0.5. mav_port_hop과 ip_shuffle은 0이다.
+- PPO가 많이 쓴 것: mav_port_hop과 web_port_hop(평균 강도 0.44–1.0), decoy 0.01–0.31.
+- PPO의 시뮬 CC CPU는 0.29–0.41이다.
+- 해석:
+  - 고친 시뮬레이터에서 멤버는 포트 이동을 거의 그대로 따라간다(p_learn 0.94–0.96).
+  - 멤버 침해 0.5는 예산 0.5 안의 어떤 정책으로도 낮아지지 않는 바닥이다.
+  - 그래서 PPO와 constant가 구별되지 않는다.
+  - CTI 유무도 차이를 만들지 않는다.
+
 ### §37b 감사 결과 (tools/audit_endpoint_rule.py, runs/audit/endpoint_rule.json; 1,762 run)
 
 | 대상 | run | Wi-Fi | 정찰에 지문 기록 | MAVLink 이동 | 지문은 맞고 포트가 틀린 시도 |
