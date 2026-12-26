@@ -11,6 +11,7 @@ docs/BUDGET_BASIS.md, the Wi-Fi C2 link carries >= 19 normalised units).
 usage: ip_shuffle_probe.py CODE_DIR PATCH_JSON REPORT_JSON OUT_JSON -- <a seed process's arguments>
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -53,7 +54,9 @@ def probe(env, B, **kw):
         res["variants"][name] = {"rho": dict(zip(mov, r)), "static": dict(zip(mm.MECHS, map(float, s))), **slim(ev)}
         print(name, json.dumps(res["variants"][name])[:900], flush=True)
     # registered search with C2 relaxed
-    Br = B.copy(); Br[mm.RESOURCES.index("c2_bytes_s")] = 100.0
+    Br = B.copy()
+    if os.environ.get("IPP_RETUNE") != "registered":         # §39c decision rule: IPP_RETUNE=registered
+        Br[mm.RESOURCES.index("c2_bytes_s")] = 100.0
     lv0 = np.array([int(np.argmin([abs(x - L) for L in mm.LEVELS])) for x in stat0], dtype=int)
     rho_c, _, lv_c = rp.best_constant_rate(env, Br, lv0)
     ev = mm.evaluate(env, rp.constant_rate_policy(list(rho_c), lv_c), budgets=Br)

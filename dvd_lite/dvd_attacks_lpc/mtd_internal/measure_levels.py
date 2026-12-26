@@ -124,10 +124,14 @@ PLANS["s39"] = ([(MB_PREFIX + f"mav_port_hop_rate@{p}", t) for p in S39_LEVELS f
 # §39b (addendum): both port hops on at the same rate (as the §37 PPO ran them), each its own Poisson stream, x the
 # MAVLink techniques (the two unknown high ports make the MAVLink endpoint ambiguous)
 PLANS["s39b"] = [(MB_PREFIX + f"both_port_hop_rate@{p}", t) for p in S39_LEVELS for t in ("param_extract", "mode_inject")]
-SHUFFLE_SEED = {"s36": 3600, "s39": 3900, "s39b": 3950}
-RATE_SEED = {"s36": 36000, "s39": 39000, "s39b": 39500}
+# §39d: mav_decoy 0.5 + mav_port_hop at the same rates (the decoy x hop interaction of §37b): scored with the decoy
+# contact (scenario_runner.decoy_lines) as the closed loop scores it, step_achieved(..., deceived)
+PLANS["s39d"] = [(MB_PREFIX + f"decoy_hop_rate@{p}", t) for p in S39_LEVELS for t in ("param_extract", "mode_inject")]
+S39D_DECOY = 0.5
+SHUFFLE_SEED = {"s36": 3600, "s39": 3900, "s39b": 3950, "s39d": 3970}
+RATE_SEED = {"s36": 36000, "s39": 39000, "s39b": 39500, "s39d": 39700}
 RATE_MECHS = {"ip_shuffle_rate": "ip_shuffle", "mav_port_hop_rate": "mav_port_hop", "web_port_hop_rate": "web_port_hop",
-              "both_port_hop_rate": "mav_port_hop"}
+              "both_port_hop_rate": "mav_port_hop", "decoy_hop_rate": "mav_port_hop"}
 
 
 class RateStepper:
@@ -248,7 +252,8 @@ def cmd_run(x):
 
     out = Path(x.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
-    shared = x.plan in ("prio", "prio2", "s36", "s39", "s39b")
+    shared = x.plan in ("prio", "prio2", "s36", "s39", "s39b", "s39d")
+    from tifs.scenario_runner import decoy_lines
     rows_f = out / (f"rows_stack{STACK}.jsonl" if shared else f"rows_part{x.part.replace('/', 'of')}.jsonl")
 
     def done_cells():
@@ -316,6 +321,8 @@ def cmd_run(x):
             a[MECHS.index(mech)] = lvl
         if both:
             a[MECHS.index("web_port_hop")] = lvl
+        if spec.startswith("decoy_hop_rate"):
+            a[MECHS.index("mav_decoy")] = S39D_DECOY
         movers_ev = ("mav_port_hop", "web_port_hop") if both else (mech,)
         prep = prepare(x.context)
         rdir = out / "runs" / cid
@@ -331,6 +338,7 @@ def cmd_run(x):
             t0 = time.time()
             gt_before = fc_state() if t in CHANGES_VEHICLE else None
             timed_out, rc, out_s = False, None, ""
+            d0 = decoy_lines() if x.plan == "s39d" else None
             try:
                 r = run_attack(t, DUR.get(t, 15), RATE.get(t, 1.0), known=known, extra_env=att_env)
                 rc, out_s = r.returncode, r.stdout
@@ -343,8 +351,11 @@ def cmd_run(x):
             if gt_before is not None:
                 after = fc_state()
                 gt = {"fc_before": gt_before, "fc_after": after, "vehicle_changed": state_changed(gt_before, after)}
+            deceived = (decoy_lines() > d0) if d0 is not None else False
+            if d0 is not None:
+                log = dict(log, deceived=deceived)        # §39d: kept in the attempt's attacker_log
             try:
-                ok = step_achieved(t, log, gt, False)
+                ok = step_achieved(t, log, gt, deceived)
             except KeyError as e:
                 # no result fields: a timed-out attack (e.g. starved by quarantine) did not achieve -> attack_timeout;
                 # otherwise the tool broke -> recorded as an error, so the row is a tool/env error and not an effect

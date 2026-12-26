@@ -15,6 +15,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "mtd"), str(ROOT / "mtd_internal"), str(RO
 import endpoint_rule_fix  # noqa: E402
 
 endpoint_rule_fix.install()
+import endpoint_order  # noqa: E402
+
+endpoint_order.install()          # §37c: no-op unless TIFS_EP_ORDER is rand / high
 import closed_loop_rate as clr  # noqa: E402
 from measure_mtd_resources import cg_usage, self_cpu  # noqa: E402
 from tifs.config import CC as CC_CT  # noqa: E402
@@ -23,6 +26,7 @@ _run = clr.run
 
 
 def run(a):
+    endpoint_order.reset()
     c0 = (cg_usage(CC_CT), self_cpu(), time.time())
     m = _run(a)
     c1 = (cg_usage(CC_CT), self_cpu(), time.time())
