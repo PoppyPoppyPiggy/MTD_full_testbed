@@ -1512,6 +1512,11 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 
 ### §37 결과 (2026-12-26 07:20 KST 종료, runs/s37/main/s37_result.json)
 
+> **하니스 오류 (harness-error, 2026-12-26 09:3x KST에 발견).**
+> - 폐루프의 Wi-Fi 공격자 끝점 규칙(tifs/scenario_runner.learned_wifi_endpoints)에는 지문 분기가 없다. 그래서 정찰이 MAVLink 포트를 맞게 지문으로 찾았는데도, 가장 낮은 알 수 없는 높은 포트(대개 옮겨진 웹 포트)를 MAVLink로 골랐다.
+> - PPO 팔에서 이렇게 틀린 포트로 연결한 시도는 88/114, 그런 시도가 있었던 run은 17/30, 그중 목표에 못 간 run은 14다. constant와 none 팔은 0이다. 이 두 팔은 mav_port_hop을 켜지 않았다.
+> - 아래 PPO 멤버 결과와 판정은 이 오류에 기댄다. 논문 근거로 쓰지 않는다. 고친 규칙으로 다시 잰 결과는 §37b다.
+
 - 35/35블록(멤버 30, 외부자 5)을 6시간 상한 안에 마쳤다. 무효 run 0, 다시 돌린 run 0, 뺀 블록 0이다.
 - 등록 이탈은 없다. 다만 진행 확인 중 블록 0–9의 첫 시도 줄을 로그에서 봤다.
 
@@ -1691,6 +1696,40 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
   - 멤버의 q(ρ)는 다음 비율로 둔다: 1 − P(현재 MAVLink 포트를 앎 | both) / P(현재 MAVLink 포트를 앎 | mav만, 같은 ρ).
   - q(ρ)가 수준 사이에서 다르지 않으면(CI 겹침) 합친 q를 쓴다.
   - 시뮬레이터의 멤버 ambiguity q를 이 값으로 바꾼다.
+
+## §37b 혼합 폐루프 2 재측정: 고친 Wi-Fi 끝점 규칙 (2026-12-26 09:4x KST 등록, 실행 전)
+
+**왜.**
+- §37의 Wi-Fi 멤버는 정찰에서 지문으로 찾은 MAVLink 포트를 버리고, 가장 낮은 알 수 없는 높은 포트를 골랐다(§37 결과의 하니스 오류 상자).
+- 유선 규칙 tifs/testbed.learned_endpoints에는 지문 분기가 있다. Wi-Fi 규칙의 설명도 "같은 규칙"이라고 적혀 있다. 즉 이것은 공격자 모델의 결정이 아니라 구현 누락이다.
+
+**고침.**
+- tools/endpoint_rule_fix.py가 learned_wifi_endpoints에 같은 지문 분기를 더한다. Wi-Fi 호스트 거르기와 순서(공개 주소가 마지막)는 그대로 둔다.
+- 파일을 고치지 않고 run_steps가 찾는 모듈 속성만 바꾼다.
+- 회귀 시험: tests/test_endpoint_rules_agree.py. 두 규칙이 같은 끝점을 골라야 한다.
+- 실행기: tools/closed_loop_fp.py. mtd/closed_loop_rate.py와 같고, 고친 규칙을 쓰며 run마다 CC CPU 실측(cgroup + 제어 프로세스)을 OUT/cc_cpu.jsonl에 남긴다.
+
+**설계 (§37과 같다).**
+- 정책: runs/s36/train/fix_mix0.5/merged, seed_pol은 §37 start.json의 값.
+- 팔: none, constant, PPO.
+- 블록: runs/s37/main/blocks.json을 그대로 쓴다. 멤버 30블록, 그다음 외부자 5블록이다. 같은 seed, 같은 팔 순서, 같은 스택이다.
+- 무효 run 규칙과 6시간 상한, 분석(tools/s33_analysis.py, 짝지은 블록 부트스트랩)과 판정 문장도 §37과 같다.
+- 출력: runs/s37b/main. 표는 §37 결과와 같은 형식이다.
+- 외부자는 유선(learned_endpoints)이라 오류와 무관하다. 그래도 블록을 같게 두려고 다시 돌린다.
+
+**예측 (결과 전).**
+- none과 constant의 멤버 도달은 §37과 같은 범위다(0.80 근처). 두 팔은 오류에 영향을 받지 않았다.
+- PPO 멤버 도달은 §37의 0.17에서 크게 오른다. 시뮬레이터 예측은 0.56이다.
+- 주 대비(R_600, PPO − constant)는 §37의 +0.496보다 작다. CI가 0을 포함할 수 있다.
+
+**감사 (같은 오류가 닿았을 수 있는 이전 결과).**
+- Wi-Fi 공격자(learned_wifi_endpoints)와 MAVLink 포트 이동이 함께 있었던 모든 결과를 센다. 대상:
+  - 폐루프 2(A2, 130블록)
+  - e2e Wi-Fi 폐루프(r92 등)
+  - §30b 멤버 사슬
+  - G1 멤버 칸
+  - scenario_runner로 만든 효과 행
+- 각각 "지문은 맞았는데 틀린 포트로 연결한 시도" 수와, 그것이 바꾸는 결론을 적는다.
 
 ## §29 E-D: MTD가 켜진 외부자 공격에서의 CTI 창별 평가와 재학습 (2026-12-25 05:4x KST 등록, 결과 전)
 

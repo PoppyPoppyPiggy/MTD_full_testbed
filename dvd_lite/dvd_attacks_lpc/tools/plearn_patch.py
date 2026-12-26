@@ -35,15 +35,36 @@ def install(rp, mm, patch):
                 raise SystemExit(f"{m}: rho {r} outside the measured range [{lo}, {hi}]")
             return float(np.interp(r, x, y))
         fns[mm.MECHS.index(m)] = (m, f)
+    # §39 break term (only if the patch has one): a member step of the listed techniques, made while mechanism i
+    # moves at rho > 0, that connected to the current endpoint ends without its effect with probability p_break(rho)
+    # (a move during the technique); its own common random number U_BREAK(k, i)
+    U_BREAK = 39
+    brk = {}
+    for m, d in (patch.get("break") or {}).items():
+        x, y = np.asarray(d["rho"], float), np.asarray(d["p_break"], float)
+        brk[mm.MECHS.index(m)] = (set(d["techniques"]), lambda r, x=x, y=y: float(np.interp(r, x, y)))
     R = rp.RateEnv
     o_reset, o_win, o_stale, o_retry = R.reset, R._on_window, R.timing_stale, R._retry_ok
 
     def active(self):
         return getattr(self, "atype", None) in types and self.timing is not None
 
+    # §39b endpoint ambiguity of the member (only if the patch has one): with both port hops on, the member's scan
+    # sees two unknown high ports and takes the web hop port for MAVLink with the measured q_misid (TraceEnv's
+    # _ambiguity_stop rule, unchanged); its moved-web-port relearn is its own measured rate.  Other types keep the
+    # environment's own setting (registered: off).
+    amb = patch.get("ambiguity")
+    amb_types = set(amb["types"]) if amb else set()
+
     def reset(self, run=None):
         self._rho_recon = {}
-        return o_reset(self, run)
+        if amb is not None and not hasattr(self, "_amb0"):
+            self._amb0 = self.ambiguity
+        out = o_reset(self, run)
+        if amb is not None:
+            self.ambiguity = ({"q_misid": amb["q_misid"], "p_web_relearn": amb["p_web_relearn"]}
+                              if getattr(self, "atype", None) in amb_types and self.timing is not None else self._amb0)
+        return out
 
     def _on_window(self, lv):
         o_win(self, lv)
@@ -56,7 +77,11 @@ def install(rp, mm, patch):
         if active(self) and i in fns and self.on_since[i] is not None:
             r = self._rho_recon.get(i, float(self.rho[i]))
             self.learned[i] = self._u(self.U_LEARN, i) < fns[i][1](r)
-        return o_stale(self, i, k, tech)
+        st = o_stale(self, i, k, tech)
+        if not st and active(self) and i in brk and tech in brk[i][0] and self.on_since[i] is not None \
+                and float(self.rho[i]) > 0:
+            st = self._u(U_BREAK, k, i) < brk[i][1](float(self.rho[i]))
+        return st
 
     def _retry_ok(self, i=None, k=None, tech=None, p=None):
         if not (active(self) and i in fns):
