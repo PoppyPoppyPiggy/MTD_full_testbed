@@ -1785,16 +1785,17 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 결론: 묶는 값이 2개의 기준 행과 섞이지 않은 순서에 기댄다. 그래서 다른 결론을 내기 전에 다시 잰다.
 
 **측정.**
-- 도구: mtd_internal/measure_mtd_resources.py --mechs ip_shuffle_move --mover-window --reps 2 --ref-reps 2
-- 환경: TIFS_IPS_MODE=move TIFS_HOP_SCHEDULE=1 TIFS_STATIC_INTENSITY=prob (폐루프와 같다)
-- 스택 0–4에서 각자 돈다. 스택마다 자기 기준 행을 갖고, 수준 순서를 돌려서 순서 효과를 스택 사이에서 맞춘다.
-  - 스택 0: 0.5, 0.75, 1.0
-  - 스택 1: 0.75, 1.0, 0.5
-  - 스택 2: 1.0, 0.5, 0.75
-  - 스택 3: 0.5, 1.0, 0.75
-  - 스택 4: 0.75, 0.5, 1.0
-- 반복마다 no-MTD 비행 행 하나가 앞에 온다. 수준마다 10행, 비행 기준 10행이다.
-- 출력: results/s39c/rows_stack{K}.json
+- 도구: s23_m1과 같은 mtd_internal/measure_ips.py m1이다. 키를 가진 GCS가 이동을 따라가고, C2 양방향과 CC CPU를 잰다.
+  - (등록 직후, 측정 전 고침: 처음 적은 measure_mtd_resources에는 ip_shuffle_move가 없다.)
+- 스택 0–4에서 각자 2회전을 돈다.
+- 한 회전은 m1 한 번이다: --ref-reps 1 --ref-window 180, 그리고 세 수준을 각각 한 덩어리로 잰다.
+  - 1.0:15 (20 s × 15번 이동)
+  - 0.75:7
+  - 0.5:4 (s23 창과 같은 길이)
+- 회전마다 기준 행이 앞에 오고, 수준 순서를 스택과 회전마다 돌린다.
+  - 스택 K, 회전 r의 순서는 다음 목록의 (2K + r) mod 6번째다: (0.5, 0.75, 1.0), (0.75, 1.0, 0.5), (1.0, 0.5, 0.75), (0.5, 1.0, 0.75), (0.75, 0.5, 1.0), (1.0, 0.75, 0.5).
+- 수준마다 10행, 기준 10행이다.
+- 출력: results/s39c/stack{K}_r{r}/m1_rows.json
 
 **분석 (미리 정함).**
 - 추가량: (스택의 수준 행 − 같은 스택 비행 기준 행의 중앙값). 자원은 cc_cpu_s, c2_bytes_s, legit_unavail이다.
