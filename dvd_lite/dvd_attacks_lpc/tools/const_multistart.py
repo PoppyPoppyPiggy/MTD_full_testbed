@@ -27,6 +27,10 @@ import rate_policy as rp  # noqa: E402
 import plearn_patch  # noqa: E402
 
 plearn_patch.install(rp, mm, json.loads(patch_p.read_text()))
+if os.environ.get("PHYS_BUDGET"):                # §40: per-resource physical budgets (tools/phys_budget.py)
+    import phys_budget  # noqa: E402
+    phys_budget.check_budgets_arg(argv)
+    phys_budget.install(mm, json.loads(Path(os.environ["PHYS_BUDGET"]).read_text()))
 
 
 def lvidx(x):

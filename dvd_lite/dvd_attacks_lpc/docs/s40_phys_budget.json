@@ -1,0 +1,23 @@
+{
+ "section": "EVAL_CRITERIA §40",
+ "rule": "budget_k = 0.5 x capacity_k - p90 of the per-run no-MTD load in the §37b closed loop (35 runs, attack and probes included); legit: 1 - availability target",
+ "budgets": {
+  "cc_cpu_s": 0.333,
+  "c2_bytes_s": 22800.0,
+  "legit_unavail": 0.002,
+  "fc_param_writes_per_min": 0.0
+ },
+ "factor": 1.0,
+ "derivation": {
+  "cc_cpu_s": "capacity 1 testbed core (companion share, stated; the CC container has no CPU limit on a 32-thread host); 50 % = NASA SWEHB 9.14 GSFC PDR margin; no-MTD p90 0.167 core (runs/s37b/main/runs/cc_cpu.jsonl, arm none, 35 runs) -> 0.5 - 0.167 = 0.333",
+  "c2_bytes_s": "capacity 1 Mbps = 125,000 B/s, the lowest 802.11 rate (DSSS, IEEE 802.11-2020 cl. 15) the hostapd hw_mode=g link can fall back to; 50 % utilisation; no-MTD p90 39,706 B/s of all captured frames (runs/s40/inputs/s37b_wifi_load.json, arm none, 35 runs) -> 62,500 - 39,706 = 22,794 -> 22,800",
+  "legit_unavail": "availability 99.8 %, the C2-link availability used in ITU-R M.2233 (2011) link analyses (a design value, not a regulatory threshold; no ICAO number found); applied to the MTD's added unavailability only",
+  "fc_param_writes_per_min": "0: no measured mechanism writes FC parameters (every row 0)"
+ },
+ "sensitivity": {
+  "factor_sweep": [0.5, 1.0, 2.0],
+  "legit_99pct": 0.01,
+  "c2_sik_250kbps": "SiK max air rate 250 kbps = 31,250 B/s, 50 % = 15,625 B/s, minus no-MTD CC wlan1 load 14,310 B/s (s26_ec pooled) = 1,315 B/s",
+  "cpu_flight_30pct": "NASA flight margin 30 %: 0.3 - 0.167 = 0.133 core (~ factor 0.4)"
+ }
+}
