@@ -13,6 +13,7 @@ the held-out runs (evaluate(), as the baselines).  Starts (static levels as LEVE
 usage: const_multistart.py CODE_DIR PATCH_JSON REPORT_JSON OUT_JSON -- <a seed process's arguments>
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -50,17 +51,38 @@ def probe(env, B, **kw):
     res = {"budgets": dict(zip(mm.RESOURCES, map(float, B))), "starts": {}}
     best = None
     mov = [mm.MECHS[i] for i in env.mov]
+    # parallel use (the same search, split): MS_ONLY=a,b runs only those starts and stops before the winner;
+    # MS_MERGE=f1,f2,... takes the starts' results from those files (no search) and picks the winner
+    only = [s for s in os.environ.get("MS_ONLY", "").split(",") if s]
+    merged = {}
+    for p in [p for p in os.environ.get("MS_MERGE", "").split(",") if p]:
+        merged.update(json.loads(Path(p).read_text())["starts"])
     for name, s in starts.items():
-        rho, ev_tr, lv = rp.best_constant_rate(env, B, s)
-        val = f(ev_tr) if ev_tr["feasible_all"] else float("inf")
-        res["starts"][name] = {"start": {mm.MECHS[i]: float(mm.LEVELS[j]) for i, j in enumerate(s) if j},
-                               "rho": dict(zip(mov, map(float, rho))),
-                               "static": {mm.MECHS[i]: float(v) for i, v in enumerate(np.asarray(lv, float)) if v},
-                               "train_objective": val, "train_feasible": bool(ev_tr["feasible_all"]),
-                               "train_by_type": ev_tr.get("by_type")}
+        if only and name not in only:
+            continue
+        if merged:
+            if name not in merged:
+                raise SystemExit(f"MS_MERGE: start {name} missing")
+            res["starts"][name] = d = merged[name]
+            val = d["train_objective"]
+            rho = [d["rho"][m] for m in mov]
+            lv = np.array([d["static"].get(m, 0.0) for m in mm.MECHS], dtype=float)
+            lv = lv if env.cont else np.array([lvidx(v) for v in lv], dtype=int)
+        else:
+            rho, ev_tr, lv = rp.best_constant_rate(env, B, s)
+            val = f(ev_tr) if ev_tr["feasible_all"] else float("inf")
+            res["starts"][name] = {"start": {mm.MECHS[i]: float(mm.LEVELS[j]) for i, j in enumerate(s) if j},
+                                   "rho": dict(zip(mov, map(float, rho))),
+                                   "static": {mm.MECHS[i]: (float(v) if env.cont else float(mm.LEVELS[int(v)]))
+                                              for i, v in enumerate(np.asarray(lv)) if v and i in env.stat},
+                                   "train_objective": val, "train_feasible": bool(ev_tr["feasible_all"]),
+                                   "train_by_type": ev_tr.get("by_type")}
         print(name, json.dumps(res["starts"][name], default=float)[:700], flush=True)
         if best is None or val < best[0]:
             best = (val, name, list(rho), lv)
+    if only:
+        out.write_text(json.dumps(res, indent=1, default=float))
+        raise SystemExit(0)
     ev = mm.evaluate(env, rp.constant_rate_policy(best[2], best[3]), budgets=B)
     keep = ("breach", "R", "by_type", "resource_use", "feasible", "feasible_all", "mean_intensity")
     res["winner"] = {"start": best[1], "rho": dict(zip(mov, map(float, best[2]))),

@@ -99,6 +99,46 @@ def install(rp, mm, patch):
                 pr[m] = old
 
     R.reset, R._on_window, R.timing_stale, R._retry_ok = reset, _on_window, timing_stale, _retry_ok
+
+    # §39d decoy x MAVLink hop (only if the patch has one): the member's endpoint rule takes the lowest port that
+    # answered MAVLink in its last recon; with mav_port_hop on the real port is in 20000-59999 (tifs/hop.py) and the
+    # decoy (5770) is the lowest.  So a member MAVLink step whose last recon window had mav_decoy > 0 AND mav_port_hop
+    # on goes to the decoy with the measured p_dec if the decoy is still on at the step's first window (decoy off:
+    # connection refused -> re-scan -> real port, as scenario_runner), and then fails with s_dec = 1 - P(reach |
+    # decoy contact) / P(reach | no contact) on its own common random number U_DEC(k).  The effect-matrix decoy stop
+    # (measured without a hop) is not drawn for such a step (no double count).
+    dh = patch.get("decoy_hop")
+    if dh is not None:
+        U_DEC = 41
+        dh_types = set(dh["types"])
+        i_dec, i_hop = mm.MECHS.index("mav_decoy"), mm.MECHS.index("mav_port_hop")
+        o_win2, o_reset2, o_amb, o_ndc = R._on_window, R.reset, R._ambiguity_stop, R._no_decoy_contact
+
+        def dh_on(self):
+            return getattr(self, "atype", None) in dh_types
+
+        def reset2(self, run=None):
+            self._dec_recon, self._dec_steps = False, set()
+            return o_reset2(self, run)
+
+        def win2(self, lv):
+            o_win2(self, lv)
+            if dh_on(self) and self._lab[self.t] == "recon_scan":
+                self._dec_recon = bool(lv[i_dec] > 0 and lv[i_hop] > 0)    # the last recon window decides
+
+        def amb2(self, k, tech, lv):
+            o_amb(self, k, tech, lv)
+            if dh_on(self) and self.endpoint(tech) == "router" and self._dec_recon and lv[i_dec] > 0:
+                self._dec_steps.add(k)
+                if self.alive.get(k) and self._u(U_DEC, k) < dh["p_dec"] * dh["s_dec"]:
+                    self.alive[k] = False
+
+        def ndc2(self, i, k, tech):
+            if dh_on(self) and i == i_dec and k in getattr(self, "_dec_steps", ()):
+                return True
+            return o_ndc(self, i, k, tech)
+
+        R._on_window, R.reset, R._ambiguity_stop, R._no_decoy_contact = win2, reset2, amb2, ndc2
     return fns
 
 
