@@ -10,7 +10,7 @@
  "factor": 1.0,
  "derivation": {
   "cc_cpu_s": "capacity 1 testbed core (companion share, stated; the CC container has no CPU limit on a 32-thread host); 50 % = NASA SWEHB 9.14 GSFC PDR margin; no-MTD p90 0.167 core (runs/s37b/main/runs/cc_cpu.jsonl, arm none, 35 runs) -> 0.5 - 0.167 = 0.333",
-  "c2_bytes_s": "capacity 1 Mbps = 125,000 B/s, the lowest 802.11 rate (DSSS, IEEE 802.11-2020 cl. 15) the hostapd hw_mode=g link can fall back to; 50 % utilisation; no-MTD p90 39,706 B/s of all captured frames (runs/s40/inputs/s37b_wifi_load.json, arm none, 35 runs) -> 62,500 - 39,706 = 22,794 -> 22,800",
+  "c2_bytes_s": "capacity 1 Mbps = 125,000 B/s, the lowest 802.11 rate (DSSS, IEEE 802.11-2020 cl. 15) the hostapd hw_mode=g link can fall back to; 50 % utilisation (design value: no link-margin guideline found; C2-only x0.5 / x2 in s42); no-MTD p90 39,706 B/s of all captured frames (runs/s40/inputs/s37b_wifi_load.json, arm none, 35 runs) -> 62,500 - 39,706 = 22,794 -> 22,800",
   "legit_unavail": "availability 99.8 %, the C2-link availability used in ITU-R M.2233 (2011) link analyses (a design value, not a regulatory threshold; no ICAO number found); applied to the MTD's added unavailability only",
   "fc_param_writes_per_min": "0: no measured mechanism writes FC parameters (every row 0)"
  },
