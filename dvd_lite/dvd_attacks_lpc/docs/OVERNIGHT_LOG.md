@@ -267,3 +267,5 @@ Deviations, in order (each also in EVAL_CRITERIA §11.6-11.9):
   - 따라서 포트 hop의 legit_unavail 비용이 R을 MTD 없음보다 낮춘다.
   - μ ≥ 122는 모두 같은 R이고, 동점 규칙(큰 μ)에 따라 1000이 선택된다.
 - **해석: 결함이 아니라 결과다.** 닫힌 형태 규칙은 모든 메커니즘에 하나의 가격 μ를 매긴다(자원 합산). ip_shuffle만 비싼 조건에서는 ip_shuffle을 내부 이동률로 돌리면서 포트 hop을 끄는 μ가 없다. 그래서 이 규칙의 최선은 "아무것도 안 함"이 된다. C4의 PPO > 닫힌 형태(+0.169)는 이 구조적 한계에서 온 것이고, CTI 이득이 아니다.
+
+연구 노트: docs/lab_notebook/README.md
