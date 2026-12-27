@@ -84,13 +84,20 @@ G_RULES = ("after", "rel", "containing")
 
 TOL_POINT = 1e-9
 TOL_CI = 0.01
+# an R CI bound outside TOL_CI still passes if the tool's bound lies within [min, max] of the audit's bound over these
+# bootstrap seeds, +- SEED_RANGE_PAD (the CI is itself random: on §41 ppo_nocti-none the audit's lower bound spans
+# 0.522-0.538 over 5 seeds); breach CI bounds use 1/n_blocks + 1e-9 instead (1/n grid)
+SEED_RANGE_SEEDS = (2026, 0, 1, 7, 12345)
+SEED_RANGE_PAD = 0.002
 TOL_P = 0.02
 TOL_LAT_MS = 0.01
 TOL_LAT_P95_MS = 1.0
 TOL_RES_REL = 0.02
 # the C2 averaging window is not fixed by the registration (EC:2186 names the frames, not the window); on §37c
 # V_rand this audit's capture-window values differ from the registered test values by ~3-25 B/s (EC:2186: constant
-# 11, PPO 3 B/s), i.e. ~0.1 % of the 22,800 B/s budget, so C2 differences within 25 B/s are not treated as failures
+# 11, PPO 3 B/s), i.e. ~0.1 % of the 22,800 B/s budget, so C2 differences within 25 B/s are not treated as failures.
+# The compared C2 rows use the pcap span (first to last frame), the basis of the §41 tool's c2_*_Bps_span columns
+# (§41: per-run non-attacker span rates equal the tool's in 118 of 120 runs); capture-window rates are c2_capwin_*
 TOL_C2_ABS = 25.0
 
 _CRC_EXTRA = None
@@ -451,6 +458,12 @@ def analyse_run(args):
                  "other_non_ip_Bps": float(ln[inw & nonip & ~att].sum() / dur),
                  "probe_Bps": float(ln[inw & w["probe"]].sum() / dur),
                  "attacker_macs": w["attacker_macs"]}
+    # the same accounting over the pcap's own span (first to last frame, all frames)
+    sdur = float(tt.max() - tt.min()) if tt.size > 1 else 1e-9
+    out["c2_span"] = {"window_s": sdur, "total_Bps": float(ln.sum() / sdur),
+                      "attacker_Bps": float(ln[att].sum() / sdur),
+                      "non_attacker_Bps": float(ln[~att].sum() / sdur),
+                      "other_non_ip_Bps": float(ln[nonip & ~att].sum() / sdur)}
     ta = t0 + info["a"]
     tb = min(t0 + info["a"] + H, t1)
     aw = (tt >= ta) & (tt < tb)
@@ -525,9 +538,20 @@ def boot_mean(d, n_boot: int, seed: int):
     d = np.asarray(d, dtype=float)
     rng = np.random.default_rng(seed)
     bs = d[rng.integers(0, len(d), (n_boot, len(d)))].mean(1)
-    return {"n": int(len(d)), "mean": float(d.mean()),
-            "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))],
-            "p_two_sided": float(min(1.0, 2 * min((bs <= 0).mean(), (bs >= 0).mean())))}
+    out = {"n": int(len(d)), "mean": float(d.mean()),
+           "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))],
+           "p_two_sided": float(min(1.0, 2 * min((bs <= 0).mean(), (bs >= 0).mean())))}
+    # the same bootstrap under the audit seed and SEED_RANGE_SEEDS: the spread of each CI bound from the RNG stream
+    los, his = [out["ci95"][0]], [out["ci95"][1]]
+    for s in SEED_RANGE_SEEDS:
+        if s == seed:
+            continue
+        b2 = d[np.random.default_rng(s).integers(0, len(d), (n_boot, len(d)))].mean(1)
+        los.append(float(np.percentile(b2, 2.5)))
+        his.append(float(np.percentile(b2, 97.5)))
+    out["ci95_seed_range"] = {"seeds": [seed] + [s for s in SEED_RANGE_SEEDS if s != seed],
+                              "lo": [min(los), max(los)], "hi": [min(his), max(his)]}
+    return out
 
 
 def holm(ps: dict) -> dict:
@@ -551,9 +575,13 @@ def qstats(x):
 def dstats(x):
     x = np.asarray([v for v in x if v is not None], dtype=float)
     if not x.size:
-        return {"n": 0, "mean": None, "median": None, "p90": None, "max": None}
+        return {"n": 0, "mean": None, "median": None, "p90": None, "p90_interp": None, "max": None}
+    # p90 follows the tool's documented rule (s41_result.json resources.p90_rule: "sorted[int(0.9 n)]", as in the
+    # §40 budget derivation); the linearly interpolated percentile is reported next to it for reference
+    xs = np.sort(x)
     return {"n": int(x.size), "mean": float(x.mean()), "median": float(np.median(x)),
-            "p90": float(np.percentile(x, 90)), "max": float(x.max())}
+            "p90": float(xs[min(int(0.9 * xs.size), xs.size - 1)]), "p90_interp": float(np.percentile(x, 90)),
+            "max": float(x.max())}
 
 
 # --------------------------------------------------------------------------------------------------- inclusion
@@ -653,7 +681,7 @@ def decimals_tol(v, units=0.5):
     return TOL_POINT if d >= 8 else units * 10 ** (-d) + 1e-12
 
 
-def cmp_item(items, name, tool, audit, tol, required=False, rounded=False, units=0.5):
+def cmp_item(items, name, tool, audit, tol, required=False, rounded=False, units=0.5, seed_range=None):
     if isinstance(tool, bool) or isinstance(audit, bool):
         ok = (tool is not None) and (bool(tool) == bool(audit))
         items.append({"quantity": name, "tool_value": tool, "audit_value": audit, "abs_diff": None, "tol": None,
@@ -665,8 +693,17 @@ def cmp_item(items, name, tool, audit, tol, required=False, rounded=False, units
         return
     t = max(tol, decimals_tol(tool, units)) if rounded else tol
     d = abs(float(tool) - float(audit))
-    items.append({"quantity": name, "tool_value": tool, "audit_value": audit, "abs_diff": d, "tol": t,
-                  "pass": bool(d <= t), "required": required})
+    it = {"quantity": name, "tool_value": tool, "audit_value": audit, "abs_diff": d, "tol": t,
+          "pass": bool(d <= t), "required": required}
+    if seed_range is not None and not it["pass"]:
+        # a bootstrap CI bound is a random quantity: the tool's bound passes if it lies inside the range the audit's
+        # own bound spans over SEED_RANGE_SEEDS, widened by SEED_RANGE_PAD
+        lo, hi = seed_range
+        it["seed_range"] = [lo, hi]
+        it["seed_range_pad"] = SEED_RANGE_PAD
+        it["pass"] = bool(lo - SEED_RANGE_PAD <= float(tool) <= hi + SEED_RANGE_PAD)
+        it["passed_by"] = "seed_range" if it["pass"] else None
+    items.append(it)
 
 
 # --------------------------------------------------------------------------------------------------- main audit
@@ -993,12 +1030,15 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
                 c0 = cpu.get(per["none"][b].get("run"), {}).get("cc_cpu_cores")
                 ex.append(None if c1 is None or c0 is None else c1 - c0)
             r["cpu_extra_cores_vs_none"] = dstats(ex)
+        # C2 rates over the pcap span (first to last frame): the basis of the tool's documented c2_*_Bps_span
+        # columns, and the compared rows; the same over the meta capture window is reported as c2_capwin_*
         for k in ("total_Bps", "attacker_Bps", "non_attacker_Bps", "other_non_ip_Bps"):
-            r["c2_" + k] = dstats([per[arm][b].get("c2", {}).get(k) for b in usable])
-            if "none" in arms_all:
-                r["c2_extra_" + k + "_vs_none"] = dstats(
-                    [per[arm][b]["c2"][k] - per["none"][b]["c2"][k] for b in usable
-                     if "c2" in per[arm][b] and "c2" in per["none"][b]])
+            for src, pre in (("c2_span", "c2_"), ("c2", "c2_capwin_")):
+                r[pre + k] = dstats([per[arm][b].get(src, {}).get(k) for b in usable])
+                if "none" in arms_all:
+                    r[pre + "extra_" + k + "_vs_none"] = dstats(
+                        [per[arm][b][src][k] - per["none"][b][src][k] for b in usable
+                         if src in per[arm][b] and src in per["none"][b]])
         if "none" in arms_all:
             r["c2_attack_window_extra_non_attacker_Bps_vs_none"] = dstats(
                 [per[arm][b]["c2_attack_window"]["non_attacker_Bps"] -
@@ -1009,7 +1049,10 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
 
     per_run = [{"block": b, "arm": a, "run": per[a][b].get("run"), "R_600": per[a][b].get("R_600"),
                 "breach_600": per[a][b].get("breach_600"), "t_goal_s": per[a][b].get("t_goal_s"),
-                "extrapolated_bins": per[a][b].get("extrapolated_bins")} for b in usable for a in bmap[b]["arms"]]
+                "extrapolated_bins": per[a][b].get("extrapolated_bins"), "c2_Bps": per[a][b].get("c2"),
+                "c2_span_Bps": per[a][b].get("c2_span"),
+                "c2_attack_window_Bps": per[a][b].get("c2_attack_window")}
+               for b in usable for a in bmap[b]["arms"]]
 
     audit_vals = {"arms": arms_out, "contrasts": contrasts, "holm": holm_out,
                   "definition_sensitivity": {"note": "point estimates under the alternative t_a / G-bin rules; "
@@ -1060,8 +1103,18 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
             cmp_item(items, "member.%s.%s.mean_diff" % (metric, pair), hm[1] if hm else None, v["mean"],
                      TOL_POINT, required=req, rounded=True, units=1.0)
             ci = hc[1] if hc and isinstance(hc[1], list) else [None, None]
-            cmp_item(items, "member.%s.%s.ci95_lo" % (metric, pair), ci[0], v["ci95"][0], TOL_CI, required=req)
-            cmp_item(items, "member.%s.%s.ci95_hi" % (metric, pair), ci[1], v["ci95"][1], TOL_CI, required=req)
+            if metric == "breach_600":
+                # breach is 0/1 per run, so a paired mean over n blocks lives on a 1/n grid: a different RNG stream
+                # moves a percentile bound by whole grid steps (§41: seeds 2026/0/7 vs 1/12345 differ by 1/30)
+                # plus half a unit of the tool's printed digit (it prints the bound rounded, e.g. -0.6333 for -19/30)
+                tci = 1.0 / v["n"] + 1e-9 + (decimals_tol(ci[1] if ci[1] is not None else 0.0) - 1e-12)
+                sr = (None, None)
+            else:
+                tci, sr = TOL_CI, (v["ci95_seed_range"]["lo"], v["ci95_seed_range"]["hi"])
+            cmp_item(items, "member.%s.%s.ci95_lo" % (metric, pair), ci[0], v["ci95"][0], tci, required=req,
+                     seed_range=sr[0])
+            cmp_item(items, "member.%s.%s.ci95_hi" % (metric, pair), ci[1], v["ci95"][1], tci, required=req,
+                     seed_range=sr[1])
         if len(holm_out) >= 2:
             for k, v in holm_out.items():
                 pair = k.split("|")[1]
@@ -1075,8 +1128,11 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
                 cmp_item(items, "holm.%s.p_two_sided" % pair, h2[1] if h2 else None, v["p"], TOL_P)
                 hc = find_tool(flat, [r"primary", re.escape(pair), r"ci95(_s33)?"], exclude=[r".*holm.*"])
                 ci = hc[1] if hc and isinstance(hc[1], list) else [None, None]
-                cmp_item(items, "primary.%s.ci95_lo" % pair, ci[0], contrasts[k]["ci95"][0], TOL_CI)
-                cmp_item(items, "primary.%s.ci95_hi" % pair, ci[1], contrasts[k]["ci95"][1], TOL_CI)
+                sr = contrasts[k]["ci95_seed_range"]
+                cmp_item(items, "primary.%s.ci95_lo" % pair, ci[0], contrasts[k]["ci95"][0], TOL_CI,
+                         seed_range=sr["lo"])
+                cmp_item(items, "primary.%s.ci95_hi" % pair, ci[1], contrasts[k]["ci95"][1], TOL_CI,
+                         seed_range=sr["hi"])
         stat_rx = {"median": r"(median|p50)", "p95": r"p95", "max": r"max"}
         field_rx = {"total_ms": r".*(in_force|applied|total).*", "close_to_infer_start_ms": r".*infer_start.*",
                     "infer_ms": r"(infer_ms|infer_plus_policy_ms)", "mtd_step_ms": r".*mtd_step.*",
@@ -1119,6 +1175,11 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
                     av = resources[arm][mine][st]
                     tol = max(TOL_C2_ABS, TOL_RES_REL * abs(av)) if av is not None else TOL_C2_ABS
                     cmp_item(items, "resources.%s.%s.%s" % (arm, mine, st), hit[1] if hit else None, av, tol)
+        for it in items:                       # p90 rows: show the interpolated percentile next to the tool's rule
+            q = it["quantity"].split(".")
+            if q[0] == "resources" and q[-1] == "p90":
+                it["audit_value_p90_interp"] = resources[q[1]][q[2]].get("p90_interp")
+                it["audit_p90_rule"] = "sorted[int(0.9 n)]"
 
     # per-run comparison with the tool's CSV (block, arm, R_600, breach_600)
     csv_path = tool_csv
@@ -1175,7 +1236,14 @@ def audit(base, tool_json, jobs=8, series_cache=None, tool_csv=None, n_boot=1000
                                     "the tool's last printed digit; means and paired differences: one unit (the "
                                     "tool averages per-run R_600 already rounded to 4 decimals)", "ci": TOL_CI, "p": TOL_P, "latency_ms": TOL_LAT_MS,
                                     "latency_p95_ms": TOL_LAT_P95_MS, "resources_rel": TOL_RES_REL,
-                                    "c2_abs_Bps": TOL_C2_ABS},
+                                    "c2_abs_Bps": TOL_C2_ABS,
+                                    "breach_ci": "1/n_blocks + 1e-9 (1/n grid of a paired 0/1 mean)",
+                                    "R_ci_seed_range": {"seeds": list(SEED_RANGE_SEEDS), "pad": SEED_RANGE_PAD,
+                                                        "rule": "a bound outside the ci tolerance passes if the "
+                                                                "tool value is in [min, max] of the audit's bound "
+                                                                "over the seeds, +- pad"},
+                                    "p90_rule": "sorted[int(0.9 n)] (tool's documented rule); p90_interp also "
+                                                "reported"},
                      "arms": arms_all, "primary": ["%s-%s" % p for p in primary],
                      "secondary": ["%s-%s" % p for p in secondary]},
         "comparisons": items,

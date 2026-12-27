@@ -14,6 +14,7 @@ import audit_s41 as a41  # noqa: E402
 
 T_BASE = 1_800_000_000.0
 CAP = 630.5                     # capture length (n = 630 one-second bins)
+SPAN = 629.9 - 0.1               # pcap span: first FC frame at +0.1 s, last at +629.9 s
 MAC_CC, MAC_GCS, MAC_ATT = bytes.fromhex("020000000001"), bytes.fromhex("020000000002"), bytes.fromhex("0200000000aa")
 IP_CC, IP_GCS, IP_ATT = bytes([192, 168, 13, 1]), bytes([192, 168, 13, 14]), bytes([192, 168, 13, 200])
 ARMS = ["none", "constant", "ppo", "ppo_nocti"]
@@ -166,7 +167,7 @@ def tool_json(path, mutate=None):
                                    "infer_plus_policy_ms": {"median": 10.0}, "tcn_ms": {"median": 6.0, "max": 7.0}},
                        "by_arm": {"ppo": {"mtd_step_ms": {"median": 20.0}}}},
            "resources": {"by_arm": {"ppo": {
-               "c2_nonattacker_Bps_span": {"mtd_extra_vs_block_none": {"median": 630 * extra_len / CAP}},
+               "c2_nonattacker_Bps_span": {"mtd_extra_vs_block_none": {"median": 630 * extra_len / SPAN}},
                "cc_cpu_cores": {"absolute": {"median": 0.2}, "mtd_extra_vs_block_none": {"median": 0.1}}}}}}
     if mutate:
         mutate(res)
@@ -192,9 +193,9 @@ def test_synthetic_run_set_passes(base, tmp_path):
     assert lat["tcn_ms"]["n"] == 2 * 4 * 3
     res = av["resources"]
     extra_len = len(frame(MAC_CC, MAC_GCS, IP_CC, IP_GCS, 9999, 9998, b"y" * 200))
-    assert res["ppo"]["c2_extra_non_attacker_Bps_vs_none"]["median"] == pytest.approx(630 * extra_len / CAP)
+    assert res["ppo"]["c2_extra_non_attacker_Bps_vs_none"]["median"] == pytest.approx(630 * extra_len / SPAN)
     assert res["constant"]["c2_extra_non_attacker_Bps_vs_none"]["median"] == pytest.approx(0.0, abs=1e-9)
-    assert res["constant"]["c2_extra_attacker_Bps_vs_none"]["median"] == pytest.approx(630 * 200 / CAP)
+    assert res["constant"]["c2_extra_attacker_Bps_vs_none"]["median"] == pytest.approx(630 * 200 / SPAN)
     assert res["ppo"]["cpu_extra_cores_vs_none"]["median"] == pytest.approx(0.10)
     assert av["attacker_macs_seen"] == ["02:00:00:00:00:aa"]
     # the alternative attack-start rule moves the PPO run (its first step record starts 39.5 s late)
@@ -270,6 +271,24 @@ def test_seq_loss_and_q_c2():
          "fc_lost": np.array([0.0, 0, 0, 0]), "fc_nominal": np.full(4, 20.0)}
     q = a41.q_c2(s)
     assert q.tolist() == pytest.approx([10 / 18, 0.5 * 10 / 18, 0.0, 0.0])
+
+
+def test_p90_rule_and_ci_tolerances():
+    x = list(range(30))
+    s = a41.dstats(x)
+    assert s["p90"] == 27.0 and s["p90_interp"] == pytest.approx(26.1)      # sorted[int(0.9 n)] vs linear
+    assert a41.dstats([5.0])["p90"] == 5.0
+    items = []
+    a41.cmp_item(items, "r", 0.5234, 0.5353, 0.01, seed_range=[0.5224, 0.5382])
+    a41.cmp_item(items, "r2", 0.5180, 0.5353, 0.01, seed_range=[0.5224, 0.5382])
+    a41.cmp_item(items, "r3", 0.5300, 0.5353, 0.01, seed_range=[0.5224, 0.5382])
+    assert [i["pass"] for i in items] == [True, False, True]
+    assert items[0]["passed_by"] == "seed_range" and "seed_range" not in items[2]
+    d = [-1.0] * 20 + [0.0] * 10
+    b = a41.boot_mean(d, 2000, 2026)
+    assert b["ci95_seed_range"]["seeds"] == [2026, 0, 1, 7, 12345]
+    lo, hi = b["ci95_seed_range"]["hi"]
+    assert lo <= b["ci95"][1] <= hi
 
 
 def test_window_rules():
