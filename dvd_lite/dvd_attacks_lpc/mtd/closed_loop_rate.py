@@ -154,7 +154,14 @@ def x_cti(ctl, pt, ps, pn):
 
 
 class PoissonMoves:
-    """per keyed mover: the next move time at rate rho, exponential gaps; a changed rho redraws (memoryless)"""
+    """per keyed mover: moves at rate rho (a Poisson process whose rate follows rho).
+
+    A changed rho rescales the remaining wait: next = now + (next - now) * old_rho / new_rho.  This is the time change of
+    a unit-rate Poisson process, so the move count over [t0, t1] is Poisson(integral of rho dt), the simulator's model.
+    The earlier rule redrew next = now + Exp(rho) at every change; update() runs before due() in the same window, so a
+    rho that changes every window (the PPO arms) pushed every move into the future and none fired (diagnosed
+    2026-12-28, docs/lab_notebook/2026-12-28_s41_result.md, F1).  A mover switched off (rho <= 0) forgets its schedule;
+    switched on again it draws a fresh Exp(rho) wait."""
 
     def __init__(self, rng):
         self.rng, self.rho, self.next = rng, {}, {}
@@ -163,9 +170,12 @@ class PoissonMoves:
         if rho <= 0:
             self.rho.pop(m, None)
             self.next.pop(m, None)
-        elif self.rho.get(m) != rho:
+        elif m not in self.rho:
             self.rho[m] = rho
             self.next[m] = now + self.rng.expovariate(rho)
+        elif self.rho[m] != rho:
+            self.next[m] = now + max(0.0, self.next[m] - now) * self.rho[m] / rho
+            self.rho[m] = rho
 
     def due(self, now):
         out = []

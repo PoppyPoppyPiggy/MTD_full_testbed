@@ -2281,3 +2281,41 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 정보 있는 run: 보류 run 중 PPO, 다중 출발점 constant, myopic, no-MTD 가운데 하나라도 R < 1인 에피소드가 있는 run(§40 감사와 같은 정의). 정책 사이에 실제로 다른 run 수도 같이 적는다. 최대 이득 = 1 − R(no-MTD), 비교 대상별 1 − R(비교 대상)도 같이.
 - CTI − noCTI: 보고만 한다(같은 보류 에피소드에 짝, 95 %·97.5 % 군집 구간, Holm·주장 없음).
 - 실행: queue S5, runs/s42/ALL_DONE 뒤 `tools/s42_verdict.py --reeval --jobs 8 --out runs/s42/s42_verdict.json`. 독립 감사(tools/audit_s42.py)는 queue S6.
+
+## §41 이탈 기록: PoissonMoves 버그 (2026-12-28 07:xx KST, §41 결과를 본 뒤, 사후 진단에서 발견)
+
+mtd/closed_loop_rate.py의 PoissonMoves.update()는 rho가 바뀔 때마다 다음 이동 시각을 now + Exp(rho)로 다시 뽑았다. 루프에서 update()가 due()보다 먼저 돌기 때문에, rho가 매 창 바뀌는 정책(PPO 팔)은 이동 시각이 늘 미래로 밀려 rate-rho 이동이 한 번도 일어나지 않았다. rho가 고정인 constant는 영향이 없다. 이 코드는 2026-12-25부터 모든 테스트베드 폐루프(§33, §37, §37b, §37c, §41)에 들어 있었다.
+- §41: PPO-CTI, PPO-noCTI의 mav_port_hop 이동은 켤 때 1번뿐이다(constant 6.7). §41 결과는 등록 결과로 두되 "버그가 있는 실행(이탈)"으로 적는다.
+- **§37b·§37c PPO 결과: "PoissonMoves 버그: PPO의 이동은 켰다 켜기에서만 나왔다."** 그 PPO 정책들은 mav_port_hop을 run당 90–99번 껐다 켰고, 켤 때마다 포트가 움직였다. rate-rho 이동은 0이다. 결과는 보고한 그대로 두고 이 한계를 붙인다. 옛 정규화 예산 정책으로 다시 돌리지 않는다. §41c가 그 역할을 대신한다.
+- 수정: rho가 바뀌면 남은 대기 시간을 비율로 늘이거나 줄인다. next = now + (next − now)·rho_old/rho_new이다. 단위율 포아송 과정의 시간 변환이라, 구간 이동 수는 Poisson(∫rho dt)이고 시뮬 모형과 같다. 시험: tests/test_poisson_moves.py(5개). rho가 매 창 바뀌어도 이동 수 평균이 rho·T이고 분산이 포아송과 비슷한지 본다.
+- 함께 발견한 것(버그 아님): rate_runtime.py:151–155는 u를 레벨 사이에서 시분할한다. 그래서 디코이 u < 0.5면 레벨 0, 즉 디코이 내림(재시작 약 2 s)이 섞인다. PPO-CTI는 benign CTI에서 디코이를 낮췄고, 침해 4블록 모두 정찰 동안 디코이가 꺼져 있었다. 시뮬은 이 불연속을 모형에 넣지 않는다. 한계로 적는다.
+- 연구 노트: docs/lab_notebook/2026-12-28_s41_result.md.
+
+## §41b 폐루프 재측정: 고친 PoissonMoves (2026-12-28 07:xx KST 등록, 실행 전)
+
+**왜.** §41은 PoissonMoves 버그 아래에서 돌았다. 사용자의 상시 규칙("오류면 종료하고 다시 진행해")과 조정자 결정에 따라, 고친 코드로 같은 설계를 다시 잰다.
+
+**설계(§41과 같음).** runs/s41/blocks.json을 그대로 쓴다(member 30블록, 같은 시나리오·시드·스택·블록 안 팔 순서). 4팔(none, constant, PPO-CTI, PPO-noCTI)을 모두 같은 블록 안에서 다시 돈다. 날짜가 다른 run끼리 짝을 지으면 장비 표류가 섞이므로 PPO 팔만 다시 돌리지 않는다. constant·none 재측정은 재현성 점검도 겸한다. 정책·시드·constant 파일은 §41과 같다(s41x_prep.py가 sha256로 확인). 끝점 규칙은 가장 낮은 포트, 스택 상한 6시간, 버림 규칙과 장비 고장 규칙은 §41과 같다. 러너: queue/s41x_stack.sh(s41_stack.sh에 실행 폴더와 끝점 규칙을 인자로 준 것).
+
+**호스트 부하.** §41의 지연 급등(최대 6.6 s)은 §42 작업 16개와 겹쳤다. 그래서 §41b는 §42(학습, 다중 출발점, 판정 재평가)가 모두 끝나고 §42 프로세스가 하나도 없을 때 시작한다(queue T7_wait_idle). CPU 고정은 하지 않는다. 테스트베드와 같은 시각에 도는 무거운 작업이 없게 하는 쪽을 골랐다.
+
+**판정(§41과 같은 규칙, s41_analysis, 짝 블록 bootstrap 10000 seed 2026, Holm(2)).**
+- 주 1: member R_600 PPO-CTI − constant. "확인": CI 하한 > 0.
+- 주 2(R1-3): PPO-CTI − PPO-noCTI. "CTI 기여": CI 하한 > 0. CI가 0을 포함하면 "확인하지 못했다"고 쓴다. 상한 < 0이면 "CTI 입력이 있는 쪽이 나빴다"고 쓴다.
+- 부: 침해, PPO-noCTI − constant, 자원(CC CPU, 공격자 프레임을 뺀 C2 추가량), 이동 수(팔별, 메커니즘별, poisson·switch_on 따로), 지연 분포.
+- 재현성(부): constant와 none의 §41b − §41 차이(블록 짝, 같은 bootstrap). 이 팔들은 버그의 영향을 받지 않으므로 CI가 0을 포함할 것으로 본다.
+- 독립 감사: tools/audit_s41.py(queue).
+
+**예측.** 고친 뒤 PPO 두 팔의 mav_port_hop poisson 이동은 run당 약 rho·T(rho 약 0.04/s에서 약 20)로 constant(5.7)보다 많다. PPO-noCTI는 constant 이상이고 차이는 작다(constant R 0.999라 위로 갈 자리가 없음). PPO-CTI의 디코이 내림은 그대로이다. 다만 찾아낸 포트가 다시 움직이므로 침해는 §41(4/30)보다 줄 것으로 본다. 그래도 PPO-CTI − PPO-noCTI ≤ 0 쪽으로 본다.
+
+## §41c 공격자 규칙 강건성: §40 정책, 고친 PoissonMoves (2026-12-28 07:xx KST 등록, 실행 전; §41b 뒤 실행)
+
+**왜.** §37c는 옛 정규화 예산 정책이었고 같은 버그 아래였다. §40 정책과 고친 코드로, 공격자의 끝점 선택 규칙 두 가지(무작위 순서 rand, 가장 높은 포트 먼저 high)에서 §41b와 같은 대비를 잰다. §37b·§37c를 다시 돌리는 대신 이것으로 한다.
+
+**설계.** §41b와 같은 블록·시드·스택·팔 순서·4팔. TIFS_EP_ORDER=rand(runs/s41c_rand), =high(runs/s41c_high)이고, §37c와 같은 endpoint_order 구현이다. 규칙마다 120 run, 스택 상한 6시간. 순서: §41b → rand → high (queue T8–T10).
+
+**판정.** 규칙마다 §41b와 같은 두 주 대비와 Holm(2)를 본다. 강건성 주장: "PPO-CTI가 constant보다 R을 높인다"는 주장은 §41b, rand, high 세 집합 모두에서 주 1의 하한 > 0일 때만 "끝점 규칙에 강건하다"고 쓴다. 한 집합이라도 0을 포함하면 "강건하지 않음"이고, 어느 규칙에서 깨지는지 적는다. CTI 기여(주 2)도 같은 방식으로 세 집합을 함께 보고한다. 부 지표는 §41b와 같다. 감사: tools/audit_s41.py.
+
+**예측.** 모름에 가깝다. §37c에서는 규칙이 바뀌면 PPO 이점이 사라졌다. 이번 constant는 member 침해 0(§41)이라, 규칙이 바뀌어도 constant가 높게 남을 것으로 본다. 주 1은 세 집합 모두 CI가 0을 포함하거나 음수일 것으로 예측한다.
+
+**결과를 보고 블록, 팔, 규칙, 판정을 바꾸지 않는다.**
