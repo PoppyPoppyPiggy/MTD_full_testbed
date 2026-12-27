@@ -2271,3 +2271,13 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - 칸 bootstrap은 두 겹의 보류 칸을 합쳐 재표집한다.
 - 시드가 5개라 시드 수준 구간은 넓다.
 - 창 라벨 한계는 §29와 같다.
+
+### §42 판정 도구 기록 (2026-12-28 06:4x KST, §42 판정 계산 전, 결과 없음)
+도구: tools/s42_verdict.py(tools/s40_verdict.py의 verdict_arm, collect 재사용; 통계 복사 없음), tests/test_s42_verdict.py(12 통과).
+- §40 입력에 돌리면 runs/s40/s40_verdict.json과 4팔 모두 바이트 단위로 같다(재현 확인).
+- 재평가 작업자는 §42 시드 작업의 환경을 다시 만들고 §40의 재현 점검(R 1e-12, 침해 정확, run 순서)을 그대로 통과해야 쓴다. fix_mix0.25, fix_mix0.00(--drop-types), eval_retries5_fix_mix0.5에서 통과를 확인했다(dR은 보지 않음).
+- 조건별 물리 예산은 conditions.json의 파일을 쓴다.
+- "짐": 두 비교 중 적어도 하나에서 dR의 97.5 % 군집 구간 상한 < 0. 이 구간은 두 비교 묶음의 Bonferroni 구간이라 묶음 오류율 ≤ 0.05다. 어느 비교인지 같이 적는다. "이김"은 §40 규칙 그대로다. 나머지는 "확인 못함"이다. 상한이 정확히 0이면 "확인 못함"이다.
+- 정보 있는 run: 보류 run 중 PPO, 다중 출발점 constant, myopic, no-MTD 가운데 하나라도 R < 1인 에피소드가 있는 run(§40 감사와 같은 정의). 정책 사이에 실제로 다른 run 수도 같이 적는다. 최대 이득 = 1 − R(no-MTD), 비교 대상별 1 − R(비교 대상)도 같이.
+- CTI − noCTI: 보고만 한다(같은 보류 에피소드에 짝, 95 %·97.5 % 군집 구간, Holm·주장 없음).
+- 실행: queue S5, runs/s42/ALL_DONE 뒤 `tools/s42_verdict.py --reeval --jobs 8 --out runs/s42/s42_verdict.json`. 독립 감사(tools/audit_s42.py)는 queue S6.
