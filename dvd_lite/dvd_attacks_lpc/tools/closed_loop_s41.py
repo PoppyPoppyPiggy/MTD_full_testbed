@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""
+EVAL_CRITERIA §41: tools/closed_loop_fp.py (the §37b/§37c runner) with three additions, each off unless its
+environment variable is set:
+  TIFS_OBS_MASK=cti      the noCTI arm: the policy sees a zero CTI vector, as the simulator's --obs-mask cti
+                         (multi_mtd_ppo.TraceEnv._obs); the TCN still runs every window, so the timing is the same
+  TIFS_CONST_JSON=path   the constant arm takes the §40 multi-start winner (tools/const_multistart.py output: winner
+                         rho and static levels) instead of the report's registered constant_rate baseline
+  (always)               TCN inference time alone, per window: RUN/tcn_ms.json (one value per cti.infer call, in
+                         the order of meta.json mtd_log), beside mtd_log's infer_ms (TCN + policy) and mtd_step_ms
+usage: closed_loop_s41.py <closed_loop_rate.py arguments>
+"""
+import json
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+
+import closed_loop_fp  # noqa: F401  (installs the endpoint rule, the order variant and the CC CPU log)
+import closed_loop_rate as clr
+import live_cti_hier
+
+TCN_MS = []
+_infer = live_cti_hier.LiveCTIHier.infer
+
+
+def infer(self, rows):
+    t = time.perf_counter()
+    out = _infer(self, rows)
+    TCN_MS.append(round(1000 * (time.perf_counter() - t), 2))
+    return out
+
+
+live_cti_hier.LiveCTIHier.infer = infer
+
+if os.environ.get("TIFS_OBS_MASK") == "cti":
+    _x_cti = clr.x_cti
+
+    def x_cti(ctl, pt, ps, pn):
+        _x_cti(ctl, pt, ps, pn)                     # same column check as the CTI arm
+        return np.zeros(len(ctl.cti_columns), dtype=float)
+
+    clr.x_cti = x_cti
+
+if os.environ.get("TIFS_CONST_JSON"):
+    _ms = json.loads(Path(os.environ["TIFS_CONST_JSON"]).read_text())
+    # the winning start's own record: its "static" holds levels (the winner's "static" holds level indices when
+    # the env is discrete); rho is the same in both
+    WIN = {**_ms["starts"][_ms["winner"]["start"]], "start": _ms["winner"]["start"]}
+    _arm_policy = clr.arm_policy
+
+    def arm_policy(arm, report, budget):
+        if arm != "constant":
+            return _arm_policy(arm, report, budget)
+        b = {"rho": dict(WIN["rho"]), "static_levels": dict(WIN["static"]), "source": os.environ["TIFS_CONST_JSON"],
+             "start": WIN["start"]}
+        return b, b
+
+    clr.arm_policy = arm_policy
+
+_run = clr.run
+
+
+def run(a):
+    TCN_MS.clear()
+    m = _run(a)
+    d = Path(a.out) / m["run_id"]
+    d.joinpath("tcn_ms.json").write_text(json.dumps({"tcn_ms": TCN_MS, "obs_mask": os.environ.get("TIFS_OBS_MASK"),
+                                                     "const_json": os.environ.get("TIFS_CONST_JSON")}))
+    return m
+
+
+clr.run = run
+if __name__ == "__main__":
+    clr.main()
