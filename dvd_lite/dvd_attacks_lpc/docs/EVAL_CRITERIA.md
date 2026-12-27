@@ -2200,3 +2200,74 @@ $R = `/home/user/tifs/e2e/e2e_20261217/results`
 - §42도 같은 보류 집합을 쓰므로, 조건마다 정보 있는 run 수를 함께 보고한다.
 - §41은 member 30블록의 최소 검출 ΔR(짝지음, α 0.05, 검정력 0.8)을 함께 보고한다. ppo−constant는 0.10(§37c V_rand의 SD)에서 0.19(§37b의 SD), constant−none은 0.03–0.04다(docs/lab_notebook/2026-12-27_s41_power.md).
 - §40 보류 집합은 등록한 그대로 둔다.
+
+## §29b E-D 재학습의 다중 시드 짝 비교 (2026-12-28 00:2x KST 등록, 사후, 전체 실행 전)
+
+**성격(사후).** 이 절은 §29 E-D 결과와 그 독립 감사(runs/ed/_audit/audit.json, audit2.json)를 본 뒤에 등록한다. 감사에서 본 것은 네 가지다.
+1. §29 평가 2의 "control"(runs/ed/retrain/control)은 대조가 되지 못했다. GPU 결정적 학습(seed 0)이라 배치 모델 results/cti_live/tcn_hier.pt와 같은 파일이었다.
+2. 시드만 바꿔도 base 창만으로 학습한 모델의 창별 macro-F1이 배치 대비 −0.022~+0.036 움직였다(CPU 학습, seed 1·2).
+3. macro-F1 증가는 benign·recon_scan에서 왔다. recon이 아닌 8개 기법의 macro-F1 차이는 −0.001 [−0.034, 0.031]이었다.
+4. (spec, 기법) 117개 군 중 81개가 두 겹에 걸쳐 있고, 보지 못한 조건의 칸은 108개다.
+
+그래서 이 절은 §29 판정을 바꾸지 않는다. 그와 별도로 "MTD 조건 데이터가 공격 기법 식별을 개선하는가"를 시드 잡음을 통제해 다시 묻는다. 이 비교는 조정 세션의 결정에 따른 것이다.
+
+**등록 시점에 이미 아는 값.**
+- GPU 학습이 결정적이므로 seed 0의 두 팔은 E-D 모델과 같다. 스모크에서 sha256으로 확인했다(ctl_s0 = 배치 모델 파일, rt_f0_s0 = E-D fold0 모델). 그래서 d_0 ≈ −0.001(감사의 rt_s0 − batch, 8기법)은 이미 안다.
+- 감사에서 CPU로 학습한 seed 1의 8기법 차이(rt_s1 − ctl_s1 = +0.039)도 봤다.
+- 이 절은 GPU에서 다시 학습하므로 seed 1–4의 값은 아직 모른다.
+- 스모크(seed 0, fold 0; runs/ed29b/_superseded_smoke_20261228)는 배관 확인용이며 결과로 쓰지 않는다.
+
+**설계.**
+- 시드 0, 1, 2, 3, 4(5개). 시드 s마다 cti/train_live_cti.py --seed s를 그대로 쓴다(구조·하이퍼파라미터 동일).
+  - 시드가 바꾸는 것은 조기 종료 분할(rng 200 + s)과 학습 난수다.
+  - 보정 분할(rng 100)과 증강(seed 0)은 스크립트 그대로 고정이다.
+- 재학습 팔 retrained_s:
+  - 학습 데이터는 data/cti_windows_flows40.csv에 다른 겹의 E-B 창(kind = single)을 더한 것이다.
+  - E-D 2겹 셀 분할(runs/ed/retrain/folds.json, seed 0)을 그대로 쓴다. 겹 k 모델이 겹 k의 보류 칸을 예측한다(tools/ed_eval.py build-train, infer).
+  - 학습 표는 E-D 것과 바이트 단위로 같아야 한다. 다르면 실행기가 멈춘다.
+- 대조 팔 control_s: base 창만으로 같은 시드로 따로 학습한다(배포 파일을 쓰지 않는다). 같은 보류 칸 전부를 예측한다(tools/ed_eval.py infer-control).
+- 평가 칸: §25·§25c 등록 칸 351개(fs_ 칸 제외)의 모든 창이다. 두 보류 겹을 합친다. 정답은 E-D의 귀속 창 label이다.
+
+**주 통계(등록).**
+- F1_8(모델)은 recon이 아닌 8개 공격 기법의 클래스별 F1 = 2TP/(2TP+FP+FN)의 평균이다.
+  - 8개 기법: battery_spoof, cc_bruteforce, flight_termination, mavlink_fingerprint, mission_extract, mode_inject, param_extract, waypoint_inject.
+  - 합친 보류 창에서 시드별로 계산한다.
+  - benign·recon_scan·link_flood는 평균에 넣지 않는다. 그래도 모든 클래스의 창을 예측하고 FP·FN으로 센다.
+  - (재표집된) 집합에 정답 창이 없는 8기법 클래스는 그 집합의 평균에서 뺀다.
+- d_s = F1_8(retrained_s) − F1_8(control_s). 주 결과는 5개 시드의 d_s 평균이다.
+- 95 % CI는 2단계 백분위 bootstrap으로 구한다(B = 10000, numpy default_rng(29)). 매 반복은 다음 순서로 한다.
+  1. 보류 칸 351개를 복원 추출한다. 두 팔과 모든 시드에 같은 칸 묶음을 쓴다(짝).
+  2. {0..4}에서 시드 5개를 복원 추출한다.
+  3. 반복 값은 뽑힌 칸에서 계산한 d_s를 뽑힌 시드들에 대해 평균한 값이다.
+  4. 2.5·97.5 백분위를 구간으로 쓴다.
+- 함께 보고하는 것: 5개 d_s 값, 그리고 시드만의 t 구간 mean ± t(0.975, 4)·sd/√5.
+
+**판정(등록).**
+- 다음 세 조건이 모두 맞으면 "MTD 조건 데이터가 공격 기법 식별을 개선한다"고 쓴다: 평균 d > 0, 2단계 CI 하한 > 0, 5개 시드 중 4개 이상에서 d_s > 0.
+- 아니면 "개선을 확인하지 못했다"고 쓰고 CI를 같이 적는다. 유의하지 않은 것은 동등함이 아니다(R1-6).
+- 결과를 보고 시드 수, 통계, 규칙을 바꾸지 않는다.
+- §28·§41 폐루프에는 이 판정과 관계없이 등록된 배치 모델을 계속 쓴다.
+
+**부 결과(보고만, 주장 없음).** 같은 짝 구조와 같은 2단계 bootstrap으로 다음을 계산한다.
+- 모든 클래스 macro-F1. E-D 정의를 따르며, 정답 또는 예측 창이 있는 클래스를 센다.
+- 정확도, 공격 창 정확도.
+- 시드·팔별 클래스별 F1.
+- 수동 청취 탐지 비율(mavlink_fingerprint 창의 recall).
+- 보지 못한 조건의 칸에서의 F1_8. 대상은 겹 k의 보류 칸 중 같은 (spec, 기법) 군의 칸이 학습 겹(1 − k)에 하나도 없는 칸이다(108칸: fold 0 60, fold 1 48).
+- 정보용: seed 0 모델의 sha256이 배포 파일·E-D 겹 모델과 같은지.
+
+**실행.**
+- 실행기는 runs/ed29b/run_all.sh, 코드는 tools/ed29b.py, 시험은 tests/test_ed29b.py(8개)다.
+  - runs/ed29b/READY가 없으면 exit 3으로 끝난다.
+  - flock으로 중복 실행을 막고, 단계마다 done/ 표지와 progress.log를 남기며, 성공하면 ALL_DONE을 만든다.
+- 학습 15회(시드당 겹 모델 2개 + 대조 1개)는 GPU에서 한 번에 하나씩, nice 10으로 한다.
+  - 매 학습 전에 hdsim.run이 돌거나, GPU 메모리가 4 GB를 넘거나, 사용률이 20 %를 넘으면 5분씩 기다린다(최대 12시간).
+- 추론·평가는 CPU에서 한다(CUDA 숨김, 1 thread, 최대 2 프로세스).
+- 폐루프의 실시간 CTI 추론(mtd/closed_loop*.py → LiveCTIHier, 기본 device cpu)은 GPU를 쓰지 않는다.
+- 예상 시간은 GPU가 비어 있으면 약 15–20분이다. 출력은 runs/ed29b/eval.json과 eval.txt다.
+
+**한계로 쓸 것.**
+- 겹 분할은 E-D의 seed 0 하나로 고정이다. 분할 변동은 이 절의 CI에 들어가지 않는다.
+- 칸 bootstrap은 두 겹의 보류 칸을 합쳐 재표집한다.
+- 시드가 5개라 시드 수준 구간은 넓다.
+- 창 라벨 한계는 §29와 같다.
