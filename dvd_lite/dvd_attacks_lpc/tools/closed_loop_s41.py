@@ -12,10 +12,21 @@ usage: closed_loop_s41.py <closed_loop_rate.py arguments>
 """
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
+
+# --arm ppo_nocti: closed_loop_rate.py's argparse knows only ppo; run it as ppo with the CTI mask on and label the
+# run ppo_nocti in meta.json afterwards (the policy dir is the noCTI merge, given by --policy-dir)
+ARM_LABEL = None
+if "--arm" in sys.argv and sys.argv[sys.argv.index("--arm") + 1] == "ppo_nocti":
+    sys.argv[sys.argv.index("--arm") + 1] = "ppo"
+    os.environ["TIFS_OBS_MASK"] = "cti"
+    ARM_LABEL = "ppo_nocti"
+elif os.environ.get("TIFS_OBS_MASK"):
+    raise SystemExit("TIFS_OBS_MASK is set only through --arm ppo_nocti")
 
 import closed_loop_fp  # noqa: F401  (installs the endpoint rule, the order variant and the CC CPU log)
 import closed_loop_rate as clr
@@ -66,6 +77,13 @@ def run(a):
     TCN_MS.clear()
     m = _run(a)
     d = Path(a.out) / m["run_id"]
+    if ARM_LABEL:
+        m["arm"] = ARM_LABEL
+        mp = d / "meta.json"
+        if mp.exists():
+            meta = json.loads(mp.read_text())
+            meta["arm"], meta["obs_mask"] = ARM_LABEL, "cti"
+            mp.write_text(json.dumps(meta, indent=1, default=str))
     d.joinpath("tcn_ms.json").write_text(json.dumps({"tcn_ms": TCN_MS, "obs_mask": os.environ.get("TIFS_OBS_MASK"),
                                                      "const_json": os.environ.get("TIFS_CONST_JSON")}))
     return m
