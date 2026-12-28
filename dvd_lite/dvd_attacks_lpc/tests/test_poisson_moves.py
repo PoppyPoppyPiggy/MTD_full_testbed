@@ -74,3 +74,19 @@ def test_move_times_do_not_depend_on_the_other_mechanisms():
 
     for mech, alone in (("ip_shuffle", "address"), ("mav_port_hop", "ports"), ("web_port_hop", "ports_decoys")):
         assert times(alone, mech) == times("all", mech) and times(alone, mech)
+
+
+def test_defence_clock_stops_with_the_attackers():
+    """Pauses of 2 s after every 10 s of attack: as many moves as in the same attack time without pauses"""
+    from tifs.metrics.progress import attack_clock
+    rate, attack_s, counts = 1 / 20, 40_000, []
+    for with_pauses in (False, True):
+        clock, pauses, wall, n = PoissonMoves(random.Random(3)), [], 0.0, 0
+        clock.update("m", rate, 0.0)
+        while attack_clock(wall, pauses) < attack_s:
+            wall += 1.0
+            n += len(clock.due(attack_clock(wall, pauses)))
+            if with_pauses and wall % 12 == 0:
+                pauses[:] = [[wall, 2.0 * (wall // 12)]]
+        counts.append(n)
+    assert abs(counts[0] - counts[1]) <= 2

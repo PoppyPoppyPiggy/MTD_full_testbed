@@ -24,6 +24,11 @@ def attempts(meta: Dict) -> List[Dict]:
     return sorted(out, key=lambda a: a["t_start"])
 
 
+def attack_clock(t: float, pauses) -> float:
+    """Wall time t without the measurement pauses before it (pauses: [[time, total length so far], ...])."""
+    return t - max((total for end, total in pauses if end <= t), default=0.0)
+
+
 def attack_progress(meta: Dict) -> Dict:
     acts, n, T = attempts(meta), len(meta["path"]), float(meta["window_s"])
     if not acts:

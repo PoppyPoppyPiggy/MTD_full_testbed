@@ -89,7 +89,7 @@ def run_row(meta_file: str) -> Dict:
     row.update(attack_s=round(rec["t_end"] - rec["t_start"], 1), harness_s=rec.get("harness_s"),
                **(meta.get("resources") or {}),
                moves=dict(Counter(m["mech"] for m in meta.get("moves", []))),
-               move_time_s=round(rec["t_end"] - meta["t_capture_start"], 1),
+               move_time_s=round(rec["t_end"] - meta["t_capture_start"] - (rec.get("harness_s") or 0.0), 1),
                rates={m: v for m, v in (meta.get("setting") or {}).items() if m in MOVE_RATE},
                rescans=[[x["mode"], round(x["t_end"] - x["t_start"], 1)] for x in rec.get("rescans", [])])
     if meta["steps"]:

@@ -40,6 +40,7 @@ from tifs.metrics.progress import endpoint_timeline  # noqa: E402
 from tifs.scenario_runner import objective_reached  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 import closed_loop as cl  # noqa: E402  (live_capture, attacker_thread, flow_path)
+from tifs.metrics.progress import attack_clock  # noqa: E402
 from live_parts import PoissonMoves, cc_usage, member_loop, resources  # noqa: E402
 
 PR4 = Path(os.environ.get("TIFS_PR4", "/home/user/tifs/wt_rate/dvd_lite/dvd_attacks_lpc/mtd"))
@@ -245,9 +246,11 @@ def run(a):
                         if m in applied and m not in was:
                             ctl.record_move(m, t_rel)
                             meta["moves"].append({"t": time.time(), "t_rel": t_rel, "mech": m, "kind": "switch_on"})
+                    # the move clock stands still while the harness reads the vehicle state, as the seeker's does
+                    t_move = attack_clock(t0 + t_rel, (meta.get("attacker") or {}).get("pauses", ())) - t0
                     for m in movers:
-                        pm.update(m, s["rho"][m] if m in applied else 0.0, t_rel)
-                    for m in pm.due(t_rel):
+                        pm.update(m, s["rho"][m] if m in applied else 0.0, t_move)
+                    for m in pm.due(t_move):
                         e = mm.move_now(m)
                         if e and e.get("what") == "move":
                             ctl.record_move(m, t_rel)

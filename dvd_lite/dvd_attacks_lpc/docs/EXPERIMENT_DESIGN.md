@@ -216,3 +216,4 @@ Found in the logs of the first check runs, before any registered run:
 | Two campaigns could use one stack at the same time | the runners lock their stacks. Test: `test_stack_lock.py` |
 | All movers drew their times from one random stream, so the address moved at other times in `address` than in `all` | one stream per mechanism: the same move times in every arm of a block. Test: `test_poisson_moves.py::test_move_times_do_not_depend_on_the_other_mechanisms` |
 | After a scan the attacker dropped the real MAVLink port when a parameter meant for another client arrived before the first heartbeat. This made port moves look stronger than they are | the check waits for heartbeat and parameter in any order. Test: `test_mavlink_probe.py` |
+| The attacker's clock stopped while the harness read the vehicle state, the defence's did not: up to 13 % more moves per second of attack | both clocks stop. Test: `test_poisson_moves.py::test_defence_clock_stops_with_the_attackers` |

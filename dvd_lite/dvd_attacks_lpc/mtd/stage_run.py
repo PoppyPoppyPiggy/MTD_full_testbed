@@ -31,7 +31,7 @@ from multi_mtd import MultiMTD  # noqa: E402
 from tifs.attacker.seeker import run_steps_seeker  # noqa: E402
 from tifs.config import ATTACKER, ATTACKER_IP, EXTRA_ALLOW, HARNESS_VERSION, MECHS, STACK  # noqa: E402
 from tifs.hop import run_key  # noqa: E402
-from tifs.metrics.progress import attack_progress, endpoint_timeline, knowledge_validity  # noqa: E402
+from tifs.metrics.progress import attack_clock, attack_progress, endpoint_timeline, knowledge_validity  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
 from tifs.stack_lock import lock_stacks  # noqa: E402
 from tifs.testbed import fc_state, prepare, sh, start_captures, stop  # noqa: E402
@@ -69,11 +69,13 @@ def move_clocks(setting, seed):
 
 
 class Defence:
-    """keeps one setting in force: static mechanisms at their intensity, every mover on its own Poisson clock"""
+    """keeps one setting in force: static mechanisms at their intensity, every mover on its own Poisson clock.
+    pauses: the attacker's list of measurement pauses.  Both sides' clocks stand still for them; otherwise the defence
+    would move on while the attacker waits (up to 13 % more moves per second of attack, runs of 2026-12-28)."""
 
-    def __init__(self, setting, seed, log_path, lock):
+    def __init__(self, setting, seed, log_path, lock, pauses=lambda: ()):
         self.setting = {k: v for k, v in setting.items() if k != "hop_target"}
-        self.lock, self.error, self.stop_evt = lock, None, threading.Event()
+        self.lock, self.error, self.stop_evt, self.pauses = lock, None, threading.Event(), pauses
         self.mm = MultiMTD(in_flight=True, log_path=log_path, event_moves=MOVERS,
                            hop_target=setting.get("hop_target", "new"))
         self.mm.revert_all()
@@ -91,7 +93,7 @@ class Defence:
         t0 = time.time()
         try:
             while not self.stop_evt.wait(TICK_S):
-                now = time.time() - t0
+                now = attack_clock(time.time(), self.pauses()) - t0
                 with self.lock:
                     self.mm.step(self.vec)
                     for m in [m for m, clock in self.clocks.items() if clock.due(now)]:
@@ -124,7 +126,8 @@ def run(a):
     # both the keyed hops and the decoy places: new in every block, the same for all arms of a block
     os.environ["TIFS_HOP_KEY"] = multi_mtd.HOP_KEY = run_key(a.seed)
     # every run starts from the published configuration, also after a run that was killed
-    defence = Defence(DEFENCES[a.defence], a.seed + 11, rdir / "mtd_actions.jsonl", threading.Lock())
+    defence = Defence(DEFENCES[a.defence], a.seed + 11, rdir / "mtd_actions.jsonl", threading.Lock(),
+                      pauses=lambda: meta["attacker"].get("pauses", ()))
     defence.cred.restore()
     meta["prepare"] = prepare("flight")
     meta["fc_before"] = fc_state()

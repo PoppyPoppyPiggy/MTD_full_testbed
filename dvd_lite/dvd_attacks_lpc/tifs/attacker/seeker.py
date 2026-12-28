@@ -62,6 +62,7 @@ class Seeker:
         self.k = Knowledge(random.Random(f"endpoint choice {peek.random()}"),
                            published={"mavlink": MAV_PORT, "web": WEB_PORT})
         self.harness_s = 0.0                          # time the measurement took, given back to the attacker
+        self.pauses: List[List[float]] = []           # [time, harness_s so far]: the defence's clock stops as well
         self.t_start = time.time()
         self.t_end = self.t_start + budget_s
         self.rescans: List[Dict] = []
@@ -165,6 +166,7 @@ class Seeker:
         st["t_attack_end"] = round(st["t_end"] - before - self.harness_s - self.t_start, 3)
         self.harness_s += before + after
         self.t_end += before + after
+        self.pauses.append([time.time(), round(self.harness_s, 3)])
         st["endpoint"] = endpoint
         if st["deceived"] and tech in CHANGES_VEHICLE:
             st["achieved"] = False                    # it talked to a decoy: a change of the vehicle was not its doing
@@ -235,7 +237,7 @@ def run_steps_seeker(scenario, rng: random.Random, steps_out: List[Dict], logs_o
     record = {} if record is None else record
     a = Seeker(rng, wifi, budget_s, level, logs_out)
     record.update(profile="seeker", level=level, level_name=LEVELS[level], budget_s=budget_s, t_start=time.time(),
-                  knowledge=a.k.history, rescans=a.rescans, collected=a.k.collected, ended="path_done")
+                  knowledge=a.k.history, rescans=a.rescans, collected=a.k.collected, pauses=a.pauses, ended="path_done")
     for i, tech in enumerate(steps):
         dur = rng.uniform(15, 30)
         rate = DEFAULT_RATE[tech] * (1.0 if tech == "recon_scan" else rng.uniform(0.5, 1.5))
