@@ -2319,3 +2319,24 @@ mtd/closed_loop_rate.py의 PoissonMoves.update()는 rho가 바뀔 때마다 다�
 **예측.** 모름에 가깝다. §37c에서는 규칙이 바뀌면 PPO 이점이 사라졌다. 이번 constant는 member 침해 0(§41)이라, 규칙이 바뀌어도 constant가 높게 남을 것으로 본다. 주 1은 세 집합 모두 CI가 0을 포함하거나 음수일 것으로 예측한다.
 
 **결과를 보고 블록, 팔, 규칙, 판정을 바꾸지 않는다.**
+
+## §43 단계별 공격 진척 실험 (2026-12-29 01:5x KST 등록, 테스트베드 실행 전)
+
+**등록 대상.** `docs/EXPERIMENT_DESIGN.md`, 브랜치 claude/project-thread-dnbjdc 커밋 c81fd4b2 그대로
+(sha256 e183c9ab32dfcf775b2d86df6c2be5995f8afda726d512e168d4138e41cc08c9). 가설, 측정(공격자 진척 P, 단계별 도달 시간,
+같은 T 안의 R, 디코이 체류 시간, 끝점이 맞았던 시간 비율), 판정 규칙, 게이트 G1–G4, 블록 30, 오류율, 표현 규칙은
+그 문서와 `tifs/hypotheses.py`가 정한 대로이고, `tools/stage_report.py`가 판정한다. 이 절은 그 문서를 바꾸지 않는다.
+
+**이미 본 것.** 클라우드 1시간 점검(24 run, docs/lab_notebook/2026-12-29_stage_check.md)은 구현 점검일 뿐 어떤
+가설의 근거도 아니다. §33–§41c의 테스트베드 결과는 이전 설계(이분법 결과, 600 s 창)의 것이고, 그 run을
+stage_metrics로 다시 분석한 값은 **탐색적**으로만 보고한다.
+
+**실행 조건.** 스택 0–4(스택마다 tifs_testbed<k>.lock과 공유 hwsim.lock). PC에서는 전체 테스트(토치 포함) →
+Wi-Fi 내부자 1시간 점검(`tools/stage_report.py --check-only`) → 캠페인 B 첫 블록 시험까지 한다. 캠페인 본 실행은
+소유자가 1시간 결과를 보고 허락한 뒤에만 시작한다.
+
+**확인할 것.** cti/attack_lib.py:_mav_probe가 첫 하트비트 전에 PARAM_VALUE가 오면 실제 라우터를 버리던 오류
+(PR 6에서 수정). 이 함수와 decoy_check를 쓴 이전 측정(mtd_internal/measure_countermoves.py 등)이 있으면 영향을 확인해
+연구노트에 적는다.
+
+**결과를 보고 가설, 측정, 블록, 팔, T, 판정을 바꾸지 않는다.**
