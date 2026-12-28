@@ -36,11 +36,10 @@ from tifs.config import HARNESS_VERSION, LEVELS, MECHS, STACK  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.hop import run_key  # noqa: E402
-from tifs.metrics.progress import endpoint_timeline  # noqa: E402
+from tifs.metrics.progress import attack_clock, endpoint_timeline  # noqa: E402
 from tifs.scenario_runner import objective_reached  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 import closed_loop as cl  # noqa: E402  (live_capture, attacker_thread, flow_path)
-from tifs.metrics.progress import attack_clock  # noqa: E402
 from live_parts import PoissonMoves, cc_usage, member_loop, resources  # noqa: E402
 
 PR4 = Path(os.environ.get("TIFS_PR4", "/home/user/tifs/wt_rate/dvd_lite/dvd_attacks_lpc/mtd"))

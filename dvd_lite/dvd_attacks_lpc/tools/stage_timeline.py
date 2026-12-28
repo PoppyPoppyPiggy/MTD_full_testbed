@@ -57,6 +57,7 @@ def draw(metas, out):
         decoy = [at(a["t_start"]) for a in attempts(m) if a.get("deceived") and a["technique"] != "recon_scan"]
         scans = [at(r["t_start"]) for r in m["attacker"].get("rescans", []) if r["mode"] != "probe"]
         moves = [at(e["t"]) for e in m["moves"] if t0 <= e["t"] <= m["t_attack_end"]]
+        moves, scans, decoy = ([t for t in ts if t <= T] for ts in (moves, scans, decoy))
         ax.plot(moves, [y - 0.36] * len(moves), "|", ms=4, mew=0.8, color="#333333")
         ax.plot(scans, [y] * len(scans), "o", ms=4, mfc="white", mec="#333333", mew=0.8)
         ax.plot(decoy, [y] * len(decoy), "X", ms=6, mfc="#D55E00", mec="white", mew=0.5)
@@ -65,11 +66,11 @@ def draw(metas, out):
         if first:
             n = sum(a == arm for a, _ in rows)
             ticks.append((y + (n - 1) / 2, ARMS[arm]))
-    ax.text(T + 5, 0.55, "P", va="center", fontsize=8)
-    ax.text(T + 32, 0.55, "attack goal", va="center", fontsize=8)
+    ax.text(T + 5, 0.7, "P", va="center", fontsize=8)
+    ax.text(T + 32, 0.7, "attack goal", va="center", fontsize=8)
     ax.set_yticks([t for t, _ in ticks], [s for _, s in ticks])
     ax.tick_params(axis="y", length=0)
-    ax.set(xlim=(0, T + 100), ylim=(y + 0.8, 0), xlabel="Attack time (s)")
+    ax.set(xlim=(0, T + 100), ylim=(y + 0.8, 0.2), xlabel="Attack time (s)")
     ax.set_xticks(range(0, int(T) + 1, 50))
     ax.spines["bottom"].set_bounds(0, T)
     keys = [Patch(fc=SHADES[0], ec="#8A94A3", label="nothing achieved"), Patch(fc=SHADES[2], ec="#8A94A3", label="part of the path"),
