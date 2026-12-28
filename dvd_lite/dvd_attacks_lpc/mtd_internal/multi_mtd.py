@@ -345,23 +345,21 @@ class MultiMTD:
                          apply_s=round(time.time() - t0, 3))
 
     def _swap_port(self, mech, prev):
-        """hop_target "decoy": the decoy port the MAVLink service takes over at this move, else None"""
+        """hop_target "decoy": the decoy port the MAVLink service takes over at this move, else None (a new port).
+        Never the port the service held before: its places must not form a small closed set."""
         if (mech != "mav_port_hop" or self.hop_target != "decoy" or self.decoy_mode != "pool" or not prev
-                or "mav_decoy" not in self.active or not self._pool["ports"]):
+                or "mav_decoy" not in self.active):
             return None
-        return self._pool["ports"][self._event_n.get(mech, int(time.time())) % len(self._pool["ports"])]
+        ports = [p for p in self._pool["ports"] if p != self._pool["retired"]]
+        return ports[self._event_n.get(mech, int(time.time())) % len(ports)] if ports else None
 
     def _pool_move(self, retired, swapped=None):
         """The real port has moved: a new decoy set.  The old set stays for the hop overlap, as the old real port
-        does, so the attacker sees all endpoints change together."""
+        does, so the attacker sees all endpoints change together.  swapped: the decoy port the service took over (it
+        leaves the decoys); its old port becomes a decoy when the overlap ends, as after every move."""
         if self.decoy_mode != "pool" or "mav_decoy" not in self.active:
             return
         p = self._pool
-        if swapped and p["n"] == decoy_count(self.active["mav_decoy"]):
-            p.update(ports=[q for q in p["ports"] if q != swapped], leaving=[], next_retired=retired, swapped=True)
-            self._pool_rules()
-            self._rec("mav_decoy", "swap", mode="pool", service_port=swapped, decoy_port=retired)
-            return
         p["leaving"], p["retired"] = (p["ports"] if retired else []), None
         p["slot"] += 1
         p["n"] = decoy_count(self.active["mav_decoy"])
@@ -369,7 +367,8 @@ class MultiMTD:
         p["next_retired"] = retired                    # still leads to the real service until the overlap ends
         self._pool_choose()
         self._pool_rules()
-        self._rec("mav_decoy", "move", mode="pool", n=p["n"], ports=list(p["ports"]))
+        what = {"what": "swap", "service_port": swapped, "decoy_port": retired} if swapped else {"what": "move"}
+        self._rec("mav_decoy", what.pop("what"), mode="pool", n=p["n"], ports=list(p["ports"]), **what)
 
     def _pool_overlap_end(self):
         """The old real port no longer leads to the real service: it becomes a decoy, the old decoys go"""
@@ -377,10 +376,7 @@ class MultiMTD:
             return
         p = self._pool
         p["leaving"], p["retired"] = [], p.pop("next_retired", None)
-        if p.pop("swapped", False) and p["retired"]:
-            p["ports"].append(p["retired"])
-        else:
-            self._pool_choose()
+        self._pool_choose()
         self._pool_rules()
         self._rec("mav_decoy", "retired_port_is_decoy", mode="pool", port=p["retired"], ports=list(p["ports"]))
 

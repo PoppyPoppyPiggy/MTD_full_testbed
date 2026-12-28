@@ -155,15 +155,15 @@ Steps 2 and 3 come first because they carry the primary hypotheses. If time runs
 
 Commands (root, repository root `dvd_lite/dvd_attacks_lpc`):
 
-    python3 mtd/stage_campaign.py --stacks 1,2,3,4,5 --hours 1 --window 300 --out runs/check_1h \
+    python3 mtd/stage_campaign.py --stacks 0,1,2,3,4 --hours 1 --window 300 --out runs/check_1h \
         --cells none:4,address:4,decoys:4,ports_decoys:4,all:4,all:1,all:idle \
         --scenarios SC1_mission_hijack,SC6_web_pivot,SC3_crash,SC2_mode_hijack,SC7_exfiltration
     python3 tools/stage_report.py runs/check_1h --check-only
 
-    python3 mtd/stage_campaign.py --stacks 1,2,3,4,5 --blocks 30 --hours 12 --window 300 --out runs/campaign_a \
+    python3 mtd/stage_campaign.py --stacks 0,1,2,3,4 --blocks 30 --hours 12 --window 300 --out runs/campaign_a \
         --cells none:4,none:1,ports:4,ports:1,decoys:4,decoys:1,ports_decoys:4,ports_decoys:1,all:4,all:1 \
         --scenarios SC1_mission_hijack,SC2_mode_hijack,SC3_crash,SC4_telemetry_deception,SC6_web_pivot,SC7_exfiltration
-    python3 mtd/stage_campaign.py --stacks 1,2,3,4,5 --blocks 10 --hours 1.5 --window 300 --out runs/campaign_a_idle \
+    python3 mtd/stage_campaign.py --stacks 0,1,2,3,4 --blocks 10 --hours 1.5 --window 300 --out runs/campaign_a_idle \
         --cells none:idle,all:idle --scenarios SC1_mission_hijack
     python3 tools/stage_report.py runs/campaign_a
     python3 tools/stage_report.py runs/campaign_a_idle
@@ -184,6 +184,7 @@ It has not been run end to end in the cloud, because the policies are not there.
 - The rates of the settings `ports`, `decoys` and `all` are test settings and not tuned optima. H2 uses the tuned fixed policy.
 - The decoys copy the real parameter table, so the level 3 check (parameter count) does not recognise them. An attacker who compares the telemetry of two endpoints with the drone it can see is not modelled.
 - A deceived attacker may stop early: on SC7 nothing tells it that the data came from a decoy. This is the intended effect of a decoy and is counted as such.
+- A move refuses new connections to the old place and leaves open ones alone, so a step that is under way is not interrupted. The measured effect of a move is on finding and reaching the service again.
 - How wrong CTI changes the defence (R1-1) needs an arm with permuted CTI. It does not exist yet.
 - Campaign A uses a wired device on the allow-list. The Wi-Fi insider is in campaign B.
 - The seeker looks for the companion computer only. The flight controller, ground station and simulator addresses are known to it and are not attacked.
@@ -205,3 +206,11 @@ It has not been run end to end in the cloud, because the policies are not there.
 | Look-before-use had a wrong time limit; a dead web port looked alive; failed connections looked like wrong passwords | fixed in `seeker.py` and `attack_lib.py` |
 | Reading the vehicle state used the attacker's time; a change during a decoy attempt could count | the clock stops; a decoy attempt never counts |
 | No arm with wrong CTI | open, listed in section 6 |
+
+Found in the logs of the first check runs, before any registered run:
+
+| Finding | Change |
+|---|---|
+| With place exchange the service moved among the same n + 1 ports, so an old address became right again by chance | the service takes a decoy's port and all other decoys get new ports. Test: `test_place_exchange.py` |
+| A decoy sent telemetry for less than a second and then fell silent, because one message type had a value too large for its field | the clock fields follow the real autopilot, and one bad type no longer stops the others. A decoy now sends as many bytes per second as the autopilot. Test: `test_decoy_twin.py` |
+| Two campaigns could use one stack at the same time | the runners lock their stacks. Test: `test_stack_lock.py` |

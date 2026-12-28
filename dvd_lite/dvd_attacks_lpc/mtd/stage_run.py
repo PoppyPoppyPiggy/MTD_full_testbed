@@ -33,6 +33,7 @@ from tifs.config import ATTACKER, ATTACKER_IP, EXTRA_ALLOW, HARNESS_VERSION, MEC
 from tifs.hop import run_key  # noqa: E402
 from tifs.metrics.progress import attack_progress, endpoint_timeline, knowledge_validity  # noqa: E402
 from tifs.scenarios import SCENARIOS  # noqa: E402
+from tifs.stack_lock import lock_stacks  # noqa: E402
 from tifs.testbed import fc_state, prepare, sh, start_captures, stop  # noqa: E402
 from web_credential import WebCredential  # noqa: E402
 
@@ -179,4 +180,6 @@ if __name__ == "__main__":
     ap.add_argument("--block", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
-    run(ap.parse_args())
+    args = ap.parse_args()
+    lock_stacks([STACK])
+    run(args)

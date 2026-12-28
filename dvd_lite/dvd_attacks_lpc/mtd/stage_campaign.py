@@ -19,6 +19,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from tifs.stack_lock import lock_stacks  # noqa: E402
+
 lock = threading.Lock()
 
 
@@ -68,6 +71,7 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     a.cells = [tuple(c.split(":")) for c in a.cells.split(",")]
+    lock_stacks([int(k) for k in a.stacks.split(",")])
     Path(a.out).mkdir(parents=True, exist_ok=True)
     (Path(a.out) / "plan.json").write_text(json.dumps(vars(a) | {"t_start": time.time()}, indent=1))
     sc = a.scenarios.split(",")

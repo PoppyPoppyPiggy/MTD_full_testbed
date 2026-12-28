@@ -21,7 +21,7 @@
 | MAVLink port (`mav_port_hop`) | shuffling | TCP port of the router | 40,000 | discovery, manipulation | S1, U2 | full port scan of one host: 1.3 s, then a check of every candidate |
 | Web port (`web_port_hop`) | shuffling | TCP port of the login page | 40,000 | credential access | S1 | same scan |
 | Decoy pool (`mav_decoy`) | deception, redundancy | 0 to 8 copies of the autopilot on ports that change with every move | a random pick among n decoys and the service is right with 1/(n+1). When the port moves, the published port is one more decoy and is tried first | discovery (wrong target), manipulation (no effect) | U6, U7, H4 | about 22 s for each command sent to a decoy |
-| Place exchange (`hop_target=decoy`) | shuffling and deception | the service takes the port of a decoy, a decoy takes the old port | n + 1 places | the attacker's list of "decoy" and "real" becomes wrong | H4; the original design's service swap | a new check of all candidates |
+| Place exchange (`hop_target=decoy`) | shuffling and deception | the service takes the port of a decoy, a decoy takes the old port, the other decoys get new ports | 40,000, one of n places at each move | the attacker's list of "decoy" and "real" becomes wrong | H4; the original design's service swap | a new check of all candidates |
 | Telemetry rates (`fc_stream_div`) | diversity | message rates | 6 groups of messages, 1 to 10 per second | fingerprinting by rate only | U9 | none measured |
 | Web password (`web_cred_rot`) | credential rotation | password of `admin` | 32^20 = 2^100 | credential access | NIST SP 800-160 v2r1, non-persistence (our reading) | not found by guessing |
 | Wi-Fi key (`wifi_psk_rot`) | credential rotation | WPA2 key | 31^20, about 2^99 | initial access | M6 (threat); our reading as MTD | ground only, refused in flight |
@@ -40,6 +40,7 @@ Yes, for the two services that carry the attacks, the MAVLink router and the web
 |---|---|
 | Moving ports costs the attacker one scan of about 1.3 s | port moves alone are not expected to stop anyone; they matter with decoys. This is hypothesis H4 |
 | Password rotation: after the first change the published password is gone from the word list, later changes add nothing against guessing | it is reported as "default password removed, then rotated"; the rate has no measured benefit |
+| A MAVLink connection opened before a move stays open; only new connections are refused | an attack step that has started (30 s for the parameter table) runs to its end. A move stops the next connection, not the current one. Cutting old connections would also cut authorised clients that reconnect late |
 | Web login: a session that is already open stays valid after a change | stated as a limit |
 | `fc_stream_div` hinders none of the ten attack techniques in the runs | kept for completeness, no effect is claimed |
 | Key and channel changes cut the control link | ground only |
@@ -67,8 +68,8 @@ Knowledge is kept per item. A move makes one item wrong, and the attacker finds 
 | Outcome by stage and time, not yes or no | progress P, time to stage | `tifs/metrics/progress.py` | `test_progress.py` |
 | Attacker follows address and port moves | rediscovery for one service | `Seeker.look_again`, `Seeker.rediscover` | `test_seeker.py::test_moved_port_is_found_again`, `::test_moved_address_is_found_again` |
 | A move must not erase all the attacker knows | knowledge per item | `tifs/attacker/knowledge.py` | `test_seeker.py::test_level1_repeats_the_whole_reconnaissance` (the contrast) |
-| Decoys, strength by intensity | number of decoys = round(8 u) | `tifs/decoy_pool.py`, `mavlink_decoy_twin.py` | `test_decoy_pool.py` |
-| Internal assets move | place exchange with decoys | `multi_mtd.py:_swap_port` | flight runs only: no unit test |
+| Decoys, strength by intensity | number of decoys = round(8 u) | `tifs/decoy_pool.py`, `mavlink_decoy_twin.py` | `test_decoy_pool.py`, `test_decoy_twin.py` |
+| Internal assets move | place exchange with decoys | `multi_mtd.py:_swap_port` | `test_place_exchange.py` |
 | Password change | web login password | `mtd_internal/web_credential.py` | `test_web_credential.py` |
 | All mechanisms together, continuous strength | one vector of rates and intensities | `mtd/stage_run.py:Defence`, `live_parts.py:PoissonMoves` | `test_poisson_moves.py` |
 | Game-theoretic basis | Stackelberg game on measured payoffs | `tifs/game.py` | `test_game.py` |

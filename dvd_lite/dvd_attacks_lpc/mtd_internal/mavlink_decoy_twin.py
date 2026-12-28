@@ -180,12 +180,12 @@ class Session:
         fields = self.replay.get(kind)
         if fields is None:
             return None
-        fields = {**fields, **({"time_boot_ms": boot} if "time_boot_ms" in fields else {}),
-                  **({"time_usec": int(time.time() * 1e6)} if "time_usec" in fields else {})}
+        # time_usec counts from boot, as on the real autopilot (it is only 32 bits wide in SERVO_OUTPUT_RAW)
+        clock = {"time_boot_ms": boot, "time_usec": boot * 1000 & 0xFFFFFFFF, "time_unix_usec": int(time.time() * 1e6),
+                 "ts1": time.time_ns()}
         try:
-            return getattr(o, kind.lower() + "_encode")(**fields)
+            return getattr(o, kind.lower() + "_encode")(**{**fields, **{k: v for k, v in clock.items() if k in fields}})
         except Exception:                          # a field that does not survive JSON: leave this type out
-            self.rates.pop(kind, None)
             return None
 
     def stream(self):
@@ -202,7 +202,11 @@ class Session:
                 except OSError:
                     self.alive = False
                     return
-                due[kind] = now + 1.0 / self.rates[kind]
+                except struct.error:               # a value that does not fit its field: only this type stops
+                    self.record("UNSENDABLE", telemetry=kind)
+                    due.pop(kind)
+                    continue
+                due[kind] = max(due[kind] + 1.0 / self.rates[kind], now)     # keep the recorded rate
             time.sleep(0.02)
 
     # ---- replies
