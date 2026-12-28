@@ -352,8 +352,10 @@ def _mav_probe(endpoint, timeout):
             m.target_system, m.target_component = 1, x.get_srcComponent()
             m.mav.param_request_list_send(1, x.get_srcComponent())
             asked = True
-        if ty == "PARAM_VALUE" and out["param_count"] is None:
+        # the router passes on answers to other clients too, so a parameter can arrive before the first heartbeat
+        if ty == "PARAM_VALUE" and x.get_srcSystem() == 1:
             out["param_count"] = int(x.param_count)
+        if out["heartbeat"] and out["param_count"] is not None:
             break
     try:
         m.close()
