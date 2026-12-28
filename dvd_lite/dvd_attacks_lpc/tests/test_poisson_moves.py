@@ -1,4 +1,4 @@
-"""PoissonMoves (mtd/closed_loop_rate.py): moves at rate rho also when rho changes every window (2026-12-28 fix, F1)."""
+"""PoissonMoves (mtd/live_parts.py): moves at rate rho also when rho changes every window (2026-12-28 fix, F1)."""
 import random
 import sys
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mtd"))
-from closed_loop_rate import PoissonMoves  # noqa: E402
+from live_parts import PoissonMoves  # noqa: E402
 
 
 def count_moves(rhos, seed, dt=1.0):

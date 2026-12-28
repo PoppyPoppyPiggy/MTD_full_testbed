@@ -7,6 +7,8 @@ set -u
 K=$1
 CC=tifs-s$K-companion-computer-lite; GCS=tifs-s$K-ground-control-station-lite
 docker exec $CC test -e /sys/class/net/wlan1 || { echo "CC wlan1 missing (stack $K)"; exit 1; }
+# stack_no_wifi.sh: a wired pair stands in for the radio, nothing to associate
+docker exec $CC test -e /sys/class/net/wlan1/phy80211 || { echo "CC wlan1 present (wired)"; exit 0; }
 for i in $(seq 1 20); do
   docker exec $GCS wpa_cli -i wlan2 status 2>/dev/null | grep -q wpa_state=COMPLETED && { echo "CC wlan1 present"; exit 0; }
   [ "$i" = 1 ] && docker exec $GCS wpa_cli -i wlan2 reassociate >/dev/null 2>&1

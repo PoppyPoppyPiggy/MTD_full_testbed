@@ -10,6 +10,7 @@ are told over the control channel when the intensity changes (recorded as param 
 Enabled per process with TIFS_HOP_SCHEDULE=1 (never for a whole queue), so runs in progress keep their behaviour.
 The key file is created once (32 random bytes) and is readable by the members, not by the attacker.
 """
+import hashlib
 import os
 import secrets
 from pathlib import Path
@@ -40,7 +41,15 @@ exec(HOP_PORT_SRC)
 IPS_RANGES = {"wired": (100, 100), "wifi": (150, 50)}
 
 
+def run_key(seed: int) -> str:
+    """A key of its own for every block.  With event moves the slot counter starts at 0 in every run, so one key for all
+    runs would put the services and decoys on the same ports in every block."""
+    return hashlib.sha256(f"tifs run {int(seed)}".encode()).hexdigest()
+
+
 def load_key() -> str:
+    if os.environ.get("TIFS_HOP_KEY"):              # set by the runner of one experiment (run_key)
+        return os.environ["TIFS_HOP_KEY"]
     if not KEY_FILE.exists():
         KEY_FILE.write_text(secrets.token_hex(32))
     return KEY_FILE.read_text().strip()

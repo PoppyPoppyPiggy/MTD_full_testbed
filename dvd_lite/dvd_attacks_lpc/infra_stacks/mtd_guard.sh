@@ -20,7 +20,7 @@ mtd_guard() {
       done
     done
     nsenter -t $pid -n ip route del 192.168.13.14/32 dev wlan1 2>/dev/null
-    docker exec $cc pkill -f mavlink_decoy.py 2>/dev/null
+    docker exec $cc pkill -f mavlink_decoy 2>/dev/null
   fi
   return 0
 }

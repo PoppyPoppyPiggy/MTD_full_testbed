@@ -33,6 +33,8 @@ from typing import Dict, Iterable, List, Optional
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tifs.config import CC_WIFI_IP  # noqa: E402
+from tifs.metrics.progress import attack_progress, knowledge_validity  # noqa: E402
 from tifs.taxonomy import STAGES  # noqa: E402
 
 ATTACK_STAGES = [s for s in STAGES if s != "BENIGN"]
@@ -41,10 +43,10 @@ STAGE_RANK = {s: i for i, s in enumerate(ATTACK_STAGES)}
 
 def _attempt_records(st: Dict) -> List[Dict]:
     """All attempts of one step, in time order: earlier A2 attempts, then the kept (last) record."""
-    before = (st.get("a2") or {}).get("attempts_before_last") or []
+    before = (st.get("a2") or st.get("seeker") or {}).get("attempts_before_last") or []
     last = {k: st.get(k) for k in ("t_start", "t_end", "status", "achieved", "attacker_endpoints")}
     last["deceived"] = bool(st.get("deceived", False))
-    return [dict(a, deceived=None) for a in before] + [last]
+    return [{"deceived": None} | dict(a) for a in before] + [last]
 
 
 def _true_endpoints_at(timeline: List[Dict], t: float) -> Optional[Dict]:
@@ -57,18 +59,30 @@ def _true_endpoints_at(timeline: List[Dict], t: float) -> Optional[Dict]:
     return cur
 
 
+def _pairs(known: Dict, true: Dict) -> List[tuple]:
+    """(used, true) endpoint pairs.  The runner's timeline names services (mavlink, web), the attack tools their
+    environment variables (ATT_ROUTER = tcp:host:port, ATT_WEB = http://host:port/login)."""
+    if "mavlink" not in true:
+        return [(str(known[k]), {str(true[k])}) for k in true if k in known]
+    ips = {true.get("ip"), true.get("wifi_ip") or CC_WIFI_IP}
+    out = []
+    for var, service in (("ATT_ROUTER", "mavlink"), ("ATT_WEB", "web")):
+        if known.get(var):
+            used = str(known[var]).split("//")[-1].removeprefix("tcp:").split("/")[0]
+            out.append((used, {f"{ip}:{true[service]}" for ip in ips}))
+    return out
+
+
 def _stale(known: Optional[Dict], true: Optional[Dict]) -> Optional[bool]:
     if not known or not true:
         return None
-    keys = [k for k in true if k in known]
-    if not keys:
-        return None
-    return any(str(known[k]) != str(true[k]) for k in keys)
+    pairs = _pairs(known, true)
+    return any(used not in ok for used, ok in pairs) if pairs else None
 
 
 def run_measures(meta: Dict) -> Dict:
     steps = meta.get("steps") or []
-    out: Dict = {"steps_total": len(steps)}
+    out: Dict = {"steps_total": len(meta.get("path") or steps)}     # a run that ran out of time has fewer steps
     if not steps:
         return out | {"chain_progress": 0, "steps_achieved": 0, "deepest_stage": None, "t_stage": {},
                       "t_last_progress": None, "t_attack_end": None, "attempts": 0, "wasted_attempts": 0,
@@ -123,11 +137,20 @@ def run_measures(meta: Dict) -> Dict:
         "wasted_time_share": round(t_waste / t_tool, 4) if t_tool > 0 else None,
         "stale_attempts": n_stale if n_stale_known else None,
     })
+    rec = meta.get("attacker") or {}
+    if rec.get("profile") == "seeker":             # equal attack time for every arm: tifs/metrics/progress.py
+        p, k = attack_progress(meta), knowledge_validity(meta).get("mavlink") or {}
+        # a step that ends after the window does not count as reached
+        out.update(progress=p["progress"], depth=p["depth"], rediscoveries=p["rescans"],
+                   chain_progress=p["steps_done"], deepest_stage=p["deepest_stage"],
+                   t_stage={s: p["time_to_stage"].get(s) for s in ATTACK_STAGES}, t_last_progress=p["t_last_progress_s"],
+                   t_on_decoys_s=p["t_on_decoys_s"], deceived_attempts=p["decoy_attempts"], share_right=k.get("share_right"))
     return out
 
 
-def block_bootstrap_diff(a: np.ndarray, b: np.ndarray, n_boot: int = 10000, seed: int = 2026) -> Dict:
-    """Paired (same block) mean difference a-b with a percentile 95% CI."""
+def block_bootstrap_diff(a: np.ndarray, b: np.ndarray, n_boot: int = 10000, seed: int = 2026,
+                         level: float = 0.95) -> Dict:
+    """Paired (same block) mean difference a-b with a percentile CI (95% unless level says otherwise)."""
     d = np.asarray(a, float) - np.asarray(b, float)
     d = d[~np.isnan(d)]
     if d.size == 0:
@@ -135,7 +158,7 @@ def block_bootstrap_diff(a: np.ndarray, b: np.ndarray, n_boot: int = 10000, seed
     rng = np.random.default_rng(seed)
     boots = d[rng.integers(0, d.size, (n_boot, d.size))].mean(axis=1)
     return {"n": int(d.size), "mean": round(float(d.mean()), 4),
-            "ci": [round(float(np.percentile(boots, 2.5)), 4), round(float(np.percentile(boots, 97.5)), 4)]}
+            "ci": [round(float(np.quantile(boots, q)), 4) for q in ((1 - level) / 2, (1 + level) / 2)]}
 
 
 def survival(times: Iterable[Optional[float]], horizon: float, grid: Iterable[float]) -> Dict:
@@ -163,8 +186,8 @@ def load_runs(root: Path) -> List[Dict]:
     return runs
 
 
-SCALARS = ("chain_progress", "steps_achieved", "attempts", "wasted_attempts", "deceived_attempts",
-           "rediscoveries", "wasted_time_share")
+SCALARS = ("progress", "depth", "t_on_decoys_s", "share_right", "chain_progress", "steps_achieved", "attempts",
+           "wasted_attempts", "deceived_attempts", "rediscoveries", "wasted_time_share")
 
 
 def summarise(runs: List[Dict], horizon: float = 600.0, ref_arm: Optional[str] = None) -> Dict:

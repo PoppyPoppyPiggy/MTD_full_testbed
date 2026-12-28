@@ -42,6 +42,7 @@ from tifs.config import MECHS, WEB_PORT as WEB, WIFI_MECHS as LINK_BREAKING, mov
 from tifs.testbed import ns, sh  # noqa: E402
 
 from tifs.config import CC_WIFI_IP, FC_IP, GCS_WIFI_IP, HARNESS_V3, NET3, SIM_IP, SSH_PORT  # noqa: E402
+from tifs.decoy_pool import DECOY_HOLD_S, decoy_count, decoy_ports  # noqa: E402
 from tifs.hop import HOP_KEY, HOP_OVERLAP_S, HOP_SCHEDULE, IPS_RANGES, hop_port, ip_alias, load_key  # noqa: E402
 
 CC_WIFI_DEV = "wlan1"                               # hostapd interface of the CC (infra: start.sh --wifi)
@@ -66,6 +67,20 @@ IPS_INFRA = [FC_IP, SIM_IP, CC_WIFI_IP, "127.0.0.0/8"]
 STATIC_INTENSITY = os.environ.get("TIFS_STATIC_INTENSITY", "registered")
 QMARK_DROP, QMARK_PASS, QMARK_MASK = "0x100", "0x200", "0x300"
 
+# mav_decoy variants (docs/MTD_SURFACE.md).  Per process, never for a queue:
+#   single  (default) the registered decoy: one listener on the fixed DECOY_PORT, published port redirected to it
+#   pool    stateful decoys (mavlink_decoy_twin.py) on a keyed set of ports that changes with mav_port_hop; the level
+#           is the number of decoys (tifs/decoy_pool.py) and the port the real service left becomes a decoy
+DECOY_MODES = ("single", "pool")
+DECOY_MODE = os.environ.get("TIFS_DECOY_MODE", "single")
+# where the MAVLink service goes when it moves (pool mode).  Per process:
+#   new    (default) a new keyed port; the decoys move too
+#   decoy  it exchanges its port with one of the decoys, the service swap of mtd/iptables_mtd_controller_v08.py
+#          (swap_with_decoy): a scan shows the same open ports before and after
+HOP_TARGETS = ("new", "decoy")
+HOP_TARGET = os.environ.get("TIFS_HOP_TARGET", "new")
+DECOY_SNAPSHOT = "/tmp/decoy_snapshot.json"         # inside the CC
+
 M = len(MECHS)
 ON, OFF = 0.45, 0.3                                 # thresholds on a_i (policy levels: 0, 0.5, 0.75, 1.0)
 SERVICES = f"{MAV},{WEB},554,8554" + (f",{SSH_PORT}" if HARNESS_V3 else "")
@@ -81,7 +96,8 @@ CHAINS = {"ip_shuffle": ("filter",), "mav_port_hop": ("nat", "filter"), "mav_dec
 
 class MultiMTD:
     def __init__(self, in_flight: bool = False, log_path: Optional[Path] = None, async_decoy: bool = False,
-                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None, event_moves=()):
+                 ips_mode: Optional[str] = None, static_intensity: Optional[str] = None, event_moves=(),
+                 decoy_mode: Optional[str] = None, hop_target: Optional[str] = None):
         # event_moves (EVAL_CRITERIA 28): these keyed movers never move on their own clock; the rate controller
         # schedules every move (Poisson) and calls move_now(mech).  The keyed slot is then the move counter, which
         # the members are told on the control channel (param[mech + "_slot"]) instead of computing floor(t / P).
@@ -96,6 +112,17 @@ class MultiMTD:
         self._ips_key = load_key() if self.ips_mode == "move" else ""
         self._ips_prev = None                         # move mode: (wired, wifi) alias of the previous slot
         self._ips_prev_open_until = 0.0
+        self.decoy_mode = decoy_mode or DECOY_MODE
+        if self.decoy_mode not in DECOY_MODES:
+            raise ValueError(f"decoy mode {self.decoy_mode!r} not in {DECOY_MODES}")
+        self.hop_target = hop_target or HOP_TARGET
+        if self.hop_target not in HOP_TARGETS:
+            raise ValueError(f"hop target {self.hop_target!r} not in {HOP_TARGETS}")
+        self.chains = dict(CHAINS)
+        if self.decoy_mode == "pool":
+            self.chains["mav_decoy"] = ("nat", "filter")
+            self._pool_key = load_key()
+            self._pool = {"slot": 0, "n": 0, "ports": [], "leaving": [], "retired": None, "since": 0.0}
         self.im = InternalMTD()
         self.in_flight = in_flight
         self.async_decoy = async_decoy                 # closed loop: do not hold the other mechanisms for ~1.4 s
@@ -117,7 +144,7 @@ class MultiMTD:
 
     def _chains(self):
         hooks = {"nat": "PREROUTING", "filter": "INPUT"}
-        for mech, tables in CHAINS.items():
+        for mech, tables in self.chains.items():
             for t in tables:
                 ch = self._chain(mech)
                 if ns(CC, f"iptables -t {t} -L {ch} -n", check=False).returncode != 0:
@@ -134,7 +161,7 @@ class MultiMTD:
                 self.cc_dev = line.split()[1]
 
     def _flush(self, mech):
-        for t in CHAINS.get(mech, ()):
+        for t in self.chains.get(mech, ()):
             ns(CC, f"iptables -t {t} -F {self._chain(mech)}", check=False)
         if mech == "src_quarantine":
             ns(CC, f"iptables -F {QUAR_OUT}", check=False)
@@ -157,7 +184,7 @@ class MultiMTD:
         ch = self._chain(mech)
         lines = []
         for t in ("nat", "filter"):
-            if t in CHAINS.get(mech, ()) or rules.get(t):
+            if t in self.chains.get(mech, ()) or rules.get(t):
                 body = [f"-F {ch}"] + [f"-A {ch} {s}" for s in rules.get(t, ())]
                 if t == "filter":
                     for c2, specs in (filter_extra or {}).items():
@@ -254,6 +281,8 @@ class MultiMTD:
         for mech, t_exp in list(self._hop_prev.items()):
             if now >= t_exp:
                 self._hop_prev.pop(mech)
+                if mech == "mav_port_hop":
+                    self._pool_overlap_end()
                 if mech in self.active and self.param.get(mech):
                     self._hop_rules(mech, MAV if mech == "mav_port_hop" else WEB, [self.param[mech]])
                     self._rec(mech, "overlap_end", port=self.param[mech])
@@ -261,6 +290,115 @@ class MultiMTD:
     def _allow_rules(self, ch, tail):
         for a in ALLOW:
             ns(CC, f"iptables -A {ch} -s {a} {tail} -j RETURN")
+
+    # ------------------------------------------------------------------ decoy pool (decoy_mode="pool")
+    # the listener's own port answers nobody directly
+    _POOL_CLOSED = (f"! -i lo -p tcp --dport {DECOY} -m conntrack --ctstate NEW --ctorigdstport {DECOY} "
+                    f"-j REJECT --reject-with tcp-reset")
+
+    def _pool_real_ports(self):
+        return {p for p in (self.param.get("mav_port_hop"), self.param.get("web_port_hop"),
+                            self._pool.get("next_retired"), MAV, WEB, DECOY) if p}
+
+    def start_decoy_pool(self):
+        """Copy the decoy into the CC, record the real autopilot once per container, start the listener.
+        Takes several seconds the first time: the closed loop calls it before the attack starts."""
+        if self.decoy_mode != "pool" or self.im.state.get("decoy"):
+            return
+        here = Path(__file__).resolve().parent
+        sh(f"docker cp {here / 'mavlink_decoy_twin.py'} {CC}:/tmp/mavlink_decoy_twin.py", check=True)
+        sh(f"docker exec {CC} sh -c 'test -s {DECOY_SNAPSHOT} || "
+           f"python3 /tmp/mavlink_decoy_twin.py --capture {DECOY_SNAPSHOT}'", check=True)
+        flag = " --log-connects" if HARNESS_V3 else ""
+        sh(f"docker exec -d {CC} python3 /tmp/mavlink_decoy_twin.py --port {DECOY} --snapshot {DECOY_SNAPSHOT}{flag}",
+           check=True)
+        time.sleep(1.0)
+        self.im.state["decoy"] = True
+
+    def _pool_rules(self):
+        """All decoy ports lead to the decoy.  The published port does so for everyone once the real service hops
+        (members know the key), for non-members otherwise.  The listener's own port is refused."""
+        to_decoy = "-j REDIRECT --to-ports " + str(DECOY)
+        ports = [p for p in dict.fromkeys(self._pool["ports"] + self._pool["leaving"])
+                 if p not in self._pool_real_ports()]
+        nat = [f"! -i lo -p tcp --dport {p} {to_decoy}" for p in ports]
+        if "mav_port_hop" not in self.param:
+            nat += [f"-s {src} -j RETURN" for src in ALLOW]
+        nat += [f"! -i lo -p tcp --dport {MAV} {to_decoy}"]
+        self._swap("mav_decoy", {"nat": nat, "filter": [self._POOL_CLOSED]})
+        self.param["mav_decoy"] = list(ports)
+
+    def _pool_choose(self):
+        """Ports of the current slot; the retired real port counts as one of the n decoys."""
+        p = self._pool
+        keep = [p["retired"]] if p["retired"] and p["n"] else []
+        p["ports"] = keep + decoy_ports(self._pool_key, p["slot"], max(0, p["n"] - len(keep)),
+                                        taken=self._pool_real_ports() | set(keep))
+
+    def _pool_set(self, n, t0):
+        """n decoys from now on, on the ports of the current slot"""
+        self.start_decoy_pool()
+        self._pool.update(n=n, since=time.time())
+        self._pool_choose()
+        self._pool_rules()
+        return self._rec("mav_decoy", "set", mode="pool", n=n, ports=list(self._pool["ports"]),
+                         apply_s=round(time.time() - t0, 3))
+
+    def _swap_port(self, mech, prev):
+        """hop_target "decoy": the decoy port the MAVLink service takes over at this move, else None"""
+        if (mech != "mav_port_hop" or self.hop_target != "decoy" or self.decoy_mode != "pool" or not prev
+                or "mav_decoy" not in self.active or not self._pool["ports"]):
+            return None
+        return self._pool["ports"][self._event_n.get(mech, int(time.time())) % len(self._pool["ports"])]
+
+    def _pool_move(self, retired, swapped=None):
+        """The real port has moved: a new decoy set.  The old set stays for the hop overlap, as the old real port
+        does, so the attacker sees all endpoints change together."""
+        if self.decoy_mode != "pool" or "mav_decoy" not in self.active:
+            return
+        p = self._pool
+        if swapped and p["n"] == decoy_count(self.active["mav_decoy"]):
+            p.update(ports=[q for q in p["ports"] if q != swapped], leaving=[], next_retired=retired, swapped=True)
+            self._pool_rules()
+            self._rec("mav_decoy", "swap", mode="pool", service_port=swapped, decoy_port=retired)
+            return
+        p["leaving"], p["retired"] = (p["ports"] if retired else []), None
+        p["slot"] += 1
+        p["n"] = decoy_count(self.active["mav_decoy"])
+        p["since"] = time.time()
+        p["next_retired"] = retired                    # still leads to the real service until the overlap ends
+        self._pool_choose()
+        self._pool_rules()
+        self._rec("mav_decoy", "move", mode="pool", n=p["n"], ports=list(p["ports"]))
+
+    def _pool_overlap_end(self):
+        """The old real port no longer leads to the real service: it becomes a decoy, the old decoys go"""
+        if self.decoy_mode != "pool" or "mav_decoy" not in self.active:
+            return
+        p = self._pool
+        p["leaving"], p["retired"] = [], p.pop("next_retired", None)
+        if p.pop("swapped", False) and p["retired"]:
+            p["ports"].append(p["retired"])
+        else:
+            self._pool_choose()
+        self._pool_rules()
+        self._rec("mav_decoy", "retired_port_is_decoy", mode="pool", port=p["retired"], ports=list(p["ports"]))
+
+    def _pool_step(self, a):
+        """More decoys at once; fewer at the next port move or after DECOY_HOLD_S."""
+        n, p = decoy_count(a), self._pool
+        if "mav_decoy" not in self.active:
+            if n:
+                self._apply("mav_decoy", a)
+                self.active["mav_decoy"] = a
+            return
+        if n > p["n"] or (n < p["n"] and time.time() - p["since"] >= DECOY_HOLD_S):
+            if n == 0:
+                self._revert("mav_decoy")
+                self.active.pop("mav_decoy")
+                return
+            self._apply("mav_decoy", a)
+        self.active["mav_decoy"] = a
 
     # ------------------------------------------------------------------ mechanisms: (re)apply
     def _apply(self, mech, a):
@@ -307,13 +445,16 @@ class MultiMTD:
             real = MAV if mech == "mav_port_hop" else WEB
             P = period(a)
             slot = self._slot(mech, P)
-            port = hop_port(HOP_KEY, mech, P, slot)
             prev = self.param.get(mech)
+            swapped = self._swap_port(mech, prev)
+            port = swapped or hop_port(HOP_KEY, mech, P, slot)
             self._hop_rules(mech, real, [port] + ([prev] if prev and prev != port else []))
             if prev and prev != port:
                 self._hop_prev[mech] = time.time() + HOP_OVERLAP_S
             self.param[mech] = port
             self.param[mech + "_period"] = P             # told to the members (control channel)
+            if mech == "mav_port_hop" and prev != port:
+                self._pool_move(retired=prev, swapped=swapped)
             self._slot_next[mech] = (slot + 1) * P       # moves on the slot boundaries members compute
             return self._rec(mech, "move", port=port, slot=slot, period_s=P, overlap_prev=prev,
                              apply_s=round(time.time() - t0, 3))
@@ -326,6 +467,8 @@ class MultiMTD:
                                          f"! --ctorigdstport {port} -j REJECT --reject-with tcp-reset"]})
             self.param[mech] = port
             return self._rec(mech, "move", port=port, apply_s=round(time.time() - t0, 3))
+        if mech == "mav_decoy" and self.decoy_mode == "pool":
+            return self._pool_set(decoy_count(a), t0)
         if mech == "mav_decoy":
             def start():
                 if not self.param.get(mech):
@@ -405,8 +548,12 @@ class MultiMTD:
             ns(CC, f"ip route del {GCS_WIFI_IP}/32 dev {CC_WIFI_DEV}", check=False)   # C2 source back to the CC
             self._slot_next.pop(mech, None)
         if mech == "mav_decoy":
-            sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
-            self.im.state["decoy"] = False
+            if self.decoy_mode == "pool":              # the listener keeps running, unreachable, for the next use
+                self._pool.update(n=0, ports=[], leaving=[], retired=None)
+                self._swap(mech, {"filter": [self._POOL_CLOSED]})
+            else:
+                sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
+                self.im.state["decoy"] = False
         if mech in ("wifi_psk_rot", "wifi_chan_hop"):
             self.im._sync_wifi_state()       # the AP's live values, not this process's memory
         if mech == "wifi_psk_rot" and self.im.state["psk"] != "1234567890":
@@ -420,6 +567,8 @@ class MultiMTD:
         self.param.pop(mech, None)
         self.param.pop(mech + "_period", None)
         self._hop_prev.pop(mech, None)
+        if mech == "mav_port_hop" and self.decoy_mode == "pool" and "mav_decoy" in self.active:
+            self._pool_rules()                         # the published port serves the members again
         return self._rec(mech, "off", apply_s=round(time.time() - t0, 3), **note)
 
     # ------------------------------------------------------------------ control step
@@ -435,6 +584,9 @@ class MultiMTD:
             keyed |= {"mav_port_hop", "web_port_hop"}
         for mech in APPLY_ORDER:
             ai = float(a[MECHS.index(mech)])
+            if mech == "mav_decoy" and self.decoy_mode == "pool":
+                self._pool_step(ai)
+                continue
             on = mech in self.active
             if (not on and ai > ON) or (on and ai > OFF):
                 if mech in STATIC or (mech == "ip_shuffle" and self.ips_mode == "block"):
@@ -476,11 +628,12 @@ class MultiMTD:
             self.im.wifi_psk_rotate("1234567890", force=True)
         if self.im.state["channel"] != 6:
             self.im.wifi_channel_hop(6, force=True)
-        for mech in CHAINS:
+        for mech in self.chains:
             self._flush(mech)
         ns(CC, f"iptables -F {QUAR_OUT}", check=False)       # harmless when the chain does not exist (v1/v2)
         ns(CC, f"ip route del {GCS_WIFI_IP}/32 dev {CC_WIFI_DEV}", check=False)    # keyed ip_shuffle C2 source
-        sh(f"docker exec {CC} pkill -f mavlink_decoy.py", check=False)
+        sh(f"docker exec {CC} pkill -f mavlink_decoy", check=False)      # both decoys
+        self.im.state["decoy"] = False
         dev = ns(CC, "ip -o -4 addr show", check=False).stdout
         for line in dev.splitlines():                          # stale alias IPs from an aborted run
             addr = line.split()[3]

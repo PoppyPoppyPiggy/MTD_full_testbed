@@ -137,8 +137,9 @@ def rng_free_recon_dur(dur: float) -> float:
     return dur
 
 
-def _one_step(i, tech, steps, dur, rate, known, wifi, logs_out):
-    """One attempt of one technique; returns (record, updated endpoint knowledge)."""
+def _one_step(i, tech, steps, dur, rate, known, wifi, logs_out, recon_env=None):
+    """One attempt of one technique; returns (record, updated endpoint knowledge).
+    recon_env: extra environment of a recon_scan by an attacker without a wifi record."""
     if True:
         before = fc_state() if tech in CHANGES_VEHICLE else None
         mon, store = None, {}
@@ -151,6 +152,8 @@ def _one_step(i, tech, steps, dur, rate, known, wifi, logs_out):
             env = "-e ATT_WORDLIST=dvd"
             if wifi and tech == "recon_scan":
                 env += " " + wifi["recon_env"]
+            elif recon_env and tech == "recon_scan":
+                env += " " + recon_env
             r = run_attack(tech, dur, rate, known, extra_env=env)
             rc, out = r.returncode, r.stdout
         except subprocess.TimeoutExpired as e:

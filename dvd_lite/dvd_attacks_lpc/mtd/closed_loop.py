@@ -119,8 +119,13 @@ def live_capture(fz, lock, cmd, cap, stop_evt, events=None):
         p.terminate()
 
 
-def attacker_thread(scen, rng, meta, done_evt, wifi=None, profile="A1", retries=2):
+def attacker_thread(scen, rng, meta, done_evt, wifi=None, profile="A1", retries=2, budget_s=600.0, level=3):
     try:
+        if profile == "seeker":
+            from tifs.attacker.seeker import run_steps_seeker
+            run_steps_seeker(scen, rng, meta["steps"], wifi=wifi, budget_s=budget_s, level=level,
+                             record=meta.setdefault("attacker", {}))
+            return
         run_steps(scen, rng, meta["steps"], wifi=wifi, profile=profile, retries=retries)
     except Exception as e:                       # a failed attacker must not look like a defended run
         meta["attacker_error"] = repr(e)
