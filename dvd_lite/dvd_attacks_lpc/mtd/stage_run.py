@@ -57,6 +57,17 @@ DEFENCES = {
 MOVERS = {"ip_shuffle", "mav_port_hop", "web_port_hop", "fc_stream_div"}
 
 
+def move_clocks(setting, seed):
+    """One Poisson clock per mover, each with its own random stream: a mechanism moves at the same times in every arm of
+    a block that uses it at the same rate, whatever else is on."""
+    clocks = {}
+    for m, rate in setting.items():
+        if m in MOVERS or m == "web_cred_rot":
+            clocks[m] = PoissonMoves(random.Random(f"{seed}|{m}"))
+            clocks[m].update(m, rate, 0.0)
+    return clocks
+
+
 class Defence:
     """keeps one setting in force: static mechanisms at their intensity, every mover on its own Poisson clock"""
 
@@ -68,7 +79,7 @@ class Defence:
         self.mm.revert_all()
         self.cred = WebCredential(self.mm.log, log_path)
         self.vec = [1.0 if m in MOVERS and m in self.setting else self.setting.get(m, 0.0) for m in MECHS]
-        self.clock, self.moves = PoissonMoves(random.Random(seed)), []
+        self.clocks, self.moves = move_clocks(self.setting, seed), []
         self.th = threading.Thread(target=self._loop, daemon=True)
 
     def start(self):
@@ -83,10 +94,7 @@ class Defence:
                 now = time.time() - t0
                 with self.lock:
                     self.mm.step(self.vec)
-                    for m, rate in self.setting.items():
-                        if m in MOVERS or m == "web_cred_rot":
-                            self.clock.update(m, rate, now)
-                    for m in self.clock.due(now):
+                    for m in [m for m, clock in self.clocks.items() if clock.due(now)]:
                         e = self.cred.rotate() if m == "web_cred_rot" else self.mm.move_now(m)
                         self.moves.append({"t": time.time(), "mech": m, "what": e["what"] if e else None})
         except Exception as e:  # noqa: BLE001  (a dead defender must not look like a weak one)

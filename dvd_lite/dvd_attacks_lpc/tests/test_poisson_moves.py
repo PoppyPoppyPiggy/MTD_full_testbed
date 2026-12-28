@@ -63,3 +63,14 @@ def test_rescale_keeps_remaining_wait_proportional():
     wait = pm.next["m"]
     pm.update("m", 0.2, 0.0)
     assert abs(pm.next["m"] - wait / 2) < 1e-12
+
+
+def test_move_times_do_not_depend_on_the_other_mechanisms():
+    import stage_run
+
+    def times(defence, mech):
+        clock = stage_run.move_clocks(stage_run.DEFENCES[defence], 7011)[mech]
+        return [t for t in range(600) if clock.due(float(t))]
+
+    for mech, alone in (("ip_shuffle", "address"), ("mav_port_hop", "ports"), ("web_port_hop", "ports_decoys")):
+        assert times(alone, mech) == times("all", mech) and times(alone, mech)
