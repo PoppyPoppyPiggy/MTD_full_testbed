@@ -30,13 +30,17 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal"), str(ROOT / "mtd")]
+import multi_mtd  # noqa: E402
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import ATTACKER, CC_IP, GCS, HARNESS_VERSION, LEVELS, MAV_PORT, MECHS, STACK, WEB_PORT  # noqa: E402
+from tifs.config import HARNESS_VERSION, LEVELS, MECHS, STACK  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
+from tifs.hop import run_key  # noqa: E402
+from tifs.metrics.progress import attack_clock, endpoint_timeline  # noqa: E402
 from tifs.scenario_runner import objective_reached  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 import closed_loop as cl  # noqa: E402  (live_capture, attacker_thread, flow_path)
+from live_parts import PoissonMoves, cc_usage, member_loop, resources  # noqa: E402
 
 PR4 = Path(os.environ.get("TIFS_PR4", "/home/user/tifs/wt_rate/dvd_lite/dvd_attacks_lpc/mtd"))
 # PR 4's trainer modules first (this tree has an older multi_mtd_ppo.py of its own); the testbed's tifs package is
@@ -55,43 +59,7 @@ import tifs as _tifs  # noqa: E402
 _tifs.__path__.append(str(PR4.parent / "tifs"))
 
 OUT = CLOSED_LOOP_DIR.parent / "mtd_closed_loop_rate"
-GRACE_S, BENIGN_S, WINDOW_S, MEMBER_EVERY_S = 0.4, 20.0, 600.0, 3.0
-
-MEMBER_PROBE = r'''
-import json,socket,sys,time,urllib.request
-ip,mp,wp=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); r={}
-try:
-    s=socket.create_connection((ip,mp),timeout=2.0); s.settimeout(2.0); r["mav_tcp"]=len(s.recv(64))>0; s.close()
-except Exception as e: r["mav_tcp"]=False; r["mav_err"]=type(e).__name__
-try:
-    urllib.request.urlopen(f"http://{ip}:{wp}/login",timeout=2.0); r["web"]=True
-except Exception as e: r["web"]=False; r["web_err"]=type(e).__name__
-print(json.dumps(r))
-'''
-
-
-def member_targets(mm):
-    """the endpoints a member is told on the control channel right now"""
-    ip = mm.param.get("ip_shuffle") if "ip_shuffle" in mm.active and mm.ips_mode == "move" else CC_IP
-    mp = mm.param.get("mav_port_hop") if "mav_port_hop" in mm.active else MAV_PORT
-    wp = mm.param.get("web_port_hop") if "web_port_hop" in mm.active else WEB_PORT
-    return ip or CC_IP, int(mp or MAV_PORT), int(wp or WEB_PORT)
-
-
-def member_loop(mm, lock, store, stop_evt):
-    while not stop_evt.is_set():
-        with lock:
-            ip, mp, wp = member_targets(mm)
-        t = time.time()
-        r = subprocess.run(["docker", "exec", GCS, "python3", "-c", MEMBER_PROBE, ip, str(mp), str(wp)],
-                           capture_output=True, text=True, timeout=20)
-        try:
-            p = json.loads(r.stdout.strip().splitlines()[-1])
-        except Exception:
-            p = {"error": r.stderr[-200:]}
-        store.append({"t": t, "ip": ip, "mav_port": mp, "web_port": wp, **p})
-        stop_evt.wait(max(0.0, MEMBER_EVERY_S - (time.time() - t)))
-
+GRACE_S, BENIGN_S, WINDOW_S = 0.4, 20.0, 600.0
 
 def arm_policy(arm, report, budget):
     if arm in ("ppo", "none"):
@@ -153,39 +121,6 @@ def x_cti(ctl, pt, ps, pn):
     return np.array([d[k] for k in ctl.cti_columns], dtype=float)
 
 
-class PoissonMoves:
-    """per keyed mover: moves at rate rho (a Poisson process whose rate follows rho).
-
-    A changed rho rescales the remaining wait: next = now + (next - now) * old_rho / new_rho.  This is the time change of
-    a unit-rate Poisson process, so the move count over [t0, t1] is Poisson(integral of rho dt), the simulator's model.
-    The earlier rule redrew next = now + Exp(rho) at every change; update() runs before due() in the same window, so a
-    rho that changes every window (the PPO arms) pushed every move into the future and none fired (diagnosed
-    2026-12-28, docs/lab_notebook/2026-12-28_s41_result.md, F1).  A mover switched off (rho <= 0) forgets its schedule;
-    switched on again it draws a fresh Exp(rho) wait."""
-
-    def __init__(self, rng):
-        self.rng, self.rho, self.next = rng, {}, {}
-
-    def update(self, m, rho, now):
-        if rho <= 0:
-            self.rho.pop(m, None)
-            self.next.pop(m, None)
-        elif m not in self.rho:
-            self.rho[m] = rho
-            self.next[m] = now + self.rng.expovariate(rho)
-        elif self.rho[m] != rho:
-            self.next[m] = now + max(0.0, self.next[m] - now) * self.rho[m] / rho
-            self.rho[m] = rho
-
-    def due(self, now):
-        out = []
-        for m, t in list(self.next.items()):
-            if now >= t:
-                out.append(m)
-                self.next[m] = now + self.rng.expovariate(self.rho[m])
-        return out
-
-
 def run(a):
     rng = random.Random(a.seed)
     tag = f"{a.scenario}_{a.context}_{a.arm}_{a.attacker_type}_f{a.budget}_r{a.rep}"
@@ -201,10 +136,13 @@ def run(a):
     meta = {"run_id": rid, "kind": "closed_loop_rate", "scenario": a.scenario, "objective": objective,
             "context": a.context, "arm": a.arm, "budget": a.budget, "policy_stem": str(stem), "path": path,
             "path_str": ">".join(path), "attack": "campaign", "steps": [], "mtd_log": [], "moves": [],
-            "member_probes": [], "attacker_profile": "A2", "retries": a.retries, "harness_version": HARNESS_VERSION,
-            "benign_s": BENIGN_S, "window_s": WINDOW_S, "stack": STACK, "movers": movers,
+            "member_probes": [], "attacker_profile": a.attacker_profile,
+            "retries": a.retries if a.attacker_profile == "A2" else None,
+            "attacker": {}, "harness_version": HARNESS_VERSION,
+            "benign_s": BENIGN_S, "window_s": a.window, "stack": STACK, "movers": movers,
             "arm_values": arm_policy(a.arm, report, a.budget)[0],
-            "env": {k: os.environ.get(k, "") for k in ("TIFS_IPS_MODE", "TIFS_HOP_SCHEDULE", "TIFS_STATIC_INTENSITY")}}
+            "env": {k: os.environ.get(k, "") for k in ("TIFS_IPS_MODE", "TIFS_HOP_SCHEDULE", "TIFS_STATIC_INTENSITY",
+                                                       "TIFS_DECOY_MODE", "TIFS_HOP_TARGET")}}
     meta["provenance"] = {"argv": sys.argv, "git": subprocess.run(
         ["git", "-c", "safe.directory=*", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
         text=True).stdout.strip(), "pr4_git": subprocess.run(
@@ -238,9 +176,15 @@ def run(a):
         meta["standing"] = "member"
     else:
         meta["standing"] = "outsider"
+    if a.attacker_profile == "seeker":
+        # new ports, addresses and decoy places in every block (tifs/hop.py run_key)
+        os.environ["TIFS_HOP_KEY"] = multi_mtd.HOP_KEY = run_key(a.seed)
+        if a.block < 0:
+            raise SystemExit("--block is needed: the arms of a block are paired")
     mm = MultiMTD(in_flight=(a.context == "flight"), log_path=rdir / "mtd_actions.jsonl", async_decoy=True,
                   event_moves=movers)
     mm.revert_all()
+    mm.start_decoy_pool()                              # pool mode: the first start takes seconds, not during the attack
     from live_cti_hier import LiveCTIHier
     cti = LiveCTIHier(a.cti_dir)
     meta["cti"] = {"kind": "hier", "model": a.cti_dir}
@@ -263,15 +207,17 @@ def run(a):
     mem.start()
     done = threading.Event()
     att = threading.Thread(target=cl.attacker_thread, args=(path, random.Random(a.seed + 7), meta, done, wifi,
-                                                            "A2", a.retries))
+                                                            a.attacker_profile, a.retries),
+                           kwargs={"budget_s": a.window, "level": a.attacker_level})
     t_attack = t0 + BENIGN_S
-    t_end = t_attack + WINDOW_S
+    t_end = t_attack + a.window
     w_done = 0
     try:
         while True:
             now = time.time()
             if not att.is_alive() and not done.is_set() and now >= t_attack:
                 meta["t_attacker_thread_start"] = now
+                use = cc_usage()
                 att.start()
             w_last = int(now - t0 - GRACE_S) - 1
             if w_last >= w_done:
@@ -287,7 +233,10 @@ def run(a):
                     vec[MECHS.index(m)] = 1.0 if r > 0 else 0.0
                 for m, lv in s["level"].items():
                     if m not in s["rho"]:
-                        vec[MECHS.index(m)] = float(lv)
+                        # a decoy pool turns the continuous intensity into a number of decoys; the other static
+                        # mechanisms take the level drawn for this window
+                        pool = m == "mav_decoy" and mm.decoy_mode == "pool"
+                        vec[MECHS.index(m)] = float(s["u"].get(m, lv) if pool else lv)
                 t_step = time.time()
                 with mlock:
                     was = set(mm.active)
@@ -296,9 +245,11 @@ def run(a):
                         if m in applied and m not in was:
                             ctl.record_move(m, t_rel)
                             meta["moves"].append({"t": time.time(), "t_rel": t_rel, "mech": m, "kind": "switch_on"})
+                    # the move clock stands still while the harness reads the vehicle state, as the seeker's does
+                    t_move = attack_clock(t0 + t_rel, (meta.get("attacker") or {}).get("pauses", ())) - t0
                     for m in movers:
-                        pm.update(m, s["rho"][m] if m in applied else 0.0, t_rel)
-                    for m in pm.due(t_rel):
+                        pm.update(m, s["rho"][m] if m in applied else 0.0, t_move)
+                    for m in pm.due(t_move):
                         e = mm.move_now(m)
                         if e and e.get("what") == "move":
                             ctl.record_move(m, t_rel)
@@ -311,6 +262,8 @@ def run(a):
                     "cti_top": max(pt, key=pt.get)[3:], "cti": {k: round(float(v), 4) for k, v in zip(ctl.cti_columns, x)},
                     "t_decision": t_step, "t_in_force": t_step + step_ms / 1000})
                 w_done = w_last + 1
+            if "resources" not in meta and att.ident and (done.is_set() or not att.is_alive()):
+                meta["resources"] = resources(use, cc_usage())      # over the attack only
             if now >= t_end and (done.is_set() or not att.is_alive()):
                 break
             if now >= t_end + 300:                                  # the attacker overran its clock by 5 min
@@ -335,13 +288,18 @@ def run(a):
             except Exception as e:  # noqa: BLE001
                 meta["wifi_leave_error"] = repr(e)
         meta["t_capture_end"] = time.time()
-        meta["t_attack_start"] = meta["steps"][0]["t_start"] if meta["steps"] else None
-        meta["t_attack_end"] = meta["steps"][-1]["t_end"] if meta["steps"] else None
+        # a seeker repeats steps and may end between two of them: its own clock is the attack time
+        meta["t_attack_start"] = meta["attacker"].get("t_start") or (meta["steps"][0]["t_start"] if meta["steps"] else None)
+        meta["t_attack_end"] = meta["attacker"].get("t_end") or (meta["steps"][-1]["t_end"] if meta["steps"] else None)
         meta["objective_complete_run"] = len(meta["steps"]) == len(path)
         meta["objective_reached"] = objective_reached(meta["steps"]) and meta["objective_complete_run"]
-        meta["valid_run"] = (meta["objective_complete_run"] and "error" not in meta and "attacker_error" not in meta
+        # the seeker's run is complete when it reached the end of its path or used up its time
+        complete = (meta["attacker"].get("ended") in ("path_done", "time_up") if a.attacker_profile == "seeker"
+                    else meta["objective_complete_run"])
+        meta["valid_run"] = (complete and "error" not in meta and "attacker_error" not in meta
                              and not meta["attacker_alive_at_end"] and meta["prepare"].get("ok", True) is not False)
         meta["mtd_actions"] = mm.log
+        meta["endpoint_timeline"] = endpoint_timeline(mm.log)
         (rdir / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return meta
 
@@ -416,6 +374,10 @@ def main():
     ap.add_argument("--force-on", default="", help="m@l,...: minimum level in every arm (the trainer's --force-on)")
     ap.add_argument("--attacker-type", default="outsider", choices=["outsider", "member"],
                     help="outsider: wired A2; member: allow-listed Wi-Fi device, full sweep + fingerprint (§30)")
+    ap.add_argument("--attacker-profile", default="A2", choices=["A2", "seeker"],
+                    help="A2: --retries attempts per step; seeker: goes on until the window ends (tifs/attacker/seeker.py)")
+    ap.add_argument("--attacker-level", type=int, default=3, choices=range(5), help="seeker level L0..L4")
+    ap.add_argument("--window", type=float, default=WINDOW_S, help="attack time in s, the same for every arm")
     ap.add_argument("--wifi-attacker-ip", default="192.168.13.200")
     ap.add_argument("--block", type=int, default=-1, help="§33 block index (recorded in meta)")
     ap.add_argument("--policy-dir", required=True)

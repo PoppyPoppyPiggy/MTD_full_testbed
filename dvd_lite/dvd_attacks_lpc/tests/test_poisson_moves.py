@@ -1,4 +1,4 @@
-"""PoissonMoves (mtd/closed_loop_rate.py): moves at rate rho also when rho changes every window (2026-12-28 fix, F1)."""
+"""PoissonMoves (mtd/live_parts.py): moves at rate rho also when rho changes every window (2026-12-28 fix, F1)."""
 import random
 import sys
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mtd"))
-from closed_loop_rate import PoissonMoves  # noqa: E402
+from live_parts import PoissonMoves  # noqa: E402
 
 
 def count_moves(rhos, seed, dt=1.0):
@@ -63,3 +63,30 @@ def test_rescale_keeps_remaining_wait_proportional():
     wait = pm.next["m"]
     pm.update("m", 0.2, 0.0)
     assert abs(pm.next["m"] - wait / 2) < 1e-12
+
+
+def test_move_times_do_not_depend_on_the_other_mechanisms():
+    import stage_run
+
+    def times(defence, mech):
+        clock = stage_run.move_clocks(stage_run.DEFENCES[defence], 7011)[mech]
+        return [t for t in range(600) if clock.due(float(t))]
+
+    for mech, alone in (("ip_shuffle", "address"), ("mav_port_hop", "ports"), ("web_port_hop", "ports_decoys")):
+        assert times(alone, mech) == times("all", mech) and times(alone, mech)
+
+
+def test_defence_clock_stops_with_the_attackers():
+    """Pauses of 2 s after every 10 s of attack: as many moves as in the same attack time without pauses"""
+    from tifs.metrics.progress import attack_clock
+    rate, attack_s, counts = 1 / 20, 40_000, []
+    for with_pauses in (False, True):
+        clock, pauses, wall, n = PoissonMoves(random.Random(3)), [], 0.0, 0
+        clock.update("m", rate, 0.0)
+        while attack_clock(wall, pauses) < attack_s:
+            wall += 1.0
+            n += len(clock.due(attack_clock(wall, pauses)))
+            if with_pauses and wall % 12 == 0:
+                pauses[:] = [[wall, 2.0 * (wall // 12)]]
+        counts.append(n)
+    assert abs(counts[0] - counts[1]) <= 2
