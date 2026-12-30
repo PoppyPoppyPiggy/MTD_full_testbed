@@ -1,4 +1,6 @@
 <!-- copied from results/flow40_eval_v2/report.md (cti/flow40_eval_v2.py --report); 5 folds x 3 seeds -->
+
+> The RF, XGBoost, MiniRocket and n-gram rows were not compared under equal conditions with the neural models. Do not quote them against the TCN; see `docs/CTI_COMPARISON.md`.
 # 40-flow identification, revised protocol
 
 GroupKFold(5) by run × seeds; early stopping and calibration on held-out measured runs; augmentation for all 40 flows. Attack windows of the test runs. Calibrated = temperature then top-label isotonic (both fitted on the calibration runs); `temp` = temperature only.
