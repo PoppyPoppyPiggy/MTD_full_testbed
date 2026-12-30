@@ -78,7 +78,7 @@ def one(stack, block, arm, rep, a, start):
     with open(log, "w") as f:
         try:
             subprocess.run(command(arm, block, rep, a.out, start), env=environment(stack, start), cwd=ROOT, stdout=f,
-                           stderr=subprocess.STDOUT, timeout=WINDOW_S + 900)
+                           stderr=subprocess.STDOUT, timeout=WINDOW_S + 1800)
         except subprocess.TimeoutExpired:
             res["error"] = "run timed out"
     last = (log.read_text().strip().splitlines() or [""])[-1]
