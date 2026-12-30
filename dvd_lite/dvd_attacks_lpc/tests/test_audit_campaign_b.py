@@ -52,3 +52,15 @@ def test_settings_find_a_wrong_policy_and_seed():
     assert len(au.settings({**m, "arm_values": {"rho": {}, "static_levels": {}}}, win)) == 1
     assert len(au.settings({**m, "policy_stem": "other"}, win)) == 1
     assert len(au.settings({**m, "block": 2}, win)) == 2                 # seed and goal
+
+
+def test_overrun_finds_a_depth_reached_after_the_mtd_was_off():
+    def m(t_hit, clock):
+        s = [{"i": 0, "achieved": True, "t_end": 1040.0, "t_attack_end": 40.0},
+             {"i": 1, "achieved": True, "t_end": t_hit, "t_attack_end": clock}]
+        return {"attacker_overrun": True, "t_capture_start": 980.0, "mtd_log": [{"t_rel": 600.0}], "steps": s,
+                "attacker": {"t_start": 1000.0, "pauses": [[1500.0, 310.0], [1590.0, 330.0]]}}
+    assert au.overrun(m(1610.0, 280.0)) == {"mtd_off_at_s": 270.0, "deeper_after": [2]}
+    assert au.overrun(m(1650.0, 320.0))["deeper_after"] == []             # past the window, not in P
+    assert au.overrun(m(1550.0, 240.0))["deeper_after"] == []             # with the MTD on
+    assert au.overrun({"mtd_log": []}) is None

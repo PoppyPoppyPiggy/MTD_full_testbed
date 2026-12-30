@@ -99,6 +99,18 @@ def expected_moves(m):
     return out
 
 
+def overrun(m):
+    """the runner stops its loop, and with it the MTD, 5 min after the window even if the attacker still runs; it then
+    stores no resources.  Returns the attack clock at that moment and the depths first reached after it but within T"""
+    if not m.get("attacker_overrun"):
+        return None
+    end, t0 = m["t_capture_start"] + m["mtd_log"][-1]["t_rel"], m["attacker"]["t_start"]
+    held = max([p[1] for p in m["attacker"].get("pauses", []) if p[0] <= end], default=0.0)
+    hits = [(a["t_attack_end"] if "t_attack_end" in a else a["t_end"] - t0, i + 1, a["t_end"]) for i, a in attempts(m) if a["achieved"]]
+    before = max([d for t, d, e in hits if e <= end and t <= T], default=0)
+    return {"mtd_off_at_s": round(end - held - t0, 1), "deeper_after": sorted({d for t, d, e in hits if e > end and t <= T and d > before})}
+
+
 def link(m, d):
     w = pc.read_wifi(str(d / "wifi.pcap"), "192.168.13.200")
     t0 = m["t_capture_start"]
@@ -132,7 +144,8 @@ def one(arg):
     if not only:
         r["progress"], r["depth"] = progress(m)
         r["R"], r["c2_on_time"] = link(m, f.parent)
-        r.update({k: m["resources"][k] for k in LIMIT})
+        r.update({k: (m.get("resources") or {}).get(k) for k in LIMIT})
+        r["overrun"] = overrun(m)
     return r
 
 
@@ -190,11 +203,21 @@ def main():
                 fails.append(f"{r['file']}: validity")
             for k, tol in (("progress", 1e-4), ("depth", 1e-9), ("R", 2e-3), ("c2_on_time", 4e-3), *((k, 1e-9) for k in LIMIT)):
                 if r["valid"]:
+                    if k in LIMIT and r[k] is None and t.get(k) is None and r["overrun"]:
+                        continue                                   # listed under "overrun"
+                    if r[k] is None:
+                        fails.append(f"{r['arm']} b{r['block']} {k}: not in meta.json")
+                        continue
                     n_cmp += 1
                     if t.get(k) is None or abs(t[k] - r[k]) > tol:
                         fails.append(f"{r['arm']} b{r['block']} {k}: report {t.get(k)}, audit {r[k]:.5f}")
+            if r.get("overrun") and r["overrun"]["deeper_after"]:
+                fails.append(f"{r['arm']} b{r['block']}: P counts a depth reached after the MTD was off")
         res["compared"], res["hypotheses"] = n_cmp, {}
-        pair = lambda x, y, k: np.array([c[x][k] - c[y][k] for c in blocks.values() if x in c and y in c])  # noqa: E731
+        res["overrun"] = [{"arm": r["arm"], "block": r["block"], **r["overrun"]} for r in rows if r.get("overrun")]
+        cut = {o["block"] for o in res["overrun"]}
+        pair = lambda x, y, k, skip=(): np.array([c[x][k] - c[y][k] for b, c in sorted(blocks.items()) if x in c and y in c  # noqa: E731
+                                                  and b not in skip and None not in (c[x][k], c[y][k])])
         for h, (x, y) in CONTRASTS.items():
             d = pair(x, y, "progress")
             ci = interval(d)
@@ -204,6 +227,11 @@ def main():
                        "confirmed" if ci[0] > 0 else "reversed" if ci[1] < 0 else "not confirmed")
             own = res["hypotheses"][h] = {"contrast": f"{x} - {y}", "n": len(d), "mean": round(float(d.mean()), 4),
                                           "ci99": [round(v, 4) for v in ci], "verdict": verdict, "extra_cost": cost}
+            own["sd"], own["detectable_80"] = round(float(d.std(ddof=1)), 4), round(float(3.42 * d.std(ddof=1) / math.sqrt(len(d))), 4)
+            own["cost_pairs"] = {k: len(pair("ppo", "none", k)) for k in cost}
+            if cut:                                                # after the results were seen: a sensitivity check only
+                e = pair(x, y, "progress", cut)
+                own["without_overrun_blocks"] = {"n": len(e), "mean": round(float(e.mean()), 4), "ci99": [round(v, 4) for v in interval(e)]}
             t = next(z for z in rep["hypotheses"] if z["id"] == h)
             c = t["contrasts"][0]
             if t["verdict"] != verdict or c["n"] != len(d) or abs(c["mean"] - own["mean"]) > 2e-4 or \

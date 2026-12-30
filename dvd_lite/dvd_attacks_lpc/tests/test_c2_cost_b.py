@@ -20,3 +20,9 @@ def test_a_real_cost_does_and_only_pairs_count():
     rows = [row(0, "none", 0., 1000.), row(0, "ppo", 0., 1001. + c.LIMIT), row(1, "ppo", 0., 0.)]
     e = c.extra(rows)["ppo"]
     assert e["blocks"] == 1 and not e["within_limit"]
+
+
+def test_a_run_without_the_runner_value_still_counts_in_the_pcap():
+    rows = [row(b, "none", 0., 1000.) for b in range(2)] + [row(0, "ppo", 5., 1010.), {**row(1, "ppo", 5., 1030.), "runner": None}]
+    e = c.extra(rows)["ppo"]
+    assert e["blocks"] == 2 and e["blocks_runner"] == 1 and e["non_attacker"] == 20.0 and e["runner"] == 15.0
