@@ -27,7 +27,7 @@ def read(d):
     s = pcap_stats(Path(d) / "wifi.pcap", m["wifi_attacker"]["ip"])
     if not s["mac_learned"] or s["span_s"] <= 0:
         raise SystemExit(f"{d}: the attacker's frames cannot be told apart")
-    return {"block": m["block"], "arm": m["arm"], "run": Path(d).name, "runner": m["resources"]["c2_bytes_s"],
+    return {"block": m["block"], "arm": m["arm"], "run": Path(d).name, "runner": (m.get("resources") or {}).get("c2_bytes_s"),
             "attacker": s["attacker_bytes"] / s["span_s"], "non_attacker": s["non_attacker_bytes"] / s["span_s"]}
 
 
@@ -37,8 +37,10 @@ def extra(rows):
     for arm in sorted({r["arm"] for r in rows} - {"none"}):
         p = [(r, none[r["block"]]) for r in rows if r["arm"] == arm and r["block"] in none]
         if p:
-            e = {k: sum(r[k] - n[k] for r, n in p) / len(p) for k in ("runner", "attacker", "non_attacker")}
-            out[arm] = {"blocks": len(p), **{k: round(v, 1) for k, v in e.items()},
+            # the runner stores no value when the attacker overran the window by 5 min
+            v = {k: [r[k] - n[k] for r, n in p if None not in (r[k], n[k])] for k in ("runner", "attacker", "non_attacker")}
+            e = {k: sum(x) / len(x) if x else None for k, x in v.items()}
+            out[arm] = {"blocks": len(p), "blocks_runner": len(v["runner"]), **{k: x if x is None else round(x, 1) for k, x in e.items()},
                         "max_non_attacker": round(max(r["non_attacker"] - n["non_attacker"] for r, n in p), 1),
                         "within_limit": e["non_attacker"] <= LIMIT}
     return out
