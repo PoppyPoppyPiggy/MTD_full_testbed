@@ -62,3 +62,28 @@ def test_constant_override_takes_winning_start_levels(tmp_path):
     r, o = probe(["--arm", "constant"], {"TIFS_CONST_JSON": str(p)})
     assert o is not None, r.stderr[-2000:]
     assert o["const"] == {"rho": {"mav_port_hop": 0.01}, "static": {"rate_limit": 1.0}, "start": "all_off"}
+
+
+CAMPAIGN_B = ["--attacker-profile", "seeker", "--budget", "1.0", "--seed-pol", "6", "--block", "0",
+              "--force-on", "src_quarantine@1.0"]
+MODES = {"TIFS_IPS_MODE": "move", "TIFS_HOP_SCHEDULE": "1", "TIFS_STATIC_INTENSITY": "prob",
+         "TIFS_DECOY_MODE": "pool", "TIFS_HOP_TARGET": "decoy"}
+
+
+def refused(argv, env):
+    """the check runs before any heavy import, so this needs neither PyTorch nor the policies"""
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TIFS_")}
+    r = subprocess.run([sys.executable, str(ROOT / "tools/closed_loop_s41.py"), *argv, "--help"],
+                       env={**clean, **env}, capture_output=True, text=True, cwd=ROOT)
+    return r.stderr.split("not started, missing: ")[1].strip() if "not started" in r.stderr else None
+
+
+def test_campaign_b_run_without_its_settings_is_refused():
+    const = {**MODES, "TIFS_CONST_JSON": "x.json"}
+    for arm in ("none", "constant", "ppo", "ppo_nocti"):
+        assert refused(["--arm", arm, *CAMPAIGN_B], const) is None
+        assert refused(["--arm", arm, *CAMPAIGN_B[:-2]], const) == "--force-on src_quarantine@1.0"
+    assert refused(["--arm", "constant", *CAMPAIGN_B], MODES) == "TIFS_CONST_JSON"
+    no_policy = [x for x in CAMPAIGN_B if x not in ("--budget", "1.0", "--seed-pol", "6")]
+    assert refused(["--arm", "ppo", *no_policy], const) == "--budget, --seed-pol"
+    assert refused(["--arm", "ppo", *CAMPAIGN_B], {**const, "TIFS_DECOY_MODE": ""}) == "TIFS_DECOY_MODE=pool"
