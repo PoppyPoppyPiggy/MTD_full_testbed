@@ -29,6 +29,24 @@ if "--arm" in sys.argv and sys.argv[sys.argv.index("--arm") + 1] == "ppo_nocti":
 elif os.environ.get("TIFS_OBS_MASK"):
     raise SystemExit("TIFS_OBS_MASK is set only through --arm ppo_nocti")
 
+def missing_settings(argv, env):
+    """what a seeker run (campaign B, docs/EXPERIMENT_DESIGN.md section 5) leaves to a default that would silently
+    change an arm: the policy file, the allow-list of every arm, the tuned fixed policy, the mode of the movers"""
+    if "seeker" not in argv:
+        return []
+    out = [o for o in ("--budget", "--seed-pol", "--block") if o not in argv]
+    if "--force-on" not in argv or "src_quarantine@1.0" not in argv[argv.index("--force-on") + 1]:
+        out.append("--force-on src_quarantine@1.0")
+    if "constant" in argv and not env.get("TIFS_CONST_JSON"):
+        out.append("TIFS_CONST_JSON")
+    want = {"TIFS_IPS_MODE": "move", "TIFS_HOP_SCHEDULE": "1", "TIFS_STATIC_INTENSITY": "prob",
+            "TIFS_DECOY_MODE": "pool", "TIFS_HOP_TARGET": "decoy"}
+    return out + [f"{k}={v}" for k, v in want.items() if env.get(k) != v]
+
+
+if missing_settings(sys.argv, os.environ):
+    raise SystemExit("not started, missing: " + ", ".join(missing_settings(sys.argv, os.environ)))
+
 import closed_loop_fp  # noqa: F401  (installs the endpoint rule, the order variant and the CC CPU log)
 import closed_loop_rate as clr
 import live_cti_hier

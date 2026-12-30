@@ -168,13 +168,26 @@ Commands (root, repository root `dvd_lite/dvd_attacks_lpc`):
     python3 tools/stage_report.py runs/campaign_a
     python3 tools/stage_report.py runs/campaign_a_idle
 
-Campaign B, one run (the policy directories are those of section 41b):
+Campaign B, one run. S40 is `runs/s40` on the PC; the policies, the fixed policy and their seeds are the files of section 41b of EVAL_CRITERIA, unchanged (checked by sha256):
 
     TIFS_STACK=k TIFS_EXTRA_ALLOW=192.168.13.200 TIFS_IPS_MODE=move TIFS_HOP_SCHEDULE=1 \
     TIFS_STATIC_INTENSITY=prob TIFS_DECOY_MODE=pool TIFS_HOP_TARGET=decoy \
-    python3 tools/closed_loop_s41.py --arm none|constant|ppo|ppo_nocti --policy-dir DIR \
+    TIFS_CONST_JSON=S40/const/multistart_fix_mix0.5.json \
+    python3 tools/closed_loop_s41.py --arm none|constant|ppo|ppo_nocti --policy-dir DIR --budget 1.0 --seed-pol 6 \
+        --force-on src_quarantine@1.0 --context flight \
         --attacker-type member --attacker-profile seeker --attacker-level 4 --window 300 \
         --scenario SC --block b --seed 5000+b --out runs/campaign_b
+
+DIR is `S40/train/fix_mix0.5_noCTI/merged` for `ppo_nocti` and `S40/train/fix_mix0.5/merged` for the other arms. What is the same and what differs:
+
+| Arm | Allow-list | Intensities | CTI |
+|---|---|---|---|
+| none | on | none | not used |
+| constant | on | fixed, the best of a multi-start search under the same resource limits as PPO | not used |
+| ppo_nocti | on | PPO, changed every second | the policy sees zeros; the classifier still runs, so the delay is the same |
+| ppo | on | PPO, changed every second | the policy sees the classifier's output |
+
+The runner refuses a run without these settings. Test: `test_closed_loop_s41.py::test_campaign_b_run_without_its_settings_is_refused`.
 
 It has not been run end to end in the cloud, because the policies are not there. The first block on the PC is its test. The web password does not change in Campaign B: no policy controls it, and it would be the same in every arm.
 
@@ -217,3 +230,9 @@ Found in the logs of the first check runs, before any registered run:
 | All movers drew their times from one random stream, so the address moved at other times in `address` than in `all` | one stream per mechanism: the same move times in every arm of a block. Test: `test_poisson_moves.py::test_move_times_do_not_depend_on_the_other_mechanisms` |
 | After a scan the attacker dropped the real MAVLink port when a parameter meant for another client arrived before the first heartbeat. This made port moves look stronger than they are | the check waits for heartbeat and parameter in any order. Test: `test_mavlink_probe.py` |
 | The attacker's clock stopped while the harness read the vehicle state, the defence's did not: up to 13 % more moves per second of attack | both clocks stop. Test: `test_poisson_moves.py::test_defence_clock_stops_with_the_attackers` |
+
+Found on 2026-12-31 by comparing the campaign B command with section 41b, before any campaign run:
+
+| Finding | Change |
+|---|---|
+| The command left out the tuned fixed policy, the policy's budget and seed, and the allow-list of all arms. `constant` would have been an older fixed setting and not the best one that H2 names | command completed, runner refuses to start without them. Hypotheses, arms, measure and rules are unchanged |
