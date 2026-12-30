@@ -236,3 +236,9 @@ Found on 2026-12-31 by comparing the campaign B command with section 41b, before
 | Finding | Change |
 |---|---|
 | The command left out the tuned fixed policy, the policy's budget and seed, and the allow-list of all arms. `constant` would have been an older fixed setting and not the best one that H2 names | command completed, runner refuses to start without them. Hypotheses, arms, measure and rules are unchanged |
+
+Found in the logs of campaign B, for any later campaign (campaign B itself is reported as it ran):
+
+| Finding | Change |
+|---|---|
+| The runner ended a run 300 s after the window by wall time. Reading the vehicle state took 404 s to 482 s in four SC4 runs, so MTD went off 11 s to 41 s before the attack ended. Progress was not affected | the limit follows the attacker's clock, and an overrun makes the run invalid. Test: `test_progress.py::test_defence_stays_on_while_the_attackers_clock_runs` |

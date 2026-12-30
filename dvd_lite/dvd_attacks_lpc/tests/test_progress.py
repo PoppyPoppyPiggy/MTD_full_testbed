@@ -65,3 +65,13 @@ def test_knowledge_is_right_until_the_move():
     # known 0-40 and 60-100; right 0-10 and 60-90
     assert k["mavlink"] == {"share_known": 0.8, "share_right": 0.4}
     assert k["web"] == {"share_known": 0.0, "share_right": 0.0}
+
+
+def test_defence_stays_on_while_the_attackers_clock_runs():
+    """Campaign B, 2026-12-31: 482 s of measurement pauses in a run of 300 s; the wall-clock limit ended the MTD early"""
+    from tifs.metrics.progress import overran
+    t_end, pauses = 1320.0, [[1400.0, 200.0], [1700.0, 482.0]]
+    assert not overran(1320.0 + 300, t_end, pauses)            # the old rule ended the defence here
+    assert not overran(t_end + 482 + 299, t_end, pauses)
+    assert overran(t_end + 482 + 300, t_end, pauses)
+    assert overran(t_end + 300, t_end, ())                     # an attacker without pauses: unchanged

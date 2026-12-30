@@ -29,6 +29,13 @@ def attack_clock(t: float, pauses) -> float:
     return t - max((total for end, total in pauses if end <= t), default=0.0)
 
 
+def overran(now: float, t_end: float, pauses, grace_s: float = 300.0) -> bool:
+    """Did the attacker pass the end of its time by more than grace_s of its own clock?  Wall time must not decide: the
+    pauses of one run add up to more than 300 s, and the defence was switched off 11-41 s before the end of the attack
+    in four runs of campaign B (2026-12-31)."""
+    return attack_clock(now, pauses) >= t_end + grace_s
+
+
 def attack_progress(meta: Dict) -> Dict:
     acts, n, T = attempts(meta), len(meta["path"]), float(meta["window_s"])
     if not acts:

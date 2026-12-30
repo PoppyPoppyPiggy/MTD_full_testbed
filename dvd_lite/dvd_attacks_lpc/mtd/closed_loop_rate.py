@@ -36,7 +36,7 @@ from tifs.config import ATTACKER, HARNESS_VERSION, LEVELS, MECHS, STACK  # noqa:
 from tifs.config import CLOSED_LOOP_DIR  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.hop import run_key  # noqa: E402
-from tifs.metrics.progress import attack_clock, endpoint_timeline  # noqa: E402
+from tifs.metrics.progress import attack_clock, endpoint_timeline, overran  # noqa: E402
 from tifs.scenario_runner import objective_reached  # noqa: E402
 from tifs.testbed import cc_pid, post, prepare, sh, start_captures, stop  # noqa: E402
 import closed_loop as cl  # noqa: E402  (live_capture, attacker_thread, flow_path)
@@ -269,7 +269,7 @@ def run(a):
                 meta["resources"] = resources(use, cc_usage())      # over the attack only
             if now >= t_end and (done.is_set() or not att.is_alive()):
                 break
-            if now >= t_end + 300:                                  # the attacker overran its clock by 5 min
+            if overran(now, t_end, (meta.get("attacker") or {}).get("pauses", ())):
                 meta["attacker_overrun"] = True
                 break
             time.sleep(0.2)
@@ -299,7 +299,9 @@ def run(a):
         # the seeker's run is complete when it reached the end of its path or used up its time
         complete = (meta["attacker"].get("ended") in ("path_done", "time_up") if a.attacker_profile == "seeker"
                     else meta["objective_complete_run"])
+        # an overrun ended the defence before the attack: not a run of this arm
         meta["valid_run"] = (complete and "error" not in meta and "attacker_error" not in meta
+                             and not meta.get("attacker_overrun")
                              and not meta["attacker_alive_at_end"] and meta["prepare"].get("ok", True) is not False)
         meta["mtd_actions"] = mm.log
         meta["endpoint_timeline"] = endpoint_timeline(mm.log)
