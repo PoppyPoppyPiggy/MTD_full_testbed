@@ -251,7 +251,9 @@ def train(a):
     if any(c.startswith(("br_", "wifi_")) for c in df.columns):
         df = pool_df(df)
     pooled = Path(a.out) / "windows_pooled.csv"
-    df.to_csv(pooled, index=False)
+    tmp = pooled.with_suffix(f".{os.getpid()}")       # several processes may share DIR: never a half-written table
+    df.to_csv(tmp, index=False)
+    os.replace(tmp, pooled)
     D = load(pooled)
     R, base = D["real"], D["base"]
     augment_flows.MIN_SEG = 1
@@ -301,11 +303,13 @@ def train(a):
 
 # ------------------------------------------------------------------------------------------------ report
 def calibrated(X):
-    """temperature, then top-label isotonic, both fitted on the calibration runs -> per test run (P, y, k)"""
+    """temperature, then top-label isotonic, both fitted on the calibration runs -> per test run (id, P, P before the
+    isotonic step, y).  Lowering the top probability can put another flow first, so the accuracy can differ."""
     zc, yc = np.vstack([r["lp"] for r in X["cal"]]), np.concatenate([r["y"] for r in X["cal"]])
     t = DA.fitT(zc, yc)
     Pc = fm.softmax(zc, t)
-    return [(r["run_id"], DA.recal_top(Pc, yc, fm.softmax(r["lp"], t), "isotonic"), r["y"], r["k"]) for r in X["test"]]
+    raw = [fm.softmax(r["lp"], t) for r in X["test"]]
+    return [(r["run_id"], DA.recal_top(Pc, yc, P, "isotonic"), P, r["y"]) for r, P in zip(X["test"], raw)]
 
 
 def per_run(P, y):
@@ -333,14 +337,15 @@ def paired(a, b, n_boot=10000, seed=2026):
             "p": float(min(1.0, 2 * (tail + 1) / (n_boot + 1)))}
 
 
-def report(out):
+def report(out, n_cells=15):
     acc, cal = defaultdict(lambda: defaultdict(lambda: defaultdict(list))), defaultdict(lambda: defaultdict(list))
     cells = defaultdict(set)
     for f in sorted((Path(out) / "raw").glob("*.pkl")):
         X = pickle.loads(f.read_bytes())
         cells[X["model"]].add((X["fold"], X["seed"]))
         rows, part = calibrated(X), defaultdict(list)
-        for rid, P, y, k in rows:
+        for rid, P, P0, y in rows:
+            acc[X["model"]]["raw"][rid].append(float((P0.argmax(1) == y).mean()))
             for q, v in per_run(P, y).items():
                 acc[X["model"]][q][rid].append(v)
             n = max(1, len(y) // 3)
@@ -348,8 +353,8 @@ def report(out):
                 part[q].append((P[sl], y[sl]))
         for q, v in part.items():
             cal[X["model"]][q].append(DA.ece(np.vstack([p for p, _ in v]), np.concatenate([y for _, y in v])))
-    if len({frozenset(c) for c in cells.values()}) != 1:
-        raise SystemExit(f"unfinished: {({m: len(c) for m, c in cells.items()})} fold x seed cells")
+    if len({frozenset(c) for c in cells.values()}) != 1 or {len(c) for c in cells.values()} != {n_cells}:
+        raise SystemExit(f"unfinished: {({m: len(c) for m, c in cells.items()})} of {n_cells} fold x seed cells")
     mean = {m: {q: {r: float(np.mean(v)) for r, v in d.items()} for q, d in qs.items()} for m, qs in acc.items()}
     res = {"cells": len(next(iter(cells.values()))), "models": {
         m: {**{q: float(np.mean(list(d.values()))) for q, d in qs.items()},
@@ -368,9 +373,9 @@ def report(out):
     (Path(out) / "report.json").write_text(json.dumps(res, indent=1))
     L = ["# CTI classifiers under equal conditions", "", f"{res['cells']} fold x seed cells per model; accuracy = mean over "
          "the measured runs, each run counted once; first / last third = of a run's attack windows.", "",
-         "| Model | Accuracy | first third | last third | last window | ECE | ECE first third | ECE last third |", "|---" * 8 + "|"]
+         "| Model | Accuracy | first third | last third | last window | ECE | ECE first third | ECE last third | Accuracy before isotonic |", "|---" * 9 + "|"]
     for m, r in sorted(res["models"].items(), key=lambda x: -x[1]["all"]):
-        L.append(f"| {m} | " + " | ".join(f"{r[k]:.3f}" for k in ("all", "early", "late", "final", "ece_all", "ece_early", "ece_late")) + " |")
+        L.append(f"| {m} | " + " | ".join(f"{r[k]:.3f}" for k in ("all", "early", "late", "final", "ece_all", "ece_early", "ece_late", "raw")) + " |")
     for title, c in res["contrasts"].items():
         L += ["", f"## {title}", "", "| Pair | runs | difference | 95 % interval | p (Holm) |", "|---" * 5 + "|"]
         L += [f"| {r['pair']} | {r['runs']} | {r['diff']:+.3f} | [{r['ci'][0]:+.3f}, {r['ci'][1]:+.3f}] | {r['p_holm']:.4f} |" for r in c]
@@ -388,8 +393,9 @@ def main():
     ap.add_argument("--aug", type=int, default=40, help="augmented runs per flow")
     ap.add_argument("--device", default=fm.DEV, help="for xgboost")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--cells", type=int, default=15, help="fold x seed cells the report needs from every model")
     a = ap.parse_args()
-    report(a.out) if a.report else train(a)
+    report(a.out, a.cells) if a.report else train(a)
 
 
 if __name__ == "__main__":

@@ -100,7 +100,9 @@ def test_end_to_end_on_a_small_table(fam, tmp_path, monkeypatch):
             "--folds", "0", "--seeds", "1", "--aug", "2", "--device", "cpu"]
     monkeypatch.setattr(sys, "argv", argv)
     cc.main()
-    cc.report(str(tmp_path / "o"))
+    with pytest.raises(SystemExit, match="unfinished"):
+        cc.report(str(tmp_path / "o"))                       # one cell is not a finished comparison
+    cc.report(str(tmp_path / "o"), n_cells=1)
     import json
     r = json.loads((tmp_path / "o" / "report.json").read_text())
     assert f"{fam}_hier" in r["models"] and r["models"][f"{fam}_hier"]["late"] > 0.1     # chance is 0.025

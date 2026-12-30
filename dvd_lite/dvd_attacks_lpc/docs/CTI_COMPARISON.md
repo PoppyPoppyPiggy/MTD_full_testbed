@@ -41,6 +41,7 @@ Differences that remain and are stated in the paper: tree models see the past as
   3. Hierarchical against flat within each family.
 - If the TCN is not better than another model, the paper says so, and gives inference time and calibration as the reasons for the choice only where they are measured. The deployed model and campaign B do not change with this result.
 - All 15 fold x seed cells of every model are needed; the report refuses an incomplete set.
+- Beside the calibrated accuracy the report gives the accuracy before the isotonic step, which can change which flow comes first. The rule uses the calibrated one.
 
 ## What it cannot show
 
