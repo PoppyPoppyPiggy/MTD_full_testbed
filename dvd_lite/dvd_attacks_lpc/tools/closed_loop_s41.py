@@ -25,6 +25,7 @@ if "--arm" in sys.argv and sys.argv[sys.argv.index("--arm") + 1] == "ppo_nocti":
     sys.argv[sys.argv.index("--arm") + 1] = "ppo"
     os.environ["TIFS_OBS_MASK"] = "cti"
     ARM_LABEL = "ppo_nocti"
+    os.environ["TIFS_ARM_LABEL"] = ARM_LABEL          # also when the run raises before it is renamed below
 elif os.environ.get("TIFS_OBS_MASK"):
     raise SystemExit("TIFS_OBS_MASK is set only through --arm ppo_nocti")
 

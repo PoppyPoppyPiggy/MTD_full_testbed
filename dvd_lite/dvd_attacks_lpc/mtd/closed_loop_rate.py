@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "cti"), str(ROOT / "mtd_internal"), str(ROOT / "mtd")]
 import multi_mtd  # noqa: E402
 from multi_mtd import MultiMTD  # noqa: E402
-from tifs.config import HARNESS_VERSION, LEVELS, MECHS, STACK  # noqa: E402
+from tifs.config import ATTACKER, HARNESS_VERSION, LEVELS, MECHS, STACK  # noqa: E402
 from tifs.config import CLOSED_LOOP_DIR  # noqa: E402
 from tifs.features import Featurizer  # noqa: E402
 from tifs.hop import run_key  # noqa: E402
@@ -134,7 +134,8 @@ def run(a):
     pol = make_policy(a.arm, ctl, report, a.budget)
     movers = [MECHS[i] for i in ctl.mov]
     meta = {"run_id": rid, "kind": "closed_loop_rate", "scenario": a.scenario, "objective": objective,
-            "context": a.context, "arm": a.arm, "budget": a.budget, "policy_stem": str(stem), "path": path,
+            "context": a.context, "arm": os.environ.get("TIFS_ARM_LABEL") or a.arm, "budget": a.budget,
+            "policy_stem": str(stem), "path": path,
             "path_str": ">".join(path), "attack": "campaign", "steps": [], "mtd_log": [], "moves": [],
             "member_probes": [], "attacker_profile": a.attacker_profile,
             "retries": a.retries if a.attacker_profile == "A2" else None,
