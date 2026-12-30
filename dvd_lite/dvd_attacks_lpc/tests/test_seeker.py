@@ -1,11 +1,13 @@
 """tifs/attacker/seeker.py against a small model of the network: hosts, ports, moves and decoys, no packets."""
 import random
+from pathlib import Path
 
 import pytest
 
 from tifs.attacker import seeker as sk
 from tifs.config import CC_IP, MAV_PORT, WEB_PORT
 
+ROOT = Path(__file__).resolve().parents[1]
 COST = {"recon_scan": 40, "ports": 20, "address": 5, "probe": 2}
 
 
@@ -193,3 +195,24 @@ def test_vehicle_change_while_talking_to_a_decoy_is_not_a_success(monkeypatch):
     w.one_step = landed
     steps, rec = play(monkeypatch, w, 3, budget=200)
     assert rec["ended"] == "time_up" and not steps[-1]["achieved"]
+
+
+@pytest.mark.parametrize("stack", [0, 3])
+def test_wired_reconnaissance_scans_its_own_segment(stack):
+    """Dec 31, PC: on stacks 1-4 the scan went to 10.13.0.0/24, the tool's default, and never found a moved address
+    (19 failed scans in 300 s).  The cloud stacks set the segment in the container and hid it."""
+    import os
+    import subprocess
+    import sys
+    code = ("import random; from tifs.attacker import seeker as sk; got = {}\n"
+            "def step(i, tech, steps, dur, rate, known, wifi, logs, recon_env=None):\n"
+            "    got.update(x.split('=', 1) for x in recon_env.split() if '=' in x)\n"
+            "    return {'i': 0, 'technique': tech, 't_start': 0, 't_end': 1, 'status': 'ok', 'achieved': False,\n"
+            "            'deceived': False, 'attacker_log': {}}, None\n"
+            "sk.sr._one_step = step\n"
+            "sk.Seeker(random.Random(1), None, 10, 4).attempt(0, 'recon_scan', [], 5, 1, None)\n"
+            "print(got['ATT_RECON_NET'], got['ATT_RECON_HOSTS'], got['ATT_SCAN_CC'])")
+    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "TIFS_STACK": str(stack)}, cwd=ROOT,
+                         capture_output=True, text=True)
+    n = 13 + stack
+    assert out.stdout.split() == [f"10.{n}.0.0/24", f"10.{n}.0.2-5", f"10.{n}.0.3"], out.stderr

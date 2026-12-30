@@ -158,7 +158,9 @@ class Seeker:
                          else {"ATT_ROUTER": f"tcp:{endpoint}"})
         recon_env = None
         if tech == "recon_scan" and self.level >= 1 and not self.wifi:      # a Wi-Fi member brings its own recon_env
-            recon_env = f"{FULL_SCAN} -e ATT_SCAN_CC={self.cc}"
+            # its own segment: the tool's default is the network of stack 0
+            recon_env = (f"{FULL_SCAN} -e ATT_SCAN_CC={self.cc} -e ATT_RECON_NET={self.net}.0/24 "
+                         f"-e ATT_RECON_HOSTS={self.net}.2-5")
         t0 = time.time()
         st, _ = sr._one_step(i, tech, steps, dur, rate, known, self.wifi, self.logs_out, recon_env=recon_env)
         # reading the vehicle state and the decoy log is our measurement: the attacker's clock stops for it
