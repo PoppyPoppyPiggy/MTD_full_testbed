@@ -1,0 +1,354 @@
+"""Stage simulator: the level 4 seeker against moving endpoints, fitted to finished testbed runs (docs/STAGE_SIM.md).
+
+The attacker is the logic of tifs/attacker/seeker.py + knowledge.py + best_response.py written as a generator: every
+`yield (phase, seconds)` is something that takes time, everything between two yields is a decision.  The places of the
+services and the decoys follow mtd_internal/multi_mtd.py (decoy pool, hop_target "decoy").  No success probability is
+assumed: durations, tool failures and the classifier's output are resampled from the measured runs (class Fit).
+
+  World      where the services and decoys are now; what a client reaching an endpoint would find
+  seeker     the attacker
+  StageSim   n flights side by side, one step = one second; the defender sees the classifier's output and its own actions
+"""
+import math
+from typing import Dict, List
+
+import numpy as np
+
+from .attacker.best_response import BestResponse
+from .decoy_pool import DECOY_HOLD_S, decoy_count
+from .hop import HOP_OVERLAP_S
+from .scenarios import SCENARIOS
+from .taxonomy import CHANGES_VEHICLE
+
+MOVERS = ("ip_shuffle", "mav_port_hop", "web_port_hop")
+PATHS = [SCENARIOS[s]["steps"] for s in ("SC1_mission_hijack", "SC2_mode_hijack", "SC3_crash", "SC4_telemetry_deception",
+                                         "SC6_web_pivot", "SC7_exfiltration")]        # the goals of campaign B
+WORKS, UNTRIED, NO_EFFECT = 2, 1, 0
+RECONNECT_S = 1.0
+PUB = {"mav": 0, "web": 0}                            # published ports; other ports are numbers never used twice
+
+
+class World:
+    """Ports and addresses are running numbers: equal numbers = the same place."""
+
+    def __init__(self, rng):
+        self.rng, self.now, self.new = rng, 0.0, 1
+        self.ip, self.old_ip, self.ip_until = 0, None, -1.0
+        self.port = {"mav": 0, "web": 0}
+        self.old = {"mav": (None, -1.0), "web": (None, -1.0)}
+        self.n, self.decoys, self.since = 0, [], -1e9
+        self.moves = {m: 0 for m in MOVERS}
+
+    def fresh(self):
+        self.new += 1
+        return self.new
+
+    def set_decoys(self, u):
+        """more decoys at once, fewer after the hold time or at the next port move (multi_mtd._pool_step)"""
+        n = decoy_count(u)
+        if n > self.n or (n < self.n and self.now - self.since >= DECOY_HOLD_S):
+            self.n, self.since = n, self.now
+            self.decoys = (self.decoys + [self.fresh() for _ in range(max(0, n - len(self.decoys)))])[:n]
+
+    def move(self, mech, u=None):
+        self.moves[mech] += 1
+        if mech == "ip_shuffle":
+            self.old_ip, self.ip_until, self.ip = self.ip, self.now + HOP_OVERLAP_S, self.fresh()
+            return
+        s = "mav" if mech == "mav_port_hop" else "web"
+        prev = self.port[s]
+        self.old[s] = (prev, self.now + HOP_OVERLAP_S)
+        if s == "web":
+            self.port[s] = self.fresh()
+            return
+        if u is not None:
+            self.n = decoy_count(u)
+        free = [p for p in self.decoys if p != prev]
+        self.port[s] = free[int(self.rng.integers(len(free)))] if free and self.moves[mech] > 1 else self.fresh()
+        self.since = self.now
+        self.decoys = ([prev] + [self.fresh() for _ in range(self.n - 1)]) if self.n else []
+
+    def finds(self, service, ep):
+        """what a new connection to (address, port) reaches: "real", "decoy" or "gone" """
+        ip, port = ep
+        if ip != self.ip and not (ip == self.old_ip and self.now < self.ip_until):
+            return "gone"
+        if port == self.port[service] or (port == self.old[service][0] and self.now < self.old[service][1]):
+            return "real"
+        if service == "mav" and self.n and (port in self.decoys or (port == 0 and self.moves["mav_port_hop"])):
+            return "decoy"
+        return "gone"
+
+    def open_mav(self):
+        out = [self.port["mav"]] + self.decoys
+        if self.moves["mav_port_hop"] and self.n:
+            out.append(0)
+        return list(dict.fromkeys(out))
+
+
+class Fit:
+    """measured samples: dur[key] -> array of seconds, works[tech] -> share of attempts on the real service that had
+    their effect; seg[phase] -> list of (start, length) into the classifier output matrix `cti`"""
+
+    def __init__(self, dur: Dict, works: Dict, cti: np.ndarray, seg: Dict, columns: List[str]):
+        self.dur, self.works, self.cti, self.seg, self.columns = dur, works, cti, seg, columns
+
+    def draw(self, rng, key):
+        v = self.dur[key]
+        return float(v[int(rng.integers(len(v)))])
+
+
+def seeker(w: World, fit: Fit, rng, path, rec):
+    """rec: receives rec["depth"] = [(time, steps really done)], rec["changed"] = time the vehicle was changed"""
+    know = {"mav": {}, "web": {}}                     # endpoint -> belief
+    published = {"mav", "web"}
+    pick, br, last_good = [None], BestResponse(), {}
+
+    def current(s):
+        eps = know[s]
+        works = [e for e, b in eps.items() if b == WORKS]
+        if works:
+            return works[-1]
+        un = sorted(e for e, b in eps.items() if b == UNTRIED)
+        if not un:
+            return None
+        if s in published:
+            for e in un:
+                if e[1] == 0:
+                    return e
+        if pick[0] not in un:
+            pick[0] = un[int(rng.integers(len(un)))]
+        return pick[0]
+
+    def forget(s, ep, belief):
+        if ep[1] == 0:
+            published.discard(s)
+        if belief is None:
+            know[s].pop(ep, None)
+        else:
+            know[s][ep] = belief
+
+    def learn(ip, mav, web):
+        """a finished scan replaces what was known; a port tried in vain keeps its verdict if it is still there"""
+        old = know["mav"]
+        know["mav"] = {(ip, p): old.get((ip, p), UNTRIED) for p in mav}
+        know["web"] = {(ip, web): WORKS} if web is not None else {}
+
+    def scan(mode):
+        """ports: every port of the known host; address: the known ports on the segment; full: both.  What is found is
+        what was open in the middle of the scan and still answered at its end"""
+        t = fit.draw(rng, mode)
+        seen_ports = [p for _, p in list(know["mav"]) + list(know["web"])] + [0]
+        yield (mode, t / 2)
+        ip, mav, web = w.ip, w.open_mav(), w.port["web"]
+        host = known_ip[0]
+        yield (mode, t / 2)
+        if mode == "ports" and host != ip:
+            ip = None                                 # the host it scans is no longer the companion computer
+        if mode == "address":
+            hit = [p for p in mav if p in seen_ports]
+            known_ip[0] = ip                          # ssh and the camera port answer on every address
+            learn(ip, [p for p in hit if w.finds("mav", (ip, p)) != "gone"], web if web in seen_ports else None)
+        elif ip is not None:
+            known_ip[0] = ip
+            learn(ip, [p for p in mav if w.finds("mav", (ip, p)) != "gone"], web if w.finds("web", (ip, web)) == "real" else None)
+        else:
+            know["mav"], know["web"] = {}, {}
+        return t
+
+    known_ip = [0]
+
+    def look_again(s):
+        before = known_ip[0]
+        for mode in br.scan_order():
+            if current(s) is None:
+                t = yield from scan(mode)
+                br.scanned(mode, current(s) is not None, t)
+        if current(s) is None and known_ip[0] != before:
+            yield from scan("ports")
+
+    depth = 0
+
+    def reached(i):
+        nonlocal depth
+        if i + 1 > depth:
+            depth = i + 1
+            rec["depth"].append((w.now, depth))
+
+    for i, tech in enumerate(path):
+        s = "web" if tech == "cc_bruteforce" else "mav"
+        while True:
+            if tech == "recon_scan":
+                yield from scan("full")
+                br.looked(fit.draw(rng, "probe"))
+                reached(i)
+                if current("mav") is None:
+                    yield from look_again("mav")
+                if current("mav") is not None:
+                    last_good["mav"] = last_good["web"] = w.now
+                    break
+                yield ("wait", RECONNECT_S)
+                continue
+            ep = current(s)
+            if ep is None:
+                yield from look_again(s)
+                if current(s) is None:
+                    yield from scan("full")
+                if current(s) is None:
+                    know["mav"] = {e: UNTRIED if b == NO_EFFECT else b for e, b in know["mav"].items()}
+                    yield ("wait", RECONNECT_S)
+                else:
+                    last_good[s] = w.now
+                continue
+            since = w.now - last_good.get(s, w.now)
+            if br.look_first(since):
+                t = fit.draw(rng, "probe")
+                alive = w.finds(s, ep) != "gone"
+                yield ("probe", t)
+                br.looked(t)
+                br.saw_endpoint(since, alive)
+                if not alive:
+                    forget(s, ep, None)
+                    continue
+                last_good[s] = w.now
+                since = 0.0
+            kind = w.finds(s, ep)
+            works = kind == "real" and rng.random() < fit.works[tech]
+            t = fit.draw(rng, (tech, kind if kind != "real" or works else "failed"))
+            br.saw_endpoint(since, kind != "gone")
+            yield (tech, t)
+            if kind == "gone":
+                br.failed_attempt(t)
+                forget(s, ep, None)
+            elif works or (kind == "decoy" and tech not in CHANGES_VEHICLE):
+                know[s][ep] = WORKS
+                last_good[s] = w.now
+                if works:
+                    reached(i)
+                    if tech in CHANGES_VEHICLE and rec["changed"] is None and tech != "battery_spoof":
+                        rec["changed"] = w.now
+                break
+            else:
+                last_good[s] = w.now
+                forget(s, ep, NO_EFFECT if s == "mav" else WORKS)
+            yield ("wait", RECONNECT_S)
+        if i < len(path) - 1:
+            yield ("dwell", float(rng.uniform(5, 20)))
+
+
+class StageSim:
+    """n flights of `flight_s` seconds, each with one attack of `attack_s` seconds that starts at a random time.
+    step(p_move, u): p_move[n, 3] probability that each mover moves in this second, u[n] decoy intensity."""
+
+    def __init__(self, fit: Fit, n: int, seed: int, attack_s=300, flight_s=None, lead_s=20, min_gap_s=5.0, latency_s=1):
+        self.fit, self.n, self.attack_s = fit, n, attack_s
+        self.flight_s = flight_s or attack_s + lead_s
+        self.lead_s, self.min_gap_s, self.latency_s = lead_s, min_gap_s, latency_s
+        self.ss = np.random.SeedSequence(seed)
+        self.columns = fit.columns
+
+    def reset(self, path_ids=None):
+        n = self.n
+        kids = self.ss.spawn(3)                       # attacker, defender and classifier draws are separate streams
+        self.r_def, self.r_cti = np.random.default_rng(kids[1]), np.random.default_rng(kids[2])
+        r_att = [np.random.default_rng(k) for k in kids[0].spawn(n)]
+        r0 = np.random.default_rng(kids[0])
+        self.path_id = np.arange(n) % len(PATHS) if path_ids is None else np.asarray(path_ids)
+        late = self.flight_s - self.attack_s
+        self.start = np.full(n, float(self.lead_s)) if late <= self.lead_s else r0.uniform(self.lead_s, late, n).round()
+        self.rec = [{"depth": [], "changed": None} for _ in range(n)]
+        self.w = [World(np.random.default_rng(k)) for k in kids[1].spawn(n)]
+        self.att = [seeker(self.w[i], self.fit, r_att[i], PATHS[self.path_id[i]], self.rec[i]) for i in range(n)]
+        self.phase = ["benign"] * n
+        self.next_t = self.start.copy()
+        self.t = 0
+        self.last_move = np.full((n, len(MOVERS)), -1e3)
+        self.n_moves = np.zeros((n, len(MOVERS)))
+        self.u = np.zeros(n)
+        self.decoy_s = np.zeros(n)
+        self.depth = np.zeros(n)                      # share of the path really done, now
+        self.changed = np.zeros(n, bool)
+        self.seg0, self.segn, self.segt = np.zeros(n, int), np.ones(n, int), np.zeros(n)
+        for i in range(n):
+            self._segment(i, "benign", 0.0)
+        return self.cti()
+
+    # ---- the classifier's output: a measured stretch of the same phase, played from its beginning
+    def _segment(self, i, phase, t):
+        segs = self.fit.seg[phase]
+        a, k = segs[int(self.r_cti.integers(len(segs)))]
+        self.seg0[i], self.segn[i], self.segt[i] = a, k, t
+
+    def cti(self):
+        k = np.minimum(np.maximum(self.t - self.segt, 0).astype(int), self.segn - 1)
+        if self.t and (idx := np.flatnonzero((np.array(self.phase) == "benign") & (k >= self.segn - 1))).size:
+            for i in idx:                             # quiet flight goes on: another quiet stretch
+                self._segment(i, "benign", self.t)
+            k = np.minimum(np.maximum(self.t - self.segt, 0).astype(int), self.segn - 1)
+        return self.fit.cti[self.seg0 + k]
+
+    def _advance(self, i, until):
+        w = self.w[i]
+        while self.next_t[i] <= until:
+            w.now = float(self.next_t[i])
+            if w.now - self.start[i] >= self.attack_s:
+                self.next_t[i], self.phase[i] = math.inf, "benign"
+                self._segment(i, "benign", w.now)
+                return
+            phase, s = next(self.att[i], ("done", math.inf))
+            if phase != self.phase[i]:
+                self.phase[i] = phase
+                self._segment(i, phase, w.now)
+            self.next_t[i] = w.now + max(s, 1e-3)
+
+    def step(self, p_move, u):
+        t0, t1 = self.t, self.t + 1
+        can = t0 - self.last_move >= self.min_gap_s
+        go = (self.r_def.random(p_move.shape) < p_move) & can
+        self.u = np.clip(u, 0, 1)
+        for i in range(self.n):
+            w = self.w[i]
+            w.now = float(t0)
+            w.set_decoys(self.u[i])
+        for i, m in zip(*np.nonzero(go)):
+            self.w[i].move(MOVERS[m], self.u[i])
+        self.last_move[go] = t0
+        self.n_moves += go
+        end = self.start + self.attack_s
+        self.next_t = np.where(np.isfinite(self.next_t), np.minimum(self.next_t, np.maximum(end, t0)), self.next_t)
+        for i in np.flatnonzero(self.next_t <= t1):
+            self._advance(i, t1)
+            r = self.rec[i]
+            d = [k for t, k in r["depth"] if t <= end[i]]
+            if d:
+                self.depth[i] = d[-1] / len(PATHS[self.path_id[i]])
+            self.changed[i] = r["changed"] is not None and r["changed"] <= end[i]
+        self.t = t1
+        self.decoy_n = np.array([w.n for w in self.w])
+        self.decoy_s += self.decoy_n
+        return self.cti(), go
+
+    @property
+    def under_attack(self):
+        return (self.t > self.start) & (self.t <= self.start + self.attack_s)
+
+    @property
+    def done(self):
+        return self.t >= self.flight_s
+
+    def progress(self):
+        """P of tifs/metrics/progress.py for every flight"""
+        out = np.zeros(self.n)
+        for i, r in enumerate(self.rec):
+            T, a, last, d = self.attack_s, 0.0, 0.0, 0
+            for t, k in r["depth"]:
+                x = t - self.start[i]
+                if x <= T:
+                    a, last, d = a + d * (x - last), x, k
+            out[i] = (a + d * (T - last)) / (len(PATHS[self.path_id[i]]) * T)
+        return out
+
+    def mission_kept(self):
+        """share of the attack time before the vehicle was changed (Q_int of tifs/metrics/resilience.py)"""
+        return np.array([1.0 if r["changed"] is None else min(1.0, (r["changed"] - s) / self.attack_s)
+                         for r, s in zip(self.rec, self.start)])
