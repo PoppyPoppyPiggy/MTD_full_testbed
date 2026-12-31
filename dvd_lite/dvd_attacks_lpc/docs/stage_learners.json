@@ -1,0 +1,34 @@
+{
+ "ppo_discrete": [
+  "ppo_discrete",
+  {
+   "lr": 0.001,
+   "ent": 0.0003,
+   "epochs": 8
+  }
+ ],
+ "ppo_rate": [
+  "ppo_rate",
+  {
+   "lr": 0.001,
+   "ent": 0,
+   "epochs": 6
+  }
+ ],
+ "a2c": [
+  "a2c",
+  {
+   "lr": 0.0007,
+   "ent": 0.003,
+   "lam": 0.95
+  }
+ ],
+ "dqn": [
+  "dqn",
+  {
+   "lr": 0.00025,
+   "gamma": 0.995,
+   "updates": 3
+  }
+ ]
+}

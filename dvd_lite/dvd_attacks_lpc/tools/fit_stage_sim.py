@@ -68,7 +68,7 @@ def load(d, blocks=None):
                     dur["wait"].append(gap)
                 elif a["dwell"] is not None:
                     dur["lag"].append(gap - a["dwell"])
-        if x is None or not len(x):
+        if x is None or not x.any():                  # the arm without CTI logged zeros, not the classifier's output
             continue
         t = np.array(r["t_log"])
         for p, a, b in timeline(r):
