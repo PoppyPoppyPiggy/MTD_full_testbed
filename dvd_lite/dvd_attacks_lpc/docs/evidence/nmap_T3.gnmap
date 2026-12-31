@@ -1,0 +1,14 @@
+# Nmap 7.991 scan initiated Tue Dec 15 05:18:03 2026 as: /usr/lib/nmap/nmap -n -T3 --top-ports 251 -oG - 10.13.0.0/24
+Host: 10.13.0.1 ()	Status: Up
+Host: 10.13.0.1 ()	Ports: 3000/open/tcp//ppp///, 8000/open/tcp//http-alt///	Ignored State: closed (249)
+Host: 10.13.0.2 ()	Status: Up
+Host: 10.13.0.2 ()	Ports: 	Ignored State: closed (251)
+Host: 10.13.0.3 ()	Status: Up
+Host: 10.13.0.3 ()	Ports: 22/open/tcp//ssh///, 554/open/tcp//rtsp///, 3000/open/tcp//ppp///	Ignored State: closed (248)
+Host: 10.13.0.4 ()	Status: Up
+Host: 10.13.0.4 ()	Ports: 	Ignored State: closed (251)
+Host: 10.13.0.5 ()	Status: Up
+Host: 10.13.0.5 ()	Ports: 8000/open/tcp//http-alt///	Ignored State: closed (250)
+Host: 10.13.0.240 ()	Status: Up
+Host: 10.13.0.240 ()	Ports: 	Ignored State: filtered (251)
+# Nmap done at Tue Dec 15 05:18:58 2026 -- 256 IP addresses (6 hosts up) scanned in 55.20 seconds

@@ -1,0 +1,1432 @@
+{
+ "note": "EVAL_CRITERIA 22 deviation 2, C4: every price the fine myopic search tried (PR 4 88ef90a0); R, breach, use on the training runs",
+ "selected_mu": 1000.0,
+ "search": "fine",
+ "mu_trace": [
+  {
+   "mu": 1.0000000000000004e-06,
+   "feasible": false,
+   "R": 0.9427864841248252,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6292934967906103,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.8416429507057935,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.861,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.817,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.001,
+   "feasible": false,
+   "R": 0.9431135700314515,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6278500835929053,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.8281500095646297,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.799,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.0031622776601683794,
+   "feasible": false,
+   "R": 0.9436172935126302,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6264221002874002,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.8080028995756285,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.765,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.01,
+   "feasible": false,
+   "R": 0.9448037722996575,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.623282062096284,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.7618661932264799,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.678,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.03162277660168379,
+   "feasible": false,
+   "R": 0.9463671996845237,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6193794283633519,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.7014015926087762,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.545,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.1,
+   "feasible": false,
+   "R": 0.9480358557567243,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6153538641063608,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.637663522356973,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.387,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 0.31622776601683794,
+   "feasible": false,
+   "R": 0.9491424294866577,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6134613325410772,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5961346717719354,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.257,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 1.0,
+   "feasible": false,
+   "R": 0.9494333504020241,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6130384286148086,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5854902060015295,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.221,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 3.1622776601683795,
+   "feasible": false,
+   "R": 0.9494902501471146,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.612996487598096,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5834197398617266,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 5.62341325190349,
+   "feasible": false,
+   "R": 0.9495800377147858,
+   "breach": 0.09840425531914894,
+   "resource_use": {
+    "cc_cpu_s": 0.6127793824465882,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5800441512883219,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 10.0,
+   "feasible": false,
+   "R": 0.9454936550548353,
+   "breach": 0.10904255319148937,
+   "resource_use": {
+    "cc_cpu_s": 0.5494392955643176,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5639364203934549,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.214,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 13.33521432163324,
+   "feasible": false,
+   "R": 0.9229697085758491,
+   "breach": 0.19680851063829788,
+   "resource_use": {
+    "cc_cpu_s": 0.2640736726649003,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5725498539756426,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.86,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.214,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 20.53525026457146,
+   "feasible": false,
+   "R": 0.8306696509396897,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03731086892547173,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5685592622378801,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.009,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 25.482967479793462,
+   "feasible": false,
+   "R": 0.831602942866039,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03538597044962615,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5333693122140537,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 26.895987855750423,
+   "feasible": false,
+   "R": 0.8319125655843376,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034822596921144255,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5217130540291594,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.0780376338872,
+   "feasible": false,
+   "R": 0.8319486266350037,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03474774224045468,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5203563298751968,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.123742289973446,
+   "feasible": false,
+   "R": 0.8319574607275616,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034728901486024165,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200239961742625,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12660139105989,
+   "feasible": false,
+   "R": 0.8319580096047507,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472772176597933,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200033484054534,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12695879988558,
+   "feasible": false,
+   "R": 0.8319580782197533,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472757428818447,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200007672357818,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.127048152827793,
+   "feasible": false,
+   "R": 0.8319580953735041,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472753741873568,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200001219433624,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12705932196626,
+   "feasible": false,
+   "R": 0.8319580975177229,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472753281005465,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200000412818129,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12706490653723,
+   "feasible": false,
+   "R": 0.8319580985898323,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472753050571406,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5200000009510345,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.127065604608674,
+   "feasible": true,
+   "R": 0.8319580987238459,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472753021767152,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199999959096894,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12706630268014,
+   "feasible": true,
+   "R": 0.8319580988578597,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472752992962903,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199999908683418,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12706769882314,
+   "feasible": true,
+   "R": 0.831958099125887,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034727529353543805,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199999807856481,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12707049110934,
+   "feasible": true,
+   "R": 0.8319580996619416,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472752820137362,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199999606202597,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.127092829409275,
+   "feasible": true,
+   "R": 0.8319581039503794,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472751898401135,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199997992971555,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.127137506064322,
+   "feasible": true,
+   "R": 0.8319581125272546,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034727500549286985,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199994766509453,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12731621342034,
+   "feasible": true,
+   "R": 0.8319581468347559,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472742681038967,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199981860661099,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.12803105461732,
+   "feasible": true,
+   "R": 0.8319582840647614,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.0347271318547999,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199930237267648,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.129460793522853,
+   "feasible": true,
+   "R": 0.8319585584520179,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472654189888335,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199827018023413,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.135180502705406,
+   "feasible": true,
+   "R": 0.8319604375531832,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03472418092265698,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5199119383070357,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.146623538986752,
+   "feasible": true,
+   "R": 0.8319626268719522,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03471945612441011,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5198295801069505,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.169524090334924,
+   "feasible": true,
+   "R": 0.8319669962283507,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03471000019492525,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5196652171900038,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.2613196449465,
+   "feasible": true,
+   "R": 0.8319843357017739,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034672057807449835,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5190129696518256,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 27.6316137845464,
+   "feasible": true,
+   "R": 0.8320504049141542,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.034517631279344506,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5165284159694215,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 28.387359647587544,
+   "feasible": true,
+   "R": 0.8321650311926877,
+   "breach": 0.6037234042553191,
+   "resource_use": {
+    "cc_cpu_s": 0.03419443912837929,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.5122206610063276,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.86,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 31.62277660168379,
+   "feasible": true,
+   "R": 0.83174735519932,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.03277140293921887,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.4995168694221675,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.848,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 31.622776601683793,
+   "feasible": true,
+   "R": 0.83174735519932,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.03277140293921887,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.4995168694221675,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.848,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.215,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 70.01202331641338,
+   "feasible": true,
+   "R": 0.8422973205240696,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010980364519620764,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.03034558414688072,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.131,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 100.0,
+   "feasible": true,
+   "R": 0.8423857116679951,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237815251056628,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.02703243681143473,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.065,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 100.56681615887558,
+   "feasible": true,
+   "R": 0.8424048475285785,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237676976428843,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.02631130219419642,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.062,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 115.486470019129,
+   "feasible": true,
+   "R": 0.8430313331118584,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0026485082271119854,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.006,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 121.75260214880966,
+   "feasible": true,
+   "R": 0.8430996678106745,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 5.508307848920657e-05,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 122.33406153181355,
+   "feasible": true,
+   "R": 0.8431003346788388,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 2.9383889474526893e-05,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 122.694810801595,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 122.91829781656834,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 123.28076993287729,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 124.23480464016697,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 125.79412758489536,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 128.3587257238962,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 132.61953860017974,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 144.45639524835832,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 180.69346240034363,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 316.2277660168379,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 324.66104229295365,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 999.9999999999998,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 1000.0,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 1505.524156991992,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 18018.352929525885,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  },
+  {
+   "mu": 999999.9999999995,
+   "feasible": true,
+   "R": 0.8431011137971204,
+   "breach": 0.6063829787234043,
+   "resource_use": {
+    "cc_cpu_s": 0.010237515558266535,
+    "c2_bytes_s": 0.0,
+    "legit_unavail": 0.0,
+    "fc_param_writes_per_min": 0.0
+   },
+   "mean_intensity": {
+    "ip_shuffle": 0.0,
+    "mav_port_hop": 0.0,
+    "mav_decoy": 0.0,
+    "web_port_hop": 0.0,
+    "rate_limit": 0.0,
+    "src_quarantine": 0.0,
+    "fc_stream_div": 0.0,
+    "wifi_psk_rot": 0.176,
+    "wifi_chan_hop": 0.0
+   }
+  }
+ ],
+ "selected_heldout": {
+  "R": 0.7509247830798298,
+  "breach": 0.9411764705882353,
+  "resource_use": {
+   "cc_cpu_s": 0.0,
+   "c2_bytes_s": 0.0,
+   "legit_unavail": 0.0,
+   "fc_param_writes_per_min": 0.0
+  },
+  "feasible_all": true,
+  "mean_intensity": {
+   "ip_shuffle": 0.0,
+   "mav_port_hop": 0.0,
+   "mav_decoy": 0.0,
+   "web_port_hop": 0.0,
+   "rate_limit": 0.0,
+   "src_quarantine": 0.0,
+   "fc_stream_div": 0.0,
+   "wifi_psk_rot": 0.0,
+   "wifi_chan_hop": 0.0
+  }
+ }
+}

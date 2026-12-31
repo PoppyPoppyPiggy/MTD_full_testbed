@@ -1,0 +1,117 @@
+{
+ "note": "post hoc, EVAL_CRITERIA 22 C1; not a registered result",
+ "grid": [
+  {
+   "rho_ip": 0.02,
+   "train_obj_1mR": 0.07446714013718636,
+   "train_feasible": true,
+   "cc_cpu": 0.04944839456816743
+  },
+  {
+   "rho_ip": 0.022,
+   "train_obj_1mR": 0.06706773166463342,
+   "train_feasible": false,
+   "cc_cpu": 0.05229645078058059
+  },
+  {
+   "rho_ip": 0.024,
+   "train_obj_1mR": 0.05961827950652665,
+   "train_feasible": false,
+   "cc_cpu": 0.05514450699299369
+  },
+  {
+   "rho_ip": 0.026,
+   "train_obj_1mR": 0.05457073076104946,
+   "train_feasible": false,
+   "cc_cpu": 0.057992563205406626
+  },
+  {
+   "rho_ip": 0.028,
+   "train_obj_1mR": 0.05088542856045897,
+   "train_feasible": false,
+   "cc_cpu": 0.060840619417819645
+  },
+  {
+   "rho_ip": 0.03,
+   "train_obj_1mR": 0.048094776239789416,
+   "train_feasible": false,
+   "cc_cpu": 0.06368867563023266
+  },
+  {
+   "rho_ip": 0.032,
+   "train_obj_1mR": 0.04646539689549001,
+   "train_feasible": false,
+   "cc_cpu": 0.06653673184264572
+  },
+  {
+   "rho_ip": 0.034,
+   "train_obj_1mR": 0.04271547980763091,
+   "train_feasible": false,
+   "cc_cpu": 0.06938478805505897
+  },
+  {
+   "rho_ip": 0.036,
+   "train_obj_1mR": 0.04109743507607655,
+   "train_feasible": false,
+   "cc_cpu": 0.07223284426747195
+  },
+  {
+   "rho_ip": 0.038,
+   "train_obj_1mR": 0.03805417538625655,
+   "train_feasible": false,
+   "cc_cpu": 0.07508090047988489
+  },
+  {
+   "rho_ip": 0.04,
+   "train_obj_1mR": 0.03608486489173157,
+   "train_feasible": false,
+   "cc_cpu": 0.07792895669229817
+  },
+  {
+   "rho_ip": 0.042,
+   "train_obj_1mR": 0.035449742630696335,
+   "train_feasible": false,
+   "cc_cpu": 0.08077701290471112
+  },
+  {
+   "rho_ip": 0.044,
+   "train_obj_1mR": 0.032579628368418656,
+   "train_feasible": false,
+   "cc_cpu": 0.08362506911712418
+  },
+  {
+   "rho_ip": 0.046,
+   "train_obj_1mR": 0.032579628368418656,
+   "train_feasible": false,
+   "cc_cpu": 0.08647312532953717
+  },
+  {
+   "rho_ip": 0.048,
+   "train_obj_1mR": 0.03156997509812709,
+   "train_feasible": false,
+   "cc_cpu": 0.0893211815419501
+  },
+  {
+   "rho_ip": 0.05,
+   "train_obj_1mR": 0.031146326067812757,
+   "train_feasible": false,
+   "cc_cpu": 0.09216923775436349
+  }
+ ],
+ "best_rho": [
+  0.02,
+  0.0,
+  0.0
+ ],
+ "heldout_R": 0.8802112086638635,
+ "heldout_breach": 0.3735294117647059,
+ "ppo_R": 0.8217198602589021,
+ "ppo_minus_fine": {
+  "mean_diff": -0.05849134840496134,
+  "ci95_cluster": [
+   -0.07306122570725276,
+   -0.044184010291950855
+  ],
+  "p_cluster": 0.0
+ }
+}

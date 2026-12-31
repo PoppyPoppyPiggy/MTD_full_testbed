@@ -1,0 +1,80 @@
+diff --git a/dvd_lite/dvd_attacks_lpc/mtd_internal/measure_levels.py b/dvd_lite/dvd_attacks_lpc/mtd_internal/measure_levels.py
+index 68ea768..28b44ca 100644
+--- a/dvd_lite/dvd_attacks_lpc/mtd_internal/measure_levels.py
++++ b/dvd_lite/dvd_attacks_lpc/mtd_internal/measure_levels.py
+@@ -468,33 +468,57 @@ def cmd_run(x):
+                                                   "status")}), flush=True)
+ 
+ 
++def load_rows(out):
++    """cell_id -> row, the valid row of a re-measured cell (rows_stack*: the shared priority queue, §25 deviation 1,
++    writes one file per stack)"""
++    rows = {}
++    out = Path(out)
++    for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
++        for line in f.read_text().splitlines():
++            if not line.strip():
++                continue
++            r = json.loads(line)
++            if r["cell_id"] not in rows or row_valid(r):      # the valid row of a re-measured cell
++                rows[r["cell_id"]] = r
++    return rows
++
++
++def cell_frame(cid, r, cti):
++    """one cell's per-window table (None if the run has no meta.json); shared by `windows` and tools/ed_eval.py"""
++    import pandas as pd
++    sys.path.insert(0, str(HERE.parent / "cti"))
++    from build_windows import window_rows
++    d = Path(r["run_dir"])
++    if not (d / "meta.json").exists():
++        return None
++    meta = json.loads((d / "meta.json").read_text())
++    # the attributed label counts packets from tifs.config.ATTACKER_IP, which is fixed by TIFS_STACK at import: a
++    # cell recorded on stack k must be windowed with TIFS_STACK=k, else every window is labelled benign (2026-12-27)
++    from tifs.config import STACK as _ST
++    if int(meta.get("stack", r.get("stack", 0))) != _ST:
++        raise ValueError(f"{cid} was recorded on stack {meta.get('stack', r.get('stack'))}; run with TIFS_STACK set "
++                         f"to it (this process: TIFS_STACK={_ST})")
++    w = window_rows(d)
++    df = pd.DataFrame(w).fillna(0)
++    df = pd.concat([df.reset_index(drop=True), cti.infer_batch(w).reset_index(drop=True)], axis=1)
++    for m, u in meta["intensity"].items():
++        df[f"u_{m}"] = u
++    df["spec"], df["cell_id"], df["cell_achieved"] = meta["spec"], cid, r["achieved"]
++    return df
++
++
+ def cmd_windows(x):
+     """per-window table on one clock: features -> deployed TCN outputs, intensity vector, step/stage, outcome"""
+     import pandas as pd
+     sys.path.insert(0, str(HERE.parent / "cti"))
+-    from build_windows import window_rows
+     from live_cti_hier import LiveCTIHier
+     cti = LiveCTIHier(x.model_dir)
+     out = Path(x.out)
+-    rows = {}
+-    # rows_stack*: the shared priority queue (§25 deviation 1) writes one file per stack
+-    for f in list(out.glob("rows_part*.jsonl")) + list(out.glob("rows_stack*.jsonl")):
+-        for line in f.read_text().splitlines():
+-            r = json.loads(line)
+-            if r["cell_id"] not in rows or row_valid(r):      # the valid row of a re-measured cell
+-                rows[r["cell_id"]] = r
+     frames = []
+-    for cid, r in sorted(rows.items()):
+-        d = Path(r["run_dir"])
+-        if not (d / "meta.json").exists():
++    for cid, r in sorted(load_rows(out).items()):
++        df = cell_frame(cid, r, cti)
++        if df is None:
+             continue
+-        meta = json.loads((d / "meta.json").read_text())
+-        w = window_rows(d)
+-        df = pd.DataFrame(w).fillna(0)
+-        df = pd.concat([df.reset_index(drop=True), cti.infer_batch(w).reset_index(drop=True)], axis=1)
+-        for m, u in meta["intensity"].items():
+-            df[f"u_{m}"] = u
+-        df["spec"], df["cell_id"], df["cell_achieved"] = meta["spec"], cid, r["achieved"]
+         frames.append(df)
+         print("ok", cid, len(df), flush=True)
+     pd.concat(frames).to_csv(out / "windows_cti.csv", index=False)

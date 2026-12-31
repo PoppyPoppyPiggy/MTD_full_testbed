@@ -1,0 +1,51 @@
+{
+ "note": "post hoc descriptive, EVAL_CRITERIA 22",
+ "S20_main": {
+  "seed": 4,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.040943458082532525,
+  "rho_mean_attack": 0.039871051528299395,
+  "rho_sd": 0.009657247133062952,
+  "corr_rho_belief": -0.38405616010710264
+ },
+ "S20_event": {
+  "seed": 2,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.04944089328639732,
+  "rho_mean_attack": 0.049842729087349276,
+  "rho_sd": 0.0010700249604017914,
+  "corr_rho_belief": 0.5719972496265413
+ },
+ "C1_budget0.03": {
+  "seed": 7,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.009072554147384058,
+  "rho_mean_attack": 0.0010361848482572974,
+  "rho_sd": 0.0062415225362614755,
+  "corr_rho_belief": 0.16638562899086115
+ },
+ "C2_budget0.01": {
+  "seed": 2,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.01901617609295467,
+  "rho_mean_attack": 0.008253619841868596,
+  "rho_sd": 0.013039075138183058,
+  "corr_rho_belief": -0.40703165704239547
+ },
+ "C3_ipcpu_x2.6": {
+  "seed": 1,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.03601217186581331,
+  "rho_mean_attack": 0.031251164074257536,
+  "rho_sd": 0.010225082495452426,
+  "corr_rho_belief": -0.3704232031106512
+ },
+ "C4_ipcpu_x30": {
+  "seed": 7,
+  "n_windows": 5535,
+  "rho_mean_pre_attack": 0.031106689645159512,
+  "rho_mean_attack": 0.03911380233973459,
+  "rho_sd": 0.008401084772412323,
+  "corr_rho_belief": 0.037264664399946267
+ }
+}

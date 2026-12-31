@@ -1,0 +1,65 @@
+{
+ "measured": {
+  "scale_cc_cpu": 0.10596387529315573,
+  "ip_shuffle": {
+   "slope_cc_cpu": 1.3048149656383004,
+   "slope_sum": 1.3048149656383004,
+   "use_cc_cpu_at_rho_max": 0.06524074828191502,
+   "myopic_ratio_median_mu100": 3.5425712623849126
+  },
+  "mav_port_hop": {
+   "slope_cc_cpu": 1.4991319584186318,
+   "slope_sum": 8.356274815561488,
+   "use_cc_cpu_at_rho_max": 0.0749565979209316,
+   "myopic_ratio_median_mu100": 0.5516668733076182
+  },
+  "web_port_hop": {
+   "slope_cc_cpu": 1.700657841856464,
+   "slope_sum": 5.129229270427893,
+   "use_cc_cpu_at_rho_max": 0.0850328920928232,
+   "myopic_ratio_median_mu100": 0.0012789445848757602
+  }
+ },
+ "x2.6": {
+  "scale_cc_cpu": 0.11667481177506381,
+  "ip_shuffle": {
+   "slope_cc_cpu": 3.081080186114643,
+   "slope_sum": 3.081080186114643,
+   "use_cc_cpu_at_rho_max": 0.15405400930573215,
+   "myopic_ratio_median_mu100": 1.5002530673598014
+  },
+  "mav_port_hop": {
+   "slope_cc_cpu": 1.3615092192829839,
+   "slope_sum": 8.21865207642584,
+   "use_cc_cpu_at_rho_max": 0.0680754609641492,
+   "myopic_ratio_median_mu100": 0.5609046297534429
+  },
+  "web_port_hop": {
+   "slope_cc_cpu": 1.5445347005849683,
+   "slope_sum": 4.973106129156397,
+   "use_cc_cpu_at_rho_max": 0.07722673502924843,
+   "myopic_ratio_median_mu100": 0.001319095114729191
+  }
+ },
+ "x30": {
+  "scale_cc_cpu": 0.30009959902773936,
+  "ip_shuffle": {
+   "slope_cc_cpu": 13.82173625831069,
+   "slope_sum": 13.82173625831069,
+   "use_cc_cpu_at_rho_max": 0.6910868129155345,
+   "myopic_ratio_median_mu100": 0.33442976436630084
+  },
+  "mav_port_hop": {
+   "slope_cc_cpu": 0.5293370347861502,
+   "slope_sum": 7.386479891929007,
+   "use_cc_cpu_at_rho_max": 0.026466851739307514,
+   "myopic_ratio_median_mu100": 0.6240970079722389
+  },
+  "web_port_hop": {
+   "slope_cc_cpu": 0.6004949558568,
+   "slope_sum": 4.029066384428229,
+   "use_cc_cpu_at_rho_max": 0.030024747792840003,
+   "myopic_ratio_median_mu100": 0.0016281687552613855
+  }
+ }
+}
