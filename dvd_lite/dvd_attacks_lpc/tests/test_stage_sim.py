@@ -7,7 +7,7 @@ from tifs.taxonomy import TECHNIQUES
 
 
 def fit(works=1.0):
-    dur = {"full": [40.0], "ports": [8.0], "address": [6.0], "probe": [3.0]}
+    dur = {"full": [40.0], "ports": [8.0], "address": [6.0], "probe": [3.0], "probe_all": [6.0], "wait": [1.0], "lag": [0.0]}
     for t in TECHNIQUES:
         dur.update({(t, "real"): [15.0], (t, "decoy"): [15.0], (t, "gone"): [3.0], (t, "failed"): [15.0]})
     phases = ["benign", "full", "ports", "address", "probe", "wait", "dwell", "done", *TECHNIQUES]

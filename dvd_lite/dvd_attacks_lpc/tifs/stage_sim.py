@@ -24,7 +24,6 @@ MOVERS = ("ip_shuffle", "mav_port_hop", "web_port_hop")
 PATHS = [SCENARIOS[s]["steps"] for s in ("SC1_mission_hijack", "SC2_mode_hijack", "SC3_crash", "SC4_telemetry_deception",
                                          "SC6_web_pivot", "SC7_exfiltration")]        # the goals of campaign B
 WORKS, UNTRIED, NO_EFFECT = 2, 1, 0
-RECONNECT_S = 1.0
 PUB = {"mav": 0, "web": 0}                            # published ports; other ports are numbers never used twice
 
 
@@ -134,15 +133,21 @@ def seeker(w: World, fit: Fit, rng, path, rec):
         know["mav"] = {(ip, p): old.get((ip, p), UNTRIED) for p in mav}
         know["web"] = {(ip, web): WORKS} if web is not None else {}
 
-    def scan(mode):
+    def scan(mode, on_ports=None):
         """ports: every port of the known host; address: the known ports on the segment; full: both.  What is found is
         what was open in the middle of the scan and still answered at its end"""
         t = fit.draw(rng, mode)
+        t2 = fit.draw(rng, "probe_all") if mode == "full" else 0.0        # the check of every port that was found
         seen_ports = [p for _, p in list(know["mav"]) + list(know["web"])] + [0]
         yield (mode, t / 2)
         ip, mav, web = w.ip, w.open_mav(), w.port["web"]
         host = known_ip[0]
         yield (mode, t / 2)
+        if on_ports:
+            on_ports()
+        if t2:
+            yield (mode, t2)
+            br.looked(t2)
         if mode == "ports" and host != ip:
             ip = None                                 # the host it scans is no longer the companion computer
         if mode == "address":
@@ -179,15 +184,13 @@ def seeker(w: World, fit: Fit, rng, path, rec):
         s = "web" if tech == "cc_bruteforce" else "mav"
         while True:
             if tech == "recon_scan":
-                yield from scan("full")
-                br.looked(fit.draw(rng, "probe"))
-                reached(i)
+                yield from scan("full", on_ports=lambda: reached(i))
                 if current("mav") is None:
                     yield from look_again("mav")
                 if current("mav") is not None:
                     last_good["mav"] = last_good["web"] = w.now
                     break
-                yield ("wait", RECONNECT_S)
+                yield ("wait", fit.draw(rng, "wait"))
                 continue
             ep = current(s)
             if ep is None:
@@ -196,7 +199,7 @@ def seeker(w: World, fit: Fit, rng, path, rec):
                     yield from scan("full")
                 if current(s) is None:
                     know["mav"] = {e: UNTRIED if b == NO_EFFECT else b for e, b in know["mav"].items()}
-                    yield ("wait", RECONNECT_S)
+                    yield ("wait", fit.draw(rng, "wait"))
                 else:
                     last_good[s] = w.now
                 continue
@@ -231,19 +234,19 @@ def seeker(w: World, fit: Fit, rng, path, rec):
             else:
                 last_good[s] = w.now
                 forget(s, ep, NO_EFFECT if s == "mav" else WORKS)
-            yield ("wait", RECONNECT_S)
+            yield ("wait", fit.draw(rng, "wait"))
         if i < len(path) - 1:
-            yield ("dwell", float(rng.uniform(5, 20)))
+            yield (f"dwell|{'full' if tech == 'recon_scan' else tech}", float(rng.uniform(5, 20)) + fit.draw(rng, "lag"))
 
 
 class StageSim:
     """n flights of `flight_s` seconds, each with one attack of `attack_s` seconds that starts at a random time.
     step(p_move, u): p_move[n, 3] probability that each mover moves in this second, u[n] decoy intensity."""
 
-    def __init__(self, fit: Fit, n: int, seed: int, attack_s=300, flight_s=None, lead_s=20, min_gap_s=5.0, latency_s=1):
+    def __init__(self, fit: Fit, n: int, seed: int, attack_s=300, flight_s=None, lead_s=20, min_gap_s=5.0):
         self.fit, self.n, self.attack_s = fit, n, attack_s
         self.flight_s = flight_s or attack_s + lead_s
-        self.lead_s, self.min_gap_s, self.latency_s = lead_s, min_gap_s, latency_s
+        self.lead_s, self.min_gap_s = lead_s, min_gap_s
         self.ss = np.random.SeedSequence(seed)
         self.columns = fit.columns
 
@@ -275,7 +278,7 @@ class StageSim:
 
     # ---- the classifier's output: a measured stretch of the same phase, played from its beginning
     def _segment(self, i, phase, t):
-        segs = self.fit.seg[phase]
+        segs = self.fit.seg.get(phase) or self.fit.seg[phase.split("|")[0]]
         a, k = segs[int(self.r_cti.integers(len(segs)))]
         self.seg0[i], self.segn[i], self.segt[i] = a, k, t
 

@@ -1,0 +1,86 @@
+{
+ "arms": {
+  "none": {
+   "real": 0.728,
+   "real_ci95": [
+    0.714,
+    0.743
+   ],
+   "sim": 0.711,
+   "sim_30run_range95": [
+    0.704,
+    0.717
+   ],
+   "corr_over_runs": 0.89,
+   "inside": false
+  },
+  "constant": {
+   "real": 0.511,
+   "real_ci95": [
+    0.45,
+    0.566
+   ],
+   "sim": 0.529,
+   "sim_30run_range95": [
+    0.496,
+    0.562
+   ],
+   "corr_over_runs": 0.85,
+   "inside": true
+  },
+  "ppo": {
+   "real": 0.468,
+   "real_ci95": [
+    0.411,
+    0.522
+   ],
+   "sim": 0.518,
+   "sim_30run_range95": [
+    0.483,
+    0.552
+   ],
+   "corr_over_runs": 0.81,
+   "inside": false
+  },
+  "ppo_nocti": {
+   "real": 0.43,
+   "real_ci95": [
+    0.374,
+    0.486
+   ],
+   "sim": 0.509,
+   "sim_30run_range95": [
+    0.471,
+    0.547
+   ],
+   "corr_over_runs": 0.79,
+   "inside": false
+  }
+ },
+ "by_goal_mtd_arms": {
+  "SC1_mission_hijack": [
+   0.591,
+   0.604
+  ],
+  "SC2_mode_hijack": [
+   0.468,
+   0.544
+  ],
+  "SC3_crash": [
+   0.451,
+   0.489
+  ],
+  "SC4_telemetry_deception": [
+   0.472,
+   0.53
+  ],
+  "SC6_web_pivot": [
+   0.624,
+   0.679
+  ],
+  "SC7_exfiltration": [
+   0.213,
+   0.266
+  ]
+ }
+}
