@@ -1,0 +1,29 @@
+{
+ "policy": "constant arm of Campaign B",
+ "source": "runs/s40/const/multistart_fix_mix0.5.json (key: winner)",
+ "sha256": "e481d533e261afca55d519045a29fdc6fe5c33c39df75897c46432a7c4caec99",
+ "start": "registered",
+ "rho_unit": "moves per second (Poisson rate)",
+ "rho": {
+  "ip_shuffle": 0.0,
+  "mav_port_hop": 0.008333333333333333,
+  "web_port_hop": 0.0
+ },
+ "u": {
+  "mav_decoy": 0.5,
+  "rate_limit": 0.5,
+  "src_quarantine": 0.0,
+  "fc_stream_div": 0.0,
+  "wifi_psk_rot": 0.0,
+  "wifi_chan_hop": 0.0
+ },
+ "level": {
+  "mav_decoy": 0.5,
+  "rate_limit": 0.5,
+  "src_quarantine": 1.0,
+  "fc_stream_div": 0.0,
+  "wifi_psk_rot": 0.0,
+  "wifi_chan_hop": 0.0
+ },
+ "note": "rho and u are identical in every logged window of all 30 constant runs; level is what the run log records as the intensity in force"
+}
