@@ -173,7 +173,7 @@ function build(){const b=+$('#block').value,rs=D.order.map(a=>D.runs.find(r=>r.b
   const cur=el('line',{y1:y0,y2:yb+26,stroke:'var(--ink)','stroke-width':1},s);
   return q=>{marks.forEach(f=>f(q));cur.setAttribute('x1',x(q));cur.setAttribute('x2',x(q));
    const deep=Math.max(-1,...r.acts.filter(a=>a.r==='ok'&&a.b<=Math.min(q,T)).map(a=>a.i)),pt=r.ports.filter(p=>p[0]<=q).pop(),c=r.cti.filter(p=>p[0]<=q).pop();
-   now.textContent=`${n}단계 중 ${deep+1}단계 도달${deep+1===n?' (최종 목표 달성)':''}. 방어 이동 ${r.moves.filter(m=>m[0]<=q).length}회.`+(pt?` 현재 MAVLink 포트 ${pt[1]}, 웹 포트 ${pt[2]}.`:'')+(c?` CTI 판단: ${c[1]}.`:'')}});draw()}
+   now.textContent=`${n}단계 중 ${deep+1}단계 도달${deep+1===n?' (최종 목표 달성)':''}. 방어 이동 ${r.moves.filter(m=>m[0]<=q).length}회.`+(pt?` 현재 MAVLink 포트 ${pt[1]}, 웹 포트 ${pt[2]}.`:'')+(c?` CTI 판단${r.arm==='ppo'?'':'(방어에는 쓰지 않음)'}: ${c[1]}.`:'')}});draw()}
 function draw(){lanes.forEach(f=>f(t));$('#pos').value=t;$('#clock').textContent=Math.floor(t)+' / '+T+'초'}
 function tick(n){if(!on)return;t=Math.min(T,t+(n-last)/1000*$('#speed').value);last=n;draw();if(t>=T)stop();else requestAnimationFrame(tick)}
 function stop(){on=false;$('#play').textContent=t>=T?'다시 재생':'재생'}
