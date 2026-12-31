@@ -116,7 +116,9 @@ def tree(name, cfg, seed, device):
                                  early_stopping_rounds=STOP, eval_metric="mlogloss", **cfg)
     import lightgbm as lgb
     return lgb.LGBMClassifier(n_estimators=ROUNDS, learning_rate=0.1, subsample=0.8, subsample_freq=1,
-                              colsample_bytree=0.3, max_bin=63, n_jobs=THREADS, random_state=seed, verbose=-1, **cfg)
+                              colsample_bytree=0.3, max_bin=63,
+                              min_child_weight=1.0, reg_lambda=1.0,  # XGBoost's defaults; without them the loss diverges
+                              n_jobs=THREADS, random_state=seed, verbose=-1, **cfg)
 
 
 def fit_tree(name, cfg, seed, X, y, w, Xe, ye, n_cls, device):

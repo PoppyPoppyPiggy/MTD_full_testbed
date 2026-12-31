@@ -31,6 +31,8 @@ Models: TCN, GRU, Transformer, RF, XGBoost, LightGBM, MiniRocket, each with both
 
 Differences that remain and are stated in the paper: tree models see the past as running means and maxima, MiniRocket as the last 64 or 128 windows, neural models as the whole sequence; MiniRocket is fitted on 15 windows per run; three settings are a small search.
 
+LightGBM was retrained after the first result with XGBoost's leaf and L2 limits (min_child_weight 1, reg_lambda 1), because its loss diverged after the first tree. The first value (.173) is reported beside the new one; see EVAL_CRITERIA §44.
+
 ## Measures and rules
 
 - Primary: accuracy over the attack windows of a run, each measured run counted once, mean over the seeds.
