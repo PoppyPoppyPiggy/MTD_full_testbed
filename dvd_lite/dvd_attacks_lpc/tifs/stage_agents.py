@@ -10,7 +10,9 @@ really happened (point process, p = 1 - exp(-rate x 5 s)); a recurrent state rem
 output; an auxiliary output learns the attacker's phase; the critic sees the true phase in training only (asymmetric
 actor-critic, Pinto et al. 2018).  All learners get the price of a move as input, so one network covers the trade-off.
 """
+import json
 import math
+import os
 
 import numpy as np
 import torch
@@ -21,6 +23,7 @@ from .stage_sim import MOVERS, PATHS, StageSim
 
 DT, IP_MAX = 5, 2                                     # s per decision; IP moves per flight (outage budget, §45)
 PRICES = (.001, .003, .01, .03)
+WORLD = json.loads(os.environ.get("TIFS_STAGE_WORLD", "{}"))   # StageSim options for every environment: attacker, cut, operator_s
 SCALE = 10.0                                          # reward units; the score itself lies in [0, 1]
 PHASES = ("benign", "scan", "dwell_scan", "dwell", "read", "act", "retry")
 
@@ -40,9 +43,9 @@ def phase_id(p):
 
 
 class TimingEnv:
-    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX):
+    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, **world):
         self.ip_max = ip_max
-        self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT)
+        self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s = n, cti, flight_s
         self.steps = self.sim.flight_s // DT
         self.dim = self.reset(np.full(n, .01)).shape[1]

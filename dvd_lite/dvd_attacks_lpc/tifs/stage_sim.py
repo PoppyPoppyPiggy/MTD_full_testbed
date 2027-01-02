@@ -9,6 +9,7 @@ assumed: durations, tool failures and the classifier's output are resampled from
   seeker     the attacker
   StageSim   n flights side by side, one step = one second; the defender sees the classifier's output and its own actions
 """
+import itertools
 import math
 from typing import Dict, List
 
@@ -24,14 +25,20 @@ MOVERS = ("ip_shuffle", "mav_port_hop", "web_port_hop")
 PATHS = [SCENARIOS[s]["steps"] for s in ("SC1_mission_hijack", "SC2_mode_hijack", "SC3_crash", "SC4_telemetry_deception",
                                          "SC6_web_pivot", "SC7_exfiltration")]        # the goals of campaign B
 WORKS, UNTRIED, NO_EFFECT = 2, 1, 0
+# attackers: "follow" = the level 4 seeker as it ran in campaign B (a new connection for every step);
+# "hold" = keeps its first MAVLink connection open and uses it for every later step; "persist" = holds, and when the
+# operator has taken the vehicle back, takes it again for as long as it still gets in (docs/STAGE_SIM.md)
+ATTACKERS = ("follow", "hold", "persist")
+EFFECT_S = 1.0                                        # from the command to the change of the vehicle, on an open connection
 PUB = {"mav": 0, "web": 0}                            # published ports; other ports are numbers never used twice
 
 
 class World:
     """Ports and addresses are running numbers: equal numbers = the same place."""
 
-    def __init__(self, rng):
+    def __init__(self, rng, cut=False):
         self.rng, self.now, self.new = rng, 0.0, 1
+        self.cut, self.moved_at = cut, {"ip": [], "mav": []}      # cut: a move also ends the connections opened before it
         self.ip, self.old_ip, self.ip_until = 0, None, -1.0
         self.port = {"mav": 0, "web": 0}
         self.old = {"mav": (None, -1.0), "web": (None, -1.0)}
@@ -51,6 +58,8 @@ class World:
 
     def move(self, mech, u=None):
         self.moves[mech] += 1
+        if mech != "web_port_hop":
+            self.moved_at["ip" if mech == "ip_shuffle" else "mav"].append(self.now)
         if mech == "ip_shuffle":
             self.old_ip, self.ip_until, self.ip = self.ip, self.now + HOP_OVERLAP_S, self.fresh()
             return
@@ -78,6 +87,14 @@ class World:
             return "decoy"
         return "gone"
 
+    def connected(self, since):
+        """is a MAVLink connection opened at `since` still up?  As built (multi_mtd.py), a port move refuses new
+        connections only, and an address keeps its connections until the move after next"""
+        ip = [t for t in self.moved_at["ip"] if t > since]
+        if not self.cut:
+            return len(ip) < 2
+        return all(self.now < t + HOP_OVERLAP_S for t in ip + [t for t in self.moved_at["mav"] if t > since])
+
     def open_mav(self):
         out = [self.port["mav"]] + self.decoys
         if self.moves["mav_port_hop"] and self.n:
@@ -97,8 +114,11 @@ class Fit:
         return float(v[int(rng.integers(len(v)))])
 
 
-def seeker(w: World, fit: Fit, rng, path, rec):
-    """rec: receives rec["depth"] = [(time, steps really done)], rec["changed"] = time the vehicle was changed"""
+def seeker(w: World, fit: Fit, rng, path, rec, attacker="follow", operator_s=math.inf):
+    """rec: receives rec["depth"] = [(time, steps really done)], rec["changed"] = time the vehicle was first changed,
+    rec["lost"] = [(from, to)] when the vehicle was off its mission (operator_s after a change the operator has it back;
+    a vehicle whose motors were stopped is lost for good)"""
+    hold, conn = attacker != "follow", [None]         # conn: when the connection that is kept was opened
     know = {"mav": {}, "web": {}}                     # endpoint -> belief
     published = {"mav", "web"}
     pick, br, last_good = [None], BestResponse(), {}
@@ -180,7 +200,22 @@ def seeker(w: World, fit: Fit, rng, path, rec):
             depth = i + 1
             rec["depth"].append((w.now, depth))
 
-    for i, tech in enumerate(path):
+    def change(tech):
+        if tech in CHANGES_VEHICLE and tech != "battery_spoof":
+            rec["lost"].append((w.now, math.inf if tech == "flight_termination" else w.now + operator_s))
+            if rec["changed"] is None:
+                rec["changed"] = w.now
+
+    def up():
+        return hold and conn[0] is not None and w.connected(conn[0])
+
+    last = path[-1]
+    again = attacker == "persist" and last in CHANGES_VEHICLE and last not in ("battery_spoof", "flight_termination") \
+        and math.isfinite(operator_s)
+    for i, tech in enumerate(itertools.chain(path, itertools.repeat(last) if again else ())):
+        if i >= len(path):                            # it has the vehicle: wait for the operator to take it back
+            while w.now < rec["lost"][-1][1] + 1.0 and up():
+                yield (f"dwell|{last}", 1.0)
         s = "web" if tech == "cc_bruteforce" else "mav"
         while True:
             if tech == "recon_scan":
@@ -193,7 +228,9 @@ def seeker(w: World, fit: Fit, rng, path, rec):
                 yield ("wait", fit.draw(rng, "wait"))
                 continue
             ep = current(s)
-            if ep is None:
+            if s == "mav" and up():
+                ep = ep or (w.ip, w.port["mav"])
+            elif ep is None:
                 yield from look_again(s)
                 if current(s) is None:
                     yield from scan("full")
@@ -204,7 +241,7 @@ def seeker(w: World, fit: Fit, rng, path, rec):
                     last_good[s] = w.now
                 continue
             since = w.now - last_good.get(s, w.now)
-            if br.look_first(since):
+            if not (s == "mav" and up()) and br.look_first(since):
                 t = fit.draw(rng, "probe")
                 alive = w.finds(s, ep) != "gone"
                 yield ("probe", t)
@@ -215,11 +252,26 @@ def seeker(w: World, fit: Fit, rng, path, rec):
                     continue
                 last_good[s] = w.now
                 since = 0.0
-            kind = w.finds(s, ep)
+            if i >= len(path) and w.now < rec["lost"][-1][1]:
+                if not up() and w.finds(s, ep) == "gone":
+                    forget(s, ep, None)               # its telemetry stopped and the old place refuses it: search now
+                    continue
+                know[s][ep] = WORKS                   # got in again before the operator had the vehicle back
+                conn[0] = w.now if w.finds(s, ep) == "real" and not up() else conn[0]
+                yield (f"dwell|{last}", 1.0)
+                continue
+            kind, t0 = "real" if s == "mav" and up() else w.finds(s, ep), w.now
+            opened = conn[0] if s == "mav" and up() else t0
             works = kind == "real" and rng.random() < fit.works[tech]
             t = fit.draw(rng, (tech, kind if kind != "real" or works else "failed"))
+            if hold and tech in CHANGES_VEHICLE and works:
+                t = EFFECT_S
             br.saw_endpoint(since, kind != "gone")
             yield (tech, t)
+            if w.cut and s == "mav" and kind == "real" and not w.connected(opened):
+                works, kind = False, "gone"           # the connection was ended under the tool
+            elif s == "mav" and kind == "real":
+                conn[0] = opened
             if kind == "gone":
                 br.failed_attempt(t)
                 forget(s, ep, None)
@@ -227,9 +279,8 @@ def seeker(w: World, fit: Fit, rng, path, rec):
                 know[s][ep] = WORKS
                 last_good[s] = w.now
                 if works:
-                    reached(i)
-                    if tech in CHANGES_VEHICLE and rec["changed"] is None and tech != "battery_spoof":
-                        rec["changed"] = w.now
+                    reached(min(i, len(path) - 1))
+                    change(tech)
                 break
             else:
                 last_good[s] = w.now
@@ -243,7 +294,11 @@ class StageSim:
     """n flights of `flight_s` seconds, each with one attack of `attack_s` seconds that starts at a random time.
     step(p_move, u): p_move[n, 3] probability that each mover moves in this second, u[n] decoy intensity."""
 
-    def __init__(self, fit: Fit, n: int, seed: int, attack_s=300, flight_s=None, lead_s=20, min_gap_s=5.0):
+    def __init__(self, fit: Fit, n: int, seed: int, attack_s=300, flight_s=None, lead_s=20, min_gap_s=5.0,
+                 attacker="follow", cut=False, operator_s=math.inf):
+        if attacker not in ATTACKERS:
+            raise ValueError(attacker)
+        self.attacker, self.cut, self.operator_s = attacker, cut, operator_s
         self.fit, self.n, self.attack_s = fit, n, attack_s
         self.flight_s = flight_s or attack_s + lead_s
         self.lead_s, self.min_gap_s = lead_s, min_gap_s
@@ -259,9 +314,9 @@ class StageSim:
         self.path_id = np.arange(n) % len(PATHS) if path_ids is None else np.asarray(path_ids)
         late = self.flight_s - self.attack_s
         self.start = np.full(n, float(self.lead_s)) if late <= self.lead_s else r0.uniform(self.lead_s, late, n).round()
-        self.rec = [{"depth": [], "changed": None} for _ in range(n)]
-        self.w = [World(np.random.default_rng(k)) for k in kids[1].spawn(n)]
-        self.att = [seeker(self.w[i], self.fit, r_att[i], PATHS[self.path_id[i]], self.rec[i]) for i in range(n)]
+        self.rec = [{"depth": [], "changed": None, "lost": []} for _ in range(n)]
+        self.w = [World(np.random.default_rng(k), self.cut) for k in kids[1].spawn(n)]
+        self.att = [seeker(self.w[i], self.fit, r_att[i], PATHS[self.path_id[i]], self.rec[i], self.attacker, self.operator_s) for i in range(n)]
         self.phase = ["benign"] * n
         self.next_t = self.start.copy()
         self.t = 0
@@ -325,7 +380,9 @@ class StageSim:
             d = [k for t, k in r["depth"] if t <= end[i]]
             if d:
                 self.depth[i] = d[-1] / len(PATHS[self.path_id[i]])
-            self.changed[i] = r["changed"] is not None and r["changed"] <= end[i]
+        for i, r in enumerate(self.rec):
+            if r["lost"]:                             # off its mission now (an operator may have it back)
+                self.changed[i] = any(a <= min(t1, end[i]) < b for a, b in r["lost"])
         self.t = t1
         self.decoy_n = np.array([w.n for w in self.w])
         self.decoy_s += self.decoy_n
@@ -352,6 +409,13 @@ class StageSim:
         return out
 
     def mission_kept(self):
-        """share of the attack time before the vehicle was changed (Q_int of tifs/metrics/resilience.py)"""
-        return np.array([1.0 if r["changed"] is None else min(1.0, (r["changed"] - s) / self.attack_s)
-                         for r, s in zip(self.rec, self.start)])
+        """share of the attack time in which the vehicle flew its own mission (without an operator who takes it back:
+        the time before it was first changed, Q_int of tifs/metrics/resilience.py)"""
+        out = np.ones(self.n)
+        for i, (r, s) in enumerate(zip(self.rec, self.start)):
+            last = s
+            for a, b in r["lost"]:
+                a, b = max(a, last), min(b, s + self.attack_s)
+                out[i] -= max(0.0, b - a) / self.attack_s
+                last = max(last, b)
+        return out
