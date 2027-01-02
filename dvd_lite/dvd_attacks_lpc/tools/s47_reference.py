@@ -45,7 +45,7 @@ def one(job):
 
 if __name__ == "__main__":
     out, old, n = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 480
-    arms = ["none", "constant", "cti_stage", "ppo_nocti", "ppo_cti", "ppo_link_nocti", "ppo_link", "ppo_nocti §45", "ppo_cti §45"]
+    arms = ["none", "constant", "cti_stage", "ppo_nocti", "ppo_cti", "ppo_nocti §45", "ppo_cti §45"]
     arms = [a for a in arms if not a.endswith("§45") or (old / f"{a.split()[0]}_0.pt").exists()]
     with ProcessPoolExecutor(4) as ex:
         rows = list(ex.map(one, [(out, old, w, a, s, n) for w in WORLDS for a in arms for s in range(5)]))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compact copy of finished stage runs for fitting the stage simulator (read only; nothing is started or changed).
 
-    python3 tools/extract_sim_data.py RUNS_DIR -o DIR
+    python3 tools/extract_sim_data.py RUNS_DIR -o DIR [--cti CLEAN]     CLEAN: output of tools/recompute_cti.py
 
 Writes DIR/runs.json.gz  one entry per valid run: attempts, rescans, moves, decoy intensity, member probes, CPU / bytes
        DIR/cti.npz       per run the classifier's output of every one-second window (columns in runs.json.gz)
@@ -32,7 +32,7 @@ def endpoint_kind(a, timeline):
     return "real" if int(ep.rpartition(":")[2]) in (real["mavlink"], real["web"]) else "stale"
 
 
-def one(m):
+def one(m, clean=None):
     att = m["attacker"]
     t0, pauses = att["t_start"], att.get("pauses", ())
     base = attack_clock(t0, pauses)
@@ -58,6 +58,12 @@ def one(m):
            "t_log": [clock(e["t_decision"]) for e in log]}
     cols = [c for c in (log[0]["cti"] if log else {}) if c.startswith(CTI_PREFIX)] + ["ps_none"] * bool(log)
     x = np.array([[e["cti"].get(c, np.nan) for c in cols] for e in log], dtype=np.float32) if log else np.zeros((0, 0), np.float32)
+    if log and clean is not None:                     # the classifier's output without our own probe's packets
+        z = np.load(clean)
+        at = {c: i for i, c in enumerate(z["cols"])}
+        if len(z["clean"]) != len(log):
+            raise SystemExit(f"{clean}: {len(z['clean'])} rows for {len(log)} seconds")
+        x = z["clean"][:, [at[c] for c in cols]]
     return row, cols, x
 
 
@@ -65,6 +71,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("runs", type=Path)
     ap.add_argument("-o", type=Path, required=True)
+    ap.add_argument("--cti", type=Path)
     a = ap.parse_args()
     a.o.mkdir(parents=True, exist_ok=True)
     rows, arrays, columns = [], {}, None
@@ -72,7 +79,7 @@ def main():
         m = json.loads(f.read_text())
         if not m.get("valid_run") or "window_s" not in m or not (m.get("attacker") or {}).get("t_start"):
             continue
-        row, cols, x = one(m)
+        row, cols, x = one(m, a.cti and a.cti / f"{f.parent.name}.npz")
         if cols:
             columns = columns or cols
             if cols != columns:

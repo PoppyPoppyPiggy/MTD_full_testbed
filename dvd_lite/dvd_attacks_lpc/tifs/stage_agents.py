@@ -8,9 +8,12 @@
 This work ("ppo_cti"): the policy sets a move intensity per mechanism and learns from the likelihood of the moves that
 really happened (point process, p = 1 - exp(-rate x 5 s)); a recurrent state remembers the course of the classifier's
 output; an auxiliary output learns the attacker's phase; the critic sees the true phase in training only (asymmetric
-actor-critic, Pinto et al. 2018).  link=True (§47c) ties the intensities to the attack stage: the measured gain of every
-mechanism in every stage (docs/stage_gain.json), weighted by the stage the network infers, raises that mechanism's rate;
-and the session cut, which does little alone, has its own probability when the MAVLink port moves in the same decision.  All learners get the price of a move as input, so one network covers the trade-off.
+actor-critic, Pinto et al. 2018).
+Net score (§48, TimingEnv(cost_s=...)): everything in seconds of the mission.  reward = -(seconds off the own mission) -
+(seconds of link outage the move costs, measured), no weights and no prices.  Net(ref=rates): intensity = ref x exp(z), and
+training subtracts tau x KL(intensity | ref) (relative entropy of two Poisson processes per decision).  The best intensity of
+that problem is ref x exp((gain - cost) / tau) with gain = the seconds a move saves from here on: the first-order condition of
+min over rate of  rate (cost - gain) + tau (rate log(rate/ref) - rate + ref).
 """
 import json
 import math
@@ -25,7 +28,7 @@ from torch.distributions import Categorical, Normal
 from .stage_sim import MOVERS, PATHS, StageSim
 
 KEY_MAX = 2                                           # Wi-Fi key changes per flight, provisional until the link gap is measured (§47)
-DT, IP_MAX = 5, 2                                     # s per decision; IP moves per flight (outage budget, §45)
+DT, IP_MAX = int(os.environ.get("TIFS_STAGE_DT", 5)), 2   # s per decision (§48: 1, the classifier's own rate); IP moves per flight (outage budget, §45)
 PRICES = (.001, .003, .01, .03)
 WORLD = json.loads(os.environ.get("TIFS_STAGE_WORLD", "{}"))   # StageSim options for every environment: attacker, cut, operator_s
 SCALE = 10.0                                          # reward units; the score itself lies in [0, 1]
@@ -49,7 +52,8 @@ def phase_id(p):
 class TimingEnv:
     m = len(MOVERS)                                   # number of moving mechanisms; 7 with wide=True
 
-    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, off=(), **world):
+    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, off=(), cost_s=None, **world):
+        self.cost_s = None if cost_s is None else np.asarray(cost_s, float)
         self.ip_max, self.key_max = ip_max, key_max
         self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
@@ -102,14 +106,15 @@ class TimingEnv:
                 self.last[go] = s.t
             for a, tau in zip(self.avg, (5.0, 20.0, 60.0)):
                 a += (self.x[:, :11] - a) / tau
-            loss += .5 * (s.depth + s.changed) * s.under_attack / s.attack_s
-        r = -(loss + self.price * moved.sum(1))
+            loss += (.5 * (s.depth + s.changed) if self.cost_s is None else s.changed) * s.under_attack / s.attack_s
+        r = -(loss + (self.price * moved.sum(1) if self.cost_s is None else moved @ self.cost_s / s.attack_s))
         return self.obs(), r.astype(np.float32) * SCALE, moved
 
     def result(self):
         P, R, m = self.sim.progress(), self.sim.mission_kept(), self.sim.n_moves
         J = .5 * (1 - P) + .5 * R
-        return {"P": P, "R": R, "J": J, "moves": m.sum(1), "ip": m[:, 0], "U": J - self.price * m.sum(1),
+        net = {} if self.cost_s is None else {"net_s": self.sim.attack_s * R - m @ self.cost_s, "outage_s": m @ self.cost_s}
+        return {**net, "P": P, "R": R, "J": J, "moves": m.sum(1), "ip": m[:, 0], "U": J - self.price * m.sum(1),
                 "decoys": self.sim.decoy_s / self.sim.t}
 
 
@@ -193,30 +198,26 @@ DISCRETE = [(m, d) for m in (None, 0, 1, 2) for d in (0, 4, 8)]
 class Net(nn.Module):
     """obs [T, N, D] -> action distribution; kind as in the module docstring"""
 
-    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None, m=3, link=False):
+    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None, m=3, ref=None):
         super().__init__()
         ours = kind == "ppo_cti"
-        self.m, self.link = m, link
+        self.m, self.ref = m, ref
         self.kind, self.memory = kind, ours if memory is None else memory
         self.asym, self.aux = ours if asym is None else asym, ours if aux is None else aux
-        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux, m=m, link=link)
+        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux, m=m, ref=ref)
         self.dim_ctx = dim
         if self.memory:
             self.inp, self.gru = nn.Linear(dim, h), nn.GRU(h, h)
             self.dim_ctx = dim + h
-        out = {"ppo_cti": m + 9 + link, "ppo_rate": 4}.get(kind, len(DISCRETE))
+        out = {"ppo_cti": m + 9, "ppo_rate": 4}.get(kind, len(DISCRETE))
         self.pi = mlp(self.dim_ctx, h, out, .01)
         with torch.no_grad():                         # everyone starts near one move per 300 s of each kind
             if ours:
-                self.pi[-1].bias[:m] = math.log(1 / 300)
+                self.pi[-1].bias[:m] = torch.log(torch.tensor(ref)) if ref else math.log(1 / 300)
             elif kind == "ppo_rate":
                 self.pi[-1].bias[:3] = math.log(1 / 14)
             else:
                 self.pi[-1].bias[:3] = math.log(60 / 3)
-        if link:
-            g = json.loads((Path(__file__).resolve().parents[1] / "docs/stage_gain.json").read_text())["gain_s"]
-            self.register_buffer("gain", torch.tensor(g).clamp(0, 60) / 60)
-            self.beta = nn.Parameter(torch.full((m,), math.log(10.)))      # full gain in a certain stage = ten times the rate
         self.v = mlp(self.dim_ctx + (hid_dim if self.asym else 0), h, 1)
         self.phase = mlp(self.dim_ctx, h, len(PHASES)) if self.aux else None
         self.logstd = nn.Parameter(torch.full((4,), math.log(.5)))
@@ -230,35 +231,31 @@ class Net(nn.Module):
     def value(self, c, hid):
         return self.v(torch.cat([c, hid], -1) if self.asym else c)[..., 0]
 
+    def rate(self, z):
+        return torch.exp(z[..., :self.m].clamp(-9, math.log(1.0)))
+
+    def kl(self, c):
+        """relative entropy to the reference rates over one decision, summed over the mechanisms"""
+        k, ref = self.rate(self.pi(c)), torch.tensor(self.ref)
+        return ((k * torch.log(k / ref) - k + ref) * DT).sum(-1)
+
     def dist(self, c, ip_ok):
         z = self.pi(c)
         if self.kind == "ppo_cti":
-            lograte = z[..., :self.m]
-            if self.link:                             # the stage output is trained on the stage, not by the policy gradient
-                lograte = lograte + self.beta * (self.phase(c).softmax(-1).detach() @ self.gain)
-            rate = torch.exp(lograte.clamp(-9, math.log(1.0)))
+            rate = self.rate(z)
             p = (1 - torch.exp(-rate * DT)).clamp(1e-6, 1 - 1e-6)
-            return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:self.m + 9])
+            return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:])
         if self.kind == "ppo_rate":
             return Normal(z, self.logstd.exp())
         ban = torch.tensor([m == 0 for m, _ in DISCRETE])
         return Categorical(logits=z.masked_fill(ban & (ip_ok[..., None] < .5), -1e9))
-
-    def paired(self, c, p, port_moves):
-        """link: the session cut (3) when the MAVLink port (1) moves in the same decision"""
-        if not self.link:
-            return p
-        both = torch.sigmoid(self.pi(c)[..., -1]).clamp(1e-6, 1 - 1e-6)
-        return torch.cat([p[..., :3], torch.where(port_moves > .5, both, p[..., 3])[..., None], p[..., 4:]], -1)
 
     def sample(self, c, ip_ok, greedy=False):
         """action tensor (float) [.., A] and what the environment needs"""
         d = self.dist(c, ip_ok)
         if self.kind == "ppo_cti":
             p, k = d
-            u = torch.rand_like(p)
-            p = self.paired(c, p, (u[..., 1] < p[..., 1]).float())
-            m = (u < p).float()                       # the move intensity is itself random at use, greedy or not
+            m = (torch.rand_like(p) < p).float()      # the move intensity is itself random at use, greedy or not
             n = k.probs.argmax(-1) if greedy else k.sample()
             return torch.cat([m, n[..., None].float()], -1), m, n
         if self.kind == "ppo_rate":
@@ -272,7 +269,6 @@ class Net(nn.Module):
         d = self.dist(c, ip_ok)
         if self.kind == "ppo_cti":
             p, k = d
-            p = self.paired(c, p, a[..., 1])
             q = p.clamp(1e-6, 1 - 1e-6)
             m = a[..., :self.m]
             live = (p > 0).float()
@@ -321,9 +317,10 @@ def gae(r, v, gamma, lam):
     return adv
 
 
-def train(kind, fit, seed, iters=150, n=256, cti=True, ip_max=IP_MAX, lr=3e-4, gamma=.995, lam=.95, epochs=4, ent=.003, log=None, **net_args):
+def train(kind, fit, seed, iters=150, n=256, cti=True, ip_max=IP_MAX, lr=3e-4, gamma=.995, lam=.95, epochs=4, ent=.003, log=None, tau_s=0.0, env_args=None, **net_args):
     torch.manual_seed(seed)
-    env = TimingEnv(fit, n, 1000 + seed, cti=cti, ip_max=ip_max)
+    env = TimingEnv(fit, n, 1000 + seed, cti=cti, ip_max=ip_max, **(env_args or {}))
+    tau = tau_s * SCALE / env.sim.attack_s              # seconds -> reward units
     net = Net(kind, env.dim, env.hidden()[1].shape[1], **{"m": env.m, **net_args})
     opt = torch.optim.Adam(net.parameters(), lr=lr, eps=1e-5)
     T, hist = env.steps, []
@@ -342,11 +339,15 @@ def train(kind, fit, seed, iters=150, n=256, cti=True, ip_max=IP_MAX, lr=3e-4, g
                 L.append(net.logp(c[0], ok, a)[0])
                 V.append(net.value(c[0], ht))
             o, r, moved = env.step(m.numpy().astype(float), k.numpy())
+            if tau:
+                with torch.no_grad():
+                    r = r - tau * net.kl(c[0]).numpy()
             O.append(ot), H.append(ht), F.append(torch.as_tensor(f)), A.append(a), K.append(ok), Rw.append(torch.as_tensor(r))
         O, H, F, A, L, V, K, Rw = map(torch.stack, (O, H, F, A, L, V, K, Rw))
         adv = gae(Rw, V, gamma, lam)
         ret = adv + V
-        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        adv_scale = adv.std()
+        adv = (adv - adv.mean()) / (adv_scale + 1e-8)
         for _ in range(1 if kind == "a2c" else epochs):
             if net.memory:
                 parts = [(slice(None), i) for i in torch.randperm(n).chunk(4)]
@@ -363,7 +364,7 @@ def train(kind, fit, seed, iters=150, n=256, cti=True, ip_max=IP_MAX, lr=3e-4, g
                 else:
                     ratio = (lp - L[i]).exp()
                     pg = -torch.min(ratio * adv[i], ratio.clamp(.8, 1.2) * adv[i]).mean()
-                loss = pg + .5 * (net.value(c, H[i]) - ret[i]).pow(2).mean() - ent * e.mean()
+                loss = pg + .5 * (net.value(c, H[i]) - ret[i]).pow(2).mean() - ent * e.mean() + (tau * (net.kl(c) / (adv_scale + 1e-8)).mean() if tau else 0.0)
                 if net.aux:
                     loss = loss + .1 * nn.functional.cross_entropy(net.phase(c).flatten(0, -2), F[i].flatten())
                 opt.zero_grad()

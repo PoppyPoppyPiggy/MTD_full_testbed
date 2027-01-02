@@ -60,18 +60,28 @@ def test_training_runs():
         assert len(hist) == 1 and np.isfinite(hist[0]).all()
 
 
-def test_linked_policy_follows_the_stage_and_pairs_the_session_cut():
-    net = G.Net("ppo_cti", 10, 4, m=7, link=True)
-    c, ok = torch.zeros(4000, net.dim_ctx), torch.ones(4000)
+
+def test_trained_rate_follows_gain_minus_cost():
+    """the one-decision problem: a move that saves `gain` s and costs `cost` s; best rate = ref x exp((gain - cost) / tau)"""
+    G0, tau, ref = G.DT, 2.0, .02
+    for gain, cost in ((3.0, 1.0), (1.0, 3.0)):
+        z = torch.zeros(1, requires_grad=True)
+        opt = torch.optim.Adam([z], .02)
+        for _ in range(1500):
+            k = ref * torch.exp(z)
+            loss = (k * (cost - gain) + tau * (k * torch.log(k / ref) - k + ref)).sum() * G0 / ref
+            opt.zero_grad(), loss.backward(), opt.step()
+        assert np.isclose(z.item(), (gain - cost) / tau, atol=.02)
+
+
+def test_net_score_is_in_seconds_and_kl_is_zero_at_the_reference():
+    ref = [.01] * 7
+    net = G.Net("ppo_cti", 10, 4, m=7, ref=ref)
     with torch.no_grad():
-        for k, want in ((0, 1 / 300), (4, 1 / 300 * 10 ** float(net.gain[4, 3]))):      # benign, reading: session cut
-            net.phase[-1].weight.zero_(), net.phase[-1].bias.fill_(-50.), net.phase[-1].bias.data[k:k + 1].fill_(50.)
-            p = net.dist(c, ok)[0]
-            assert np.isclose(float(-torch.log(1 - p[0, 3]) / G.DT), want, rtol=.05)
-        net.pi[-1].bias[-1], net.pi[-1].bias[1] = 50., 0.
-        a, m, _ = net.sample(c, ok)
-        assert bool((m[m[:, 1] > .5][:, 3] > .5).all()) and .9 < float(m[:, 1].mean()) <= 1
-        lp, _ = net.logp(c, ok, a)
-        wrong = a.clone()
-        wrong[:, 3] = 0.
-        assert bool((lp - net.logp(c, ok, wrong)[0])[m[:, 1] > .5].min() > 10)
+        net.pi[-1].weight.zero_()
+        assert float(net.kl(torch.zeros(3, net.dim_ctx)).abs().max()) < 1e-6
+    fit = F.load(ROOT / "docs/evidence/campaign_b_sim", list(range(18)))
+    cost = [.7, 0, 0, 1, 0, 0, 2]
+    env = G.TimingEnv(fit, 24, 3, cost_s=cost, attacker="persist", operator_s=30.0, wide=True)
+    r = G.run(env, G.constant(1 / 60, (0, 1, 3, 6), 8))
+    assert np.allclose(r["net_s"], 300 * r["R"] - env.sim.n_moves @ np.array(cost)) and r["outage_s"].max() > 0

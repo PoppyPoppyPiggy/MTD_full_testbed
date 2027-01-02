@@ -26,8 +26,6 @@ OURS = dict(lr=1e-3, epochs=6, ent=.001)
 LEARNERS = json.loads((ROOT / "docs/stage_learners.json").read_text())      # tuned with equal effort, §45
 LEARNERS |= {"ppo_cti": ["ppo_cti", OURS], "ppo_nocti": ["ppo_cti", OURS | {"cti": False}],
              "no_memory": ["ppo_cti", OURS | {"memory": False}], "no_phase": ["ppo_cti", OURS | {"aux": False, "asym": False}]}
-if G.WORLD.get("wide"):
-    LEARNERS |= {"ppo_link": ["ppo_cti", OURS | {"link": True}], "ppo_link_nocti": ["ppo_cti", OURS | {"link": True, "cti": False}]}
 LEARNERS |= {f"noip_{a}": [LEARNERS[a][0], LEARNERS[a][1] | {"ip_max": 0}] for a in ("ppo_cti", "ppo_nocti")}
 CURVES = ((1,), (0, 1)) + (((1, 3), (1, 3, 6), (1, 3, 5, 6)) if G.WORLD.get("wide") else ())
 RULES = ("constant", "periodic", "cti_threshold", "cti_stage")
@@ -128,24 +126,14 @@ def verdict(out):
             eq[m] = ci(np.array(d), rng)
         h2 = ci(ours - by_seed("ppo_nocti", "U"), rng)
         abl = {a: ci(ours[:len(x)] - x, rng) for a in ("no_memory", "no_phase") if len(x := by_seed(a, "U"))}
-        link = {}
-        if "ppo_link" in arms:                        # §47c: H4, H5 (Holm over the four rules), H6
-            mine = by_seed("ppo_link", "U")
-            link = {a: ci(mine - by_seed(a, "U"), rng) | {"by_seed": (mine - by_seed(a, "U")).round(4).tolist()} for a in ("ppo_cti", "ppo_link_nocti", *RULES)}
-            worst = 0.0
-            for i, a in enumerate(sorted(RULES, key=lambda a: link[a]["p"])):
-                worst = max(worst, min(1.0, link[a]["p"] * (len(RULES) - i)))
-                link[a]["p_holm"] = worst
-            for v in link.values():
-                v["better"] = v.get("p_holm", v["p"]) < .05 and v["diff"] >= .01
         res[f"{flight} s, IP moves {ip_max}"] = dict(mean_then_by_price=t, H1=h1, H2=h2 | dict(better=h2["p"] < .05 and h2["diff"] >= .01),
-                                H3_equal_moves=eq, ablation=abl, link=link)
+                                H3_equal_moves=eq, ablation=abl)
     (out / "verdict.json").write_text(json.dumps(res, indent=1))
     for fl, r in res.items():
         print(fl)
         for a, v in r["mean_then_by_price"].items():
             print(f"  {a:14s}", {m: [round(x, 3) for x in y] for m, y in v.items() if m in ("U", "J", "P", "R", "moves")})
-        for k in ("H1", "H2", "H3_equal_moves", "ablation", "link"):
+        for k in ("H1", "H2", "H3_equal_moves", "ablation"):
             print(k, json.dumps(r[k], default=float))
 
 
