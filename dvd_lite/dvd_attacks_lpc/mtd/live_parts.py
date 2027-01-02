@@ -4,16 +4,17 @@ import subprocess
 import time
 
 from tifs.config import CC, CC_IP, GCS, MAV_PORT, WEB_PORT
+from tifs.features import MEMBER_PORTS
 
 MEMBER_EVERY_S = 3.0
 MEMBER_PROBE = r'''
-import json,socket,sys,time,urllib.request
-ip,mp,wp=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); r={}
+import http.client,json,socket,sys,time
+ip,mp,wp,lp=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]); r={}
 try:
-    s=socket.create_connection((ip,mp),timeout=2.0); s.settimeout(2.0); r["mav_tcp"]=len(s.recv(64))>0; s.close()
+    s=socket.create_connection((ip,mp),timeout=2.0,source_address=("",lp)); s.settimeout(2.0); r["mav_tcp"]=len(s.recv(64))>0; s.close()
 except Exception as e: r["mav_tcp"]=False; r["mav_err"]=type(e).__name__
 try:
-    urllib.request.urlopen(f"http://{ip}:{wp}/login",timeout=2.0); r["web"]=True
+    h=http.client.HTTPConnection(ip,wp,timeout=2.0,source_address=("",lp+1)); h.request("GET","/login"); r["web"]=h.getresponse().status<400; h.close()
 except Exception as e: r["web"]=False; r["web_err"]=type(e).__name__
 print(json.dumps(r))
 '''
@@ -46,16 +47,18 @@ def member_targets(mm):
 
 
 def member_loop(mm, lock, store, stop_evt):
+    k = 0                                             # own local ports, so that the classifier's input leaves the probe out
     while not stop_evt.is_set():
         with lock:
             ip, mp, wp = member_targets(mm)
         t = time.time()
-        r = subprocess.run(["docker", "exec", GCS, "python3", "-c", MEMBER_PROBE, ip, str(mp), str(wp)],
+        r = subprocess.run(["docker", "exec", GCS, "python3", "-c", MEMBER_PROBE, ip, str(mp), str(wp), str(MEMBER_PORTS[2 * k])],
                            capture_output=True, text=True, timeout=20)
         try:
             p = json.loads(r.stdout.strip().splitlines()[-1])
         except Exception:
             p = {"error": r.stderr[-200:]}
+        k = (k + 1) % (len(MEMBER_PORTS) // 2)           # a port comes back after 120 s, past TIME_WAIT (60 s)
         store.append({"t": t, "ip": ip, "mav_port": mp, "web_port": wp, **p})
         stop_evt.wait(max(0.0, MEMBER_EVERY_S - (time.time() - t)))
 

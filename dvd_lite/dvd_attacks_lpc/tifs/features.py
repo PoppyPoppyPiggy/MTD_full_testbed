@@ -20,6 +20,9 @@ STATUS = {"SYS_STATUS", "BATTERY_STATUS"}
 MAV_TYPE_GCS = 6
 FC_SRC = (1, 1)
 PROBE_PORTS = {47101, 47102}        # local ports of the latency probe (tifs/netprobe.py); its packets are skipped
+# local ports of the availability probe (mtd/live_parts.member_loop, every 3 s), skipped since 2026-01-03: until then the
+# classifier took it for a scan (69 % of its outputs right after a probe in quiet flight, EVAL_CRITERIA 47b/47c)
+MEMBER_PORTS = range(47110, 47190)
 
 
 class FlowParser:
@@ -42,8 +45,8 @@ class FlowParser:
 
 
 class Featurizer:
-    def __init__(self, t0: float, label_src=None):
-        self.t0 = t0
+    def __init__(self, t0: float, label_src=None, skip=None):
+        self.t0, self.skip = t0, skip          # skip(time, ip, l4) -> True: leave this packet out (tools/recompute_cti.py)
         # (source IP, capture) pairs counted into attacker_pkts (labels only, never a feature).  Default: the wired
         # attacker on the bridge.  2026-12-25: a Wi-Fi attacker (meta wifi_attacker.ip) sends on the Wi-Fi capture
         # only, so its windows were all labelled benign before (build_windows passes it now).
@@ -66,8 +69,10 @@ class Featurizer:
             return
         ip, c, s = pkt[IP], self.W[w], self.sets[w]
         l4 = pkt[TCP] if TCP in pkt else (pkt[UDP] if UDP in pkt else None)
-        if l4 is not None and (l4.sport in PROBE_PORTS or l4.dport in PROBE_PORTS):
+        if l4 is not None and any(p in PROBE_PORTS or p in MEMBER_PORTS for p in (l4.sport, l4.dport)):
             return                                              # measurement probe (tifs/netprobe.py), not traffic
+        if self.skip and self.skip(float(pkt.time), ip, l4):
+            return
         c[f"{cap}_pkts"] += 1
         c[f"{cap}_bytes"] += len(pkt)
         if (ip.src, cap) in self.label_src:
