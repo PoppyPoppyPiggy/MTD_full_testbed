@@ -129,7 +129,9 @@ def run(a):
     rdir.mkdir(parents=True, exist_ok=True)
     path, objective = cl.flow_path(a.scenario)
     stem = Path(a.policy_dir) / f"rate_policy_f{a.budget}_s{a.seed_pol}"
-    report = json.loads((Path(a.policy_dir) / "multi_mtd_ppo_report.json").read_text())
+    rep = Path(a.policy_dir) / "multi_mtd_ppo_report.json"
+    # the §45 policies (tools/closed_loop_stage.py) have no training report; arms that need one stop at the lookup
+    report = json.loads(rep.read_text()) if rep.exists() else {"baselines": {}}
     ctl = rr.RateController.load(stem, seed=a.seed)
     pol = make_policy(a.arm, ctl, report, a.budget)
     movers = [MECHS[i] for i in ctl.mov]

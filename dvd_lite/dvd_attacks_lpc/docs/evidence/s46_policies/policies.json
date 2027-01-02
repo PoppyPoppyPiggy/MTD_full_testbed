@@ -1,0 +1,96 @@
+{
+ "price": 0.001,
+ "cti_columns": [
+  "pt_battery_spoof",
+  "pt_benign",
+  "pt_cc_bruteforce",
+  "pt_flight_termination",
+  "pt_link_flood",
+  "pt_mavlink_fingerprint",
+  "pt_mission_extract",
+  "pt_mode_inject",
+  "pt_param_extract",
+  "pt_recon_scan",
+  "pt_waypoint_inject",
+  "pn_END",
+  "pn_battery_spoof",
+  "pn_cc_bruteforce",
+  "pn_flight_termination",
+  "pn_link_flood",
+  "pn_mavlink_fingerprint",
+  "pn_mission_extract",
+  "pn_mode_inject",
+  "pn_none",
+  "pn_param_extract",
+  "pn_recon_scan",
+  "pn_waypoint_inject",
+  "ps_none"
+ ],
+ "note": "EVAL_CRITERIA \u00a746: the \u00a745 policies at the price .001; learned ones = seed 2, the best of 10 on the training blocks",
+ "arms": {
+  "constant": {
+   "rule": "constant",
+   "arg": [
+    0.025,
+    [
+     0,
+     1
+    ],
+    8
+   ]
+  },
+  "cti_stage": {
+   "rule": "cti_stage",
+   "arg": [
+    [
+     9,
+     null,
+     0.7,
+     true,
+     120
+    ],
+    [
+     1,
+     0,
+     0.1,
+     false,
+     120
+    ],
+    8
+   ]
+  },
+  "ppo_cti": {
+   "net": "ppo_cti.pt"
+  },
+  "ppo_nocti": {
+   "net": "ppo_nocti.pt",
+   "cti": false
+  },
+  "none": {
+   "rule": "constant",
+   "arg": [
+    0.0,
+    [
+     1
+    ],
+    0
+   ]
+  },
+  "ip_check": {
+   "script": [
+    [
+     70,
+     "ip_shuffle"
+    ],
+    [
+     110,
+     "ip_shuffle"
+    ]
+   ]
+  }
+ },
+ "sha256": {
+  "ppo_cti.pt": "6f4d3add5c32256d7c194eef8afa417aa8de4cb224d8d0afbf51330f297d579d",
+  "ppo_nocti.pt": "067cd35af1f1c8aada422f96f6fbfbd1e1ea7b32797fbe6555c574e1c85034e6"
+ }
+}
