@@ -46,8 +46,8 @@ def phase_id(p):
 class TimingEnv:
     m = len(MOVERS)                                   # number of moving mechanisms; 7 with wide=True
 
-    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, **world):
-        self.ip_max = ip_max
+    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, **world):
+        self.ip_max, self.key_max = ip_max, key_max
         self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
         self.steps = self.sim.flight_s // DT
@@ -65,7 +65,7 @@ class TimingEnv:
         return self.ip_max - self.sim.n_moves[:, 0]
 
     def key_left(self):
-        return KEY_MAX - self.sim.n_moves[:, 6]
+        return self.key_max - self.sim.n_moves[:, 6]
 
     def obs(self):
         s = self.sim

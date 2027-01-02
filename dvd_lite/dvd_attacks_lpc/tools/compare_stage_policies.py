@@ -27,6 +27,7 @@ LEARNERS = json.loads((ROOT / "docs/stage_learners.json").read_text())      # tu
 LEARNERS |= {"ppo_cti": ["ppo_cti", OURS], "ppo_nocti": ["ppo_cti", OURS | {"cti": False}],
              "no_memory": ["ppo_cti", OURS | {"memory": False}], "no_phase": ["ppo_cti", OURS | {"aux": False, "asym": False}]}
 LEARNERS |= {f"noip_{a}": [LEARNERS[a][0], LEARNERS[a][1] | {"ip_max": 0}] for a in ("ppo_cti", "ppo_nocti")}
+CURVES = ((1,), (0, 1)) + (((1, 3), (1, 3, 6), (1, 3, 5, 6)) if G.WORLD.get("wide") else ())
 RULES = ("constant", "periodic", "cti_threshold", "cti_stage")
 MAIN = [*RULES, "dqn", "a2c", "ppo_discrete", "ppo_rate"]
 
@@ -75,7 +76,7 @@ def test_seed(job):
         if arm.startswith("noip_") == (pre != "") and (out / f"{arm}_{seed}.pt").exists():
             add(arm, go(load_policy(out / f"{arm}_{seed}.pt"), LEARNERS[arm][1].get("cti", True)), G.prices(FLIGHTS))
     # constant policies over the whole range of rates, for the comparison at equal move counts (eight decoys)
-    for mech in ((1,), (0, 1)):
+    for mech in CURVES:
         for rate in (1 / 3600, 1 / 1200, 1 / 600, 1 / 300, 1 / 180, 1 / 120, 1 / 80, 1 / 50, 1 / 30, 1 / 15):
             res = go(G.constant(rate, mech, 8))
             rows.append(dict(arm="constant_curve", seed=seed, flight=flight, ip_max=ip_max, price=None, mech=list(mech), rate=rate,
@@ -118,8 +119,8 @@ def verdict(out):
                 for p in G.PRICES:
                     me = next(r for r in sel if r["arm"] == "ppo_cti" and r["seed"] == s and r["price"] == p)
                     curves = [sorted((r["moves"], r[m]) for r in sel if r["arm"] == "constant_curve" and r["seed"] == s and r["mech"] == q)
-                              for q in ([1], [0, 1])]
-                    at = [np.interp(me["moves"], *zip(*c)) for c in curves[:2 if ip_max else 1]]
+                              for q in map(list, CURVES) if ip_max or 0 not in q]
+                    at = [np.interp(me["moves"], *zip(*c)) for c in curves]
                     v.append(me[m] - (min(at) if m == "P" else max(at)))
                 d.append(np.mean(v))
             eq[m] = ci(np.array(d), rng)

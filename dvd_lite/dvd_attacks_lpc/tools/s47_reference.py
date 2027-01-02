@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""§47 reference table: the §47 policies (and the §45 ones, not trained again) against the other attackers, moves that do not
-end connections, and operators who take the vehicle back after 10, 30, 60 and 90 s.   s47_reference.py OUT OUT45 [FLIGHTS]
+"""§47b reference table: the §47b policies (and the §45 ones, not trained again) against the other attackers, no Wi-Fi
+key change, each way in (stolen key, member device), and operators who take the vehicle back after 10, 30, 60 and 90 s.   s47_reference.py OUT OUT45 [FLIGHTS]
 Writes OUT/reference.json.  Held-out blocks, every price equally often; descriptive, no verdict."""
 import json
 import sys
@@ -13,12 +13,11 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import compare_stage_policies as C  # noqa: E402
 from tifs import stage_agents as G  # noqa: E402
+from tifs.stage_sim import ENTRIES  # noqa: E402
 
-P = dict(attacker="persist", operator_s=30.0, cut=True)
-WORLDS = {"follow": dict(attacker="follow", cut=False), "hold": dict(attacker="hold", cut=False), "hold, cut": dict(attacker="hold", cut=True),
-          "persist 30 s, no cut": P | dict(cut=False), "persist 30 s, cut": P, "persist 10 s, cut": P | dict(operator_s=10.0),
-          "persist 60 s, cut": P | dict(operator_s=60.0),
-          "persist 90 s, cut": P | dict(operator_s=90.0)}
+P = dict(attacker="persist", operator_s=30.0, wide=True)
+WORLDS = {"persist 30 s": P, "no key change": P | dict(key_max=0), "operator 10 s": P | dict(operator_s=10.0), "operator 60 s": P | dict(operator_s=60.0),
+          "operator 90 s": P | dict(operator_s=90.0), "follow": P | dict(attacker="follow"), "hold": P | dict(attacker="hold")}
 
 
 def one(job):
@@ -27,7 +26,8 @@ def one(job):
     torch.manual_seed(seed)
     fit, name = C.F.load(C.DATA, C.TEST), arm.removesuffix(" §45")
     price = G.prices(n)
-    env = lambda cti=True: G.TimingEnv(fit, n, 4700 + seed, cti=cti, **WORLDS[world])  # noqa: E731
+    old_moves = arm.endswith("§45")                   # three mechanisms only: the same world without the new ones
+    env = lambda cti=True: G.TimingEnv(fit, n, 4700 + seed, cti=cti, **WORLDS[world] | ({"wide": False} if old_moves else {}))  # noqa: E731
     if arm == "none":
         r = G.run(env(), G.constant(0, (1,), 0), price)
     elif name in C.RULES:                             # tuned per price; each price counts on its own flights
@@ -38,7 +38,9 @@ def one(job):
                 r.setdefault(m, np.zeros(n))[k] = x[m][k]
     else:
         r = G.run(env(name != "ppo_nocti"), C.load_policy((old if arm != name else out) / f"{name}_{seed}.pt"), price)
-    return dict(world=world, arm=arm, seed=seed, **{m: float(r[m].mean()) for m in ("U", "J", "P", "R", "moves")})
+    way = np.array([ENTRIES[i // 24 % 2] for i in range(n)])  # as StageSim deals them out
+    return dict(world=world, arm=arm, seed=seed, **{m: float(r[m].mean()) for m in ("U", "J", "P", "R", "moves")},
+                **{f"{m}_{e}": float(r[m][way == e].mean()) for m in "PR" for e in ENTRIES})
 
 
 if __name__ == "__main__":
@@ -52,4 +54,4 @@ if __name__ == "__main__":
         print(w)
         for a in arms:
             v = [r for r in rows if (r["world"], r["arm"]) == (w, a)]
-            print(f"  {a:16s}", {m: round(float(np.mean([r[m] for r in v])), 3) for m in ("U", "J", "P", "R", "moves")})
+            print(f"  {a:16s}", {m: round(float(np.mean([r[m] for r in v])), 3) for m in ("U", "J", "P", "R", "moves", "R_key", "R_device")})
