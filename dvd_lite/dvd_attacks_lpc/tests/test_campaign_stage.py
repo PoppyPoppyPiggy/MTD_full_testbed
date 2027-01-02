@@ -78,3 +78,22 @@ def test_pauses_are_left_out_of_the_attack_time():
     k = M.attack_seconds(pauses, 1000.0, 90)
     assert len(k) == 90 and k[39] == 39 and k[40] == 50 and k[70] == 100
     assert all(abs(attack_clock(1000 + w + .5, pauses) - 1000 - i - .5) < 1e-6 for i, w in enumerate(k))
+
+
+def test_seconds_after_the_recording_keep_the_last_state(tmp_path, monkeypatch):
+    import json
+    meta = dict(run_id="r", arm="none", block=0, scenario="SC4", window_s=100, t_attack_start=1000.0, path=["recon_scan"],
+                attacker={"t_start": 1000.0, "pauses": [[1050.0, 10.0]]},
+                steps=[dict(i=0, technique="recon_scan", achieved=True, t_start=1000.0, t_end=1010.0)])
+    tmp_path.joinpath("meta.json").write_text(json.dumps(meta))
+
+    def tel(gap):                                            # recorded to wall second 100 = attack second 90
+        t = [1000.5 + s for s in range(100) if s not in gap]
+        v = {k: [(x, f(x)) for x in t] for k, f in dict(mode=lambda x: 3, armed=lambda x: True, wp=lambda x: int(x - 1000) // 2).items()}
+        return lambda *_: v
+    monkeypatch.setattr(M, "telemetry", tel(()))
+    r = M.track(tmp_path)
+    assert r["R_route"] == 1.0 and 9 <= r["after_recording_s"] <= 11 and r["telemetry_gap_s"] == 0
+    monkeypatch.setattr(M, "telemetry", tel(range(20, 35)))
+    r = M.track(tmp_path)
+    assert .8 < r["R_route"] < .9 and r["telemetry_gap_s"] >= 11

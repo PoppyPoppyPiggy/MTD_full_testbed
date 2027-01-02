@@ -97,13 +97,19 @@ def track(run):
     t0, T, o = meta["t_attack_start"], int(meta["window_s"]), outcome(meta)
     ch = o["changed_s"]
     keep = attack_seconds((meta.get("attacker") or {}).get("pauses", ()), t0, T)
-    rows = {k: [v[w] for w in keep] for k, v in per_second(telemetry(run / "wifi.pcap"), t0, keep[-1] + 1).items()}
+    tel = telemetry(run / "wifi.pcap")
+    rows = {k: [v[w] for w in keep] for k, v in per_second(tel, t0, keep[-1] + 1).items()}
+    # a run whose attacker finished early stops on the wall clock, up to the length of the pauses before second T: the
+    # seconds after the recording keep its last state (no telemetry during the recording still counts as not flown)
+    end = max((v[-1][0] for v in tel.values() if v), default=t0) - t0
+    seen = max(1, sum(w < int(end) for w in keep))
     on = route_seconds(rows, ch)
+    on[seen:] = [on[seen - 1] if ch is None else 0] * (T - seen)
     last = max((w for w in rows["wp"] if w is not None), default=None)
     res = {"run_id": meta["run_id"], "arm": meta["arm"], "block": meta["block"], "scenario": meta["scenario"], "window_s": T, **o,
            "R_route": round(sum(on) / T, 4), "last_wp": last,
            "t_last_wp_first": next((s for s, w in enumerate(rows["wp"]) if w == last), None),
-           "telemetry_gap_s": sum(m is None for m in rows["mode"]), "rows": rows, "route": on}
+           "telemetry_gap_s": sum(m is None for m in rows["mode"][:seen]), "after_recording_s": T - seen, "rows": rows, "route": on}
     (run / "mission_track.json").write_text(json.dumps(res))
     return res
 
