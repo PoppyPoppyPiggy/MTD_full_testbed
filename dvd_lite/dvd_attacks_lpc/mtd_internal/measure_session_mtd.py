@@ -48,9 +48,9 @@ def longest_gap(t, a, b):
 
 def main(out, n):
     key, r = sm.WifiKeyRotation(), {"key": [], "mission": {}}
-    key.prepare()
-    cap = None
+    cap = ses = None
     try:
+        key.prepare()
         time.sleep(5)
         r["prepare"] = prepare("flight")
         r["join"] = wa.join()
@@ -79,7 +79,7 @@ def main(out, n):
         r["session"]["new_connection_works"] = h is not None
         if h:
             h.kill()
-        ses.revert()
+        ses.revert()                                  # the key change is measured without the session rules
 
         pcap = Path(out).with_suffix(".pcap")
         cap = subprocess.Popen(["nsenter", "-t", pid(GCS), "-n", "tcpdump", "-i", "wlan2", "-w", str(pcap), f"udp and dst host {GCS_WIFI_IP}"],
@@ -101,9 +101,14 @@ def main(out, n):
     finally:
         if cap and cap.poll() is None:
             cap.terminate()
-        wa.leave()
-        key.restore()
+        for undo in (ses and ses.revert, wa.leave, key.restore):      # one that fails must not keep the others from running
+            try:
+                undo and undo()
+            except Exception as e:
+                r.setdefault("cleanup_failed", []).append(repr(e)[-300:])
         Path(out).write_text(json.dumps(r, indent=1, default=str))
+        if "cleanup_failed" in r:
+            print("CLEAN-UP FAILED, look at the stack:", r["cleanup_failed"], file=sys.stderr)
     print(json.dumps({"link_gap_s": [e["link_gap_s"] for e in r["key"]], "quiet_gap_s": [e["quiet_gap_s"] for e in r["key"]],
                       "session": r["session"], "mission": r["mission"], "old_key_gets_in_again": r["old_key_gets_in_again"]}, default=str))
 
