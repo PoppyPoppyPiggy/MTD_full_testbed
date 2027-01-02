@@ -25,6 +25,7 @@ import torch
 import torch.nn as nn
 from torch.distributions import Categorical, Normal
 
+from .hop import HOP_OVERLAP_S
 from .stage_sim import MOVERS, PATHS, StageSim
 
 KEY_MAX = 2                                           # Wi-Fi key changes per flight, provisional until the link gap is measured (§47)
@@ -55,7 +56,9 @@ class TimingEnv:
     def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, off=(), cost_s=None, **world):
         self.cost_s = None if cost_s is None else np.asarray(cost_s, float)
         self.ip_max, self.key_max = ip_max, key_max
-        self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
+        self.sim = StageSim(fit, n, seed, flight_s=flight_s,
+                            min_gap_s=max(DT, math.ceil(HOP_OVERLAP_S)),      # clients must have left the old place first
+                            **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
         self.off = [k for k in off if k < self.m]     # mechanisms that may not act
         self.steps = self.sim.flight_s // DT
@@ -79,8 +82,8 @@ class TimingEnv:
         s = self.sim
         cti = np.concatenate([self.x[:, :23], *self.avg], 1) * (1.0 if self.cti_on else 0.0)
         own = np.stack([*np.exp(-(s.t - self.last.T) / 30.0), *np.exp(-(s.t - self.last.T) / 120.0),
-                        getattr(s, "decoy_n", np.zeros(self.n)) / 8.0, self.ip_left() / IP_MAX,
-                        (np.log10(self.price) + 2.25) / .75, *([self.key_left() / KEY_MAX] if self.m > 3 else [])], 1)
+                        getattr(s, "decoy_n", np.zeros(self.n)) / 8.0, np.minimum(self.ip_left() / IP_MAX, 1),
+                        (np.log10(self.price) + 2.25) / .75, *([np.minimum(self.key_left() / KEY_MAX, 1)] if self.m > 3 else [])], 1)
         return np.concatenate([cti, own], 1).astype(np.float32)
 
     def hidden(self):
@@ -133,10 +136,10 @@ def run(env, act, price=None):
 # ---- rules
 
 def constant(rate, mech, decoys):
-    """a move of `mech` with a constant Poisson rate"""
+    """a move of `mech` with a constant Poisson rate (one for all, or one each)"""
     def act(env, o):
         p = np.zeros((env.n, env.m))
-        p[:, list(mech)] = 1 - math.exp(-rate * DT)
+        p[:, list(mech)] = 1 - np.exp(-np.asarray(rate) * DT)
         return p, np.full(env.n, decoys)
     return act
 
@@ -213,7 +216,7 @@ class Net(nn.Module):
         self.pi = mlp(self.dim_ctx, h, out, .01)
         with torch.no_grad():                         # everyone starts near one move per 300 s of each kind
             if ours:
-                self.pi[-1].bias[:m] = torch.log(torch.tensor(ref)) if ref else math.log(1 / 300)
+                self.pi[-1].bias[:m] = torch.log(torch.tensor(ref).clamp(min=1e-4)) if ref else math.log(1 / 300)
             elif kind == "ppo_rate":
                 self.pi[-1].bias[:3] = math.log(1 / 14)
             else:
@@ -236,7 +239,9 @@ class Net(nn.Module):
 
     def kl(self, c):
         """relative entropy to the reference rates over one decision, summed over the mechanisms"""
-        k, ref = self.rate(self.pi(c)), torch.tensor(self.ref)
+        ref = torch.tensor(self.ref)
+        on = ref > 0                                  # 0 = this mechanism is not used
+        k, ref = self.rate(self.pi(c))[..., on], ref[on]
         return ((k * torch.log(k / ref) - k + ref) * DT).sum(-1)
 
     def dist(self, c, ip_ok):
@@ -244,6 +249,8 @@ class Net(nn.Module):
         if self.kind == "ppo_cti":
             rate = self.rate(z)
             p = (1 - torch.exp(-rate * DT)).clamp(1e-6, 1 - 1e-6)
+            if self.ref:
+                p = p * (torch.tensor(self.ref) > 0)
             return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:])
         if self.kind == "ppo_rate":
             return Normal(z, self.logstd.exp())
