@@ -5,6 +5,27 @@ Paper figures: `tools/make_figures.py` → `results/figures_ieee/fig_<name>.png`
 `captions.json` and `figures_gallery.html`. The live page (`tools/live_dashboard.py`) and the notebook use the same
 modules (`S.use(screen=True)` for the browser: same look, 9 pt text, figures scaled to the column).
 
+Time-course, mission and trade-off figures: `tools/plot_time_course.py FIGDIR` (data: `tools/time_course_data.py`).
+It draws each figure twice from one piece of code: `paper_en/` (7.16 in, 7 to 8 pt) and `slide_ko/` (12 in, 18 pt and more).
+No figure picks its own colours, fonts or sizes.  Checked against the IEEE Author Center page "Resolution and Size"
+(3.5 / 7.16 in, above 300 dpi colour, vector preferred), 2027-01-02.
+
+## Policies and mechanisms (`S.POLICY`, `S.MECH`): one look in every figure
+
+| Entity | Colour | Line | Marker |
+|---|---|---|---|
+| PPO+CTI | blue #0072B2, 1.8 x width | solid | circle |
+| PPO without CTI | orange #C84E00 | short dash | square |
+| CTI stage rule | purple #8E4585 | dash-dot | triangle |
+| constant rate | black #111111 | long dash | diamond |
+| no MTD | grey #8A8A8A | dots | cross |
+| other learners (context) | grey #8A8A8A, thin | solid | own shape |
+
+The three hues pass the all-pairs colour-blind check of the dataviz validator (the blue and purple pair only together with
+line or marker, which they always have).  An earlier version of a policy keeps the colour and is called "earlier ...".
+Every figure says whether its numbers are measured or simulated: on a slide in the line under the title, in the paper in the
+caption.  A slide's title is the finding (`S.headline`); a paper figure has none.
+
 ## Style
 
 | Item | Rule |
@@ -12,7 +33,7 @@ modules (`S.use(screen=True)` for the browser: same look, 9 pt text, figures sca
 | Base | matplotlib + SciencePlots `['science', 'ieee', 'no-latex']`; seaborn for box/strip plots and heatmaps |
 | Size | single column 3.5 in, double column 7.16 in (`S.figure("single" / "double", aspect)`) |
 | Text | Times New Roman 8 pt (ticks 7 pt, legend 7 pt); sub-figure labels (a), (b) in bold at top left |
-| Axes | every axis has a title with its unit in parentheses, e.g. *Round-trip time, Wi-Fi C2 path (ms)*; ticks inward on all four sides; light grid |
+| Axes | every axis has a title with its unit in parentheses, e.g. *Round-trip time, Wi-Fi C2 path (ms)*; ticks outward, no top or right frame line; light grid |
 | Series | colour (Okabe–Ito, colour-blind safe) **and** marker shape **and** line style differ (`S.series(i)` or `S.series(0, key, order)`), so the figure reads in greyscale; bars add hatching (`S.hatch_for(i)`) |
 | Identity | a model / policy / mechanism keeps the same colour and marker in every figure (`order=MODELS`) |
 | Output | PNG 600 dpi + PDF with embedded TrueType fonts (fonttype 42) |
