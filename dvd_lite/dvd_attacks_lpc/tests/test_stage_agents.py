@@ -58,3 +58,20 @@ def test_training_runs():
     for f in (lambda: G.train("ppo_cti", fit, 0, 1, 8), lambda: G.train("a2c", fit, 0, 1, 8), lambda: G.train_dqn(fit, 0, 1, 8)):
         net, hist = f()
         assert len(hist) == 1 and np.isfinite(hist[0]).all()
+
+
+def test_linked_policy_follows_the_stage_and_pairs_the_session_cut():
+    net = G.Net("ppo_cti", 10, 4, m=7, link=True)
+    c, ok = torch.zeros(4000, net.dim_ctx), torch.ones(4000)
+    with torch.no_grad():
+        for k, want in ((0, 1 / 300), (4, 1 / 300 * 10 ** float(net.gain[4, 3]))):      # benign, reading: session cut
+            net.phase[-1].weight.zero_(), net.phase[-1].bias.fill_(-50.), net.phase[-1].bias.data[k:k + 1].fill_(50.)
+            p = net.dist(c, ok)[0]
+            assert np.isclose(float(-torch.log(1 - p[0, 3]) / G.DT), want, rtol=.05)
+        net.pi[-1].bias[-1], net.pi[-1].bias[1] = 50., 0.
+        a, m, _ = net.sample(c, ok)
+        assert bool((m[m[:, 1] > .5][:, 3] > .5).all()) and .9 < float(m[:, 1].mean()) <= 1
+        lp, _ = net.logp(c, ok, a)
+        wrong = a.clone()
+        wrong[:, 3] = 0.
+        assert bool((lp - net.logp(c, ok, wrong)[0])[m[:, 1] > .5].min() > 10)

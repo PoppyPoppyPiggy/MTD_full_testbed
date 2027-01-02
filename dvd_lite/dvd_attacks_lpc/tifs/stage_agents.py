@@ -8,11 +8,14 @@
 This work ("ppo_cti"): the policy sets a move intensity per mechanism and learns from the likelihood of the moves that
 really happened (point process, p = 1 - exp(-rate x 5 s)); a recurrent state remembers the course of the classifier's
 output; an auxiliary output learns the attacker's phase; the critic sees the true phase in training only (asymmetric
-actor-critic, Pinto et al. 2018).  All learners get the price of a move as input, so one network covers the trade-off.
+actor-critic, Pinto et al. 2018).  link=True (§47c) ties the intensities to the attack stage: the measured gain of every
+mechanism in every stage (docs/stage_gain.json), weighted by the stage the network infers, raises that mechanism's rate;
+and the session cut, which does little alone, has its own probability when the MAVLink port moves in the same decision.  All learners get the price of a move as input, so one network covers the trade-off.
 """
 import json
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -46,8 +49,8 @@ def phase_id(p):
 class TimingEnv:
     m = len(MOVERS)                                   # number of moving mechanisms; 7 with wide=True
 
-    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, **world):
-        self.ip_max, self.key_max = ip_max, key_max
+    def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, off=(), **world):
+        self.ip_max, self.key_max, self.off = ip_max, key_max, list(off)     # off: mechanisms that may not act
         self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
         self.steps = self.sim.flight_s // DT
@@ -89,6 +92,7 @@ class TimingEnv:
         p[self.ip_left() <= 0, 0] = 0.0
         if self.m > 3:
             p[self.key_left() <= 0, 6] = 0.0
+        p[:, self.off] = 0.0
         u, zero = np.asarray(decoys) / 8.0, np.zeros_like(p)
         for k in range(DT):
             self.x, go = s.step(p if k == 0 else zero, u)
@@ -188,18 +192,18 @@ DISCRETE = [(m, d) for m in (None, 0, 1, 2) for d in (0, 4, 8)]
 class Net(nn.Module):
     """obs [T, N, D] -> action distribution; kind as in the module docstring"""
 
-    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None, m=3):
+    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None, m=3, link=False):
         super().__init__()
         ours = kind == "ppo_cti"
-        self.m = m
+        self.m, self.link = m, link
         self.kind, self.memory = kind, ours if memory is None else memory
         self.asym, self.aux = ours if asym is None else asym, ours if aux is None else aux
-        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux, m=m)
+        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux, m=m, link=link)
         self.dim_ctx = dim
         if self.memory:
             self.inp, self.gru = nn.Linear(dim, h), nn.GRU(h, h)
             self.dim_ctx = dim + h
-        out = {"ppo_cti": m + 9, "ppo_rate": 4}.get(kind, len(DISCRETE))
+        out = {"ppo_cti": m + 9 + link, "ppo_rate": 4}.get(kind, len(DISCRETE))
         self.pi = mlp(self.dim_ctx, h, out, .01)
         with torch.no_grad():                         # everyone starts near one move per 300 s of each kind
             if ours:
@@ -208,6 +212,10 @@ class Net(nn.Module):
                 self.pi[-1].bias[:3] = math.log(1 / 14)
             else:
                 self.pi[-1].bias[:3] = math.log(60 / 3)
+        if link:
+            g = json.loads((Path(__file__).resolve().parents[1] / "docs/stage_gain.json").read_text())["gain_s"]
+            self.register_buffer("gain", torch.tensor(g).clamp(0, 60) / 60)
+            self.beta = nn.Parameter(torch.full((m,), math.log(10.)))      # full gain in a certain stage = ten times the rate
         self.v = mlp(self.dim_ctx + (hid_dim if self.asym else 0), h, 1)
         self.phase = mlp(self.dim_ctx, h, len(PHASES)) if self.aux else None
         self.logstd = nn.Parameter(torch.full((4,), math.log(.5)))
@@ -224,20 +232,32 @@ class Net(nn.Module):
     def dist(self, c, ip_ok):
         z = self.pi(c)
         if self.kind == "ppo_cti":
-            rate = torch.exp(z[..., :self.m].clamp(-9, math.log(1.0)))
+            lograte = z[..., :self.m]
+            if self.link:                             # the stage output is trained on the stage, not by the policy gradient
+                lograte = lograte + self.beta * (self.phase(c).softmax(-1).detach() @ self.gain)
+            rate = torch.exp(lograte.clamp(-9, math.log(1.0)))
             p = (1 - torch.exp(-rate * DT)).clamp(1e-6, 1 - 1e-6)
-            return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:])
+            return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:self.m + 9])
         if self.kind == "ppo_rate":
             return Normal(z, self.logstd.exp())
         ban = torch.tensor([m == 0 for m, _ in DISCRETE])
         return Categorical(logits=z.masked_fill(ban & (ip_ok[..., None] < .5), -1e9))
+
+    def paired(self, c, p, port_moves):
+        """link: the session cut (3) when the MAVLink port (1) moves in the same decision"""
+        if not self.link:
+            return p
+        both = torch.sigmoid(self.pi(c)[..., -1]).clamp(1e-6, 1 - 1e-6)
+        return torch.cat([p[..., :3], torch.where(port_moves > .5, both, p[..., 3])[..., None], p[..., 4:]], -1)
 
     def sample(self, c, ip_ok, greedy=False):
         """action tensor (float) [.., A] and what the environment needs"""
         d = self.dist(c, ip_ok)
         if self.kind == "ppo_cti":
             p, k = d
-            m = (torch.rand_like(p) < p).float()      # the move intensity is itself random at use, greedy or not
+            u = torch.rand_like(p)
+            p = self.paired(c, p, (u[..., 1] < p[..., 1]).float())
+            m = (u < p).float()                       # the move intensity is itself random at use, greedy or not
             n = k.probs.argmax(-1) if greedy else k.sample()
             return torch.cat([m, n[..., None].float()], -1), m, n
         if self.kind == "ppo_rate":
@@ -251,6 +271,7 @@ class Net(nn.Module):
         d = self.dist(c, ip_ok)
         if self.kind == "ppo_cti":
             p, k = d
+            p = self.paired(c, p, a[..., 1])
             q = p.clamp(1e-6, 1 - 1e-6)
             m = a[..., :self.m]
             live = (p > 0).float()

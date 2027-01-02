@@ -26,6 +26,8 @@ OURS = dict(lr=1e-3, epochs=6, ent=.001)
 LEARNERS = json.loads((ROOT / "docs/stage_learners.json").read_text())      # tuned with equal effort, §45
 LEARNERS |= {"ppo_cti": ["ppo_cti", OURS], "ppo_nocti": ["ppo_cti", OURS | {"cti": False}],
              "no_memory": ["ppo_cti", OURS | {"memory": False}], "no_phase": ["ppo_cti", OURS | {"aux": False, "asym": False}]}
+if G.WORLD.get("wide"):
+    LEARNERS |= {"ppo_link": ["ppo_cti", OURS | {"link": True}], "ppo_link_nocti": ["ppo_cti", OURS | {"link": True, "cti": False}]}
 LEARNERS |= {f"noip_{a}": [LEARNERS[a][0], LEARNERS[a][1] | {"ip_max": 0}] for a in ("ppo_cti", "ppo_nocti")}
 CURVES = ((1,), (0, 1)) + (((1, 3), (1, 3, 6), (1, 3, 5, 6)) if G.WORLD.get("wide") else ())
 RULES = ("constant", "periodic", "cti_threshold", "cti_stage")
