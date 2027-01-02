@@ -24,7 +24,7 @@
 | Place exchange (`hop_target=decoy`) | shuffling and deception | the service takes the port of a decoy, a decoy takes the old port, the other decoys get new ports | 40,000, one of n places at each move | the attacker's list of "decoy" and "real" becomes wrong | H4; the original design's service swap | a new check of all candidates |
 | Telemetry rates (`fc_stream_div`) | diversity | message rates | 6 groups of messages, 1 to 10 per second | fingerprinting by rate only | U9 | none measured |
 | Web password (`web_cred_rot`) | credential rotation | password of `admin` | 32^20 = 2^100 | credential access | NIST SP 800-160 v2r1, non-persistence (our reading) | not found by guessing |
-| Wi-Fi key (`wifi_psk_rot`) | credential rotation | WPA2 key | 31^20, about 2^99 | initial access | M6 (threat); our reading as MTD | ground only, refused in flight |
+| Wi-Fi key (`wifi_psk_rot`) | credential rotation | WPA2 key | 31^20, about 2^99 | initial access | M6 (threat); our reading as MTD | ground only in this form; in flight: section 7 |
 | Wi-Fi channel (`wifi_chan_hop`) | shuffling | 2.4 GHz channel | 3 | listening, deauthentication | U3 | ground only, refused in flight |
 | Source block, rate limit (`src_quarantine`, `rate_limit`) | not MTD: access control | nothing moves | none | stops outsiders, slows brute force | | needed so that MTD is not credited with their effect |
 
@@ -75,3 +75,16 @@ Knowledge is kept per item. A move makes one item wrong, and the attacker finds 
 | Game-theoretic basis | Stackelberg game on measured payoffs | `tifs/game.py` | `test_game.py` |
 | Real firmware and network | DVD-lite with ArduCopter SITL | `mtd/stage_run.py`, `infra_stacks/` | flight runs |
 | Legitimate control survives | old endpoint kept 3.2 s, member probes, heartbeat | `multi_mtd.py`, `live_parts.py:member_loop` | `tools/stage_report.py --check-only` on flight runs |
+
+## 7. Against an attacker who is already inside (2027-01-03, EVAL_CRITERIA §47b)
+
+Sections 2 and 4 are about what an attacker has to find. An attacker who opens one connection and keeps it is not reached by any of it. Four mechanisms were added. Code: `mtd_internal/session_mtd.py`, `mission_restore.py`; model: `tifs/stage_sim.py` (`WIDE`); tests: `test_session_mtd.py`, `test_stage_sim.py`.
+
+| Technique | Layer | What changes | Attack stage hindered | Basis | State |
+|---|---|---|---|---|---|
+| `mav_session_reset` | MAVLink session | connections opened before the reset are cut; waits for the end of a running move's overlap | reading, tampering, after the takeover, but only together with a port move and decoys | DESIR drops traffic to old addresses; here by connection number (connmark) | tested in a real kernel, not yet on the DVD |
+| `mission_refresh` | vehicle | own mission and AUTO mode written back when they differ | after the takeover | snapshot restore of a quadrotor, FIRED (arXiv 1702.06595); rejuvenation, arXiv 2308.14139. We restore the mission, not the firmware | tested against the decoy autopilot; 5 s in the simulator is an assumption |
+| `wifi_key_rot` in flight | radio | AP accepts both keys, members change over, old key removed (`reload_wpa_psk`) | every stage, for an attacker with a stolen key; none for an attacker on a member device | hostapd multi-key file | commands tested without radio; length of the link gap not measured |
+| `web_cred_rot` | ground station | password of `admin` | until the password is broken | section 2 | on the DVD since §43 |
+
+Seen in the literature and not added: frequency hopping (Zhou, arXiv 2506.07392; five simulated channels, one second each) evicts listeners and jammers, not an associated insider, and no such attack is in our runs; permuted MAVLink command numbers (Davanian 2017) need a rebuilt firmware for every change; MAVLink 2 signing is access control and would end the attack without any movement. Service swap is the place exchange of section 3.
