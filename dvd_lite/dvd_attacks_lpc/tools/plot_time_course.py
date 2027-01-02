@@ -98,7 +98,7 @@ def mission(_name):
     S.panel(a, "a", _("임무 한 번의 고도", "altitude of one mission"))
     S.panel(b, "b", _("임무 한 번의 진행", "progress of one mission"))
     arms = ["none", "constant", "ppo_nocti", "ppo"]
-    c.axhspan(0, 73, color="#0072B2", alpha=.10, lw=0, zorder=0)
+    c.axhspan(0, 69.5, color="#0072B2", alpha=.10, lw=0, zorder=0)
     for i, (sc, ko, en) in enumerate(GOALS):
         for j, arm in enumerate(arms):
             v = np.array(sorted(x[1] for x in d[sc][arm]))
@@ -109,14 +109,14 @@ def mission(_name):
                 c.plot(x[q], v[q], ls="none", marker=kw["marker"], ms=kw["markersize"], color=kw["color"], mec=kw["color"],
                        mfc=kw["color"] if hit else "white", mew=.9 * k, zorder=4, label=(kw | earlier(arm))["label"] if i == 0 and hit else None)
             c.plot([x0 - .08, x0 + .08], [np.median(v)] * 2, color=kw["color"], lw=1.6 * k, ls="-", marker="None", zorder=3)
-    c.set(ylabel=_("기체가 바뀐 시각 (초)", "time the vehicle was changed (s)"), ylim=(0, 318), xlim=(-.5, 3.5))
+    c.set(ylabel=_("기체 변경이 확인된 시각 (초)", "vehicle change confirmed (s)"), ylim=(0, 318), xlim=(-.5, 3.5))
     c.set_yticks([0, 60, 120, 180, 240, 300], ["0", "60", "120", "180", "240", _("끝까지\n지켜짐", "never")])
     c.set_xticks(range(4), [_(q[1].replace("→", "뒤").replace("\n뒤 ", " 뒤\n"), q[2]) for q in GOALS])
     c.tick_params(axis="x", length=0)
-    c.text(3.47, 36, _("경로점 비행이 남아 있는 구간 (계산값)", "waypoint leg still flying (derived)"), ha="right", va="center", fontsize=small, color="#005A8C")
+    c.text(3.47, 36, _("경로점 비행이 끝나기 전 (실측)", "waypoint leg still flying (measured)"), ha="right", va="center", fontsize=small, color="#005A8C")
     S.panel(c, "c", _("공격 시작부터 기체가 바뀔 때까지 (목표별 5회, 가로선은 중앙값)", "from attack start to vehicle change (5 runs each, bar = median)"))
     fig.legend(*c.get_legend_handles_labels(), loc="outside lower center", ncols=4)
-    S.headline(fig, "공격이 기체를 바꾼 때는 경로점 비행이 끝난 뒤로 계산된다", "테스트베드 실측, (a)(b) 비행 1회(12/15), (c) 정책마다 30회 중 기체를 바꾸는 목표 20회(12/31)")
+    S.headline(fig, "기체를 바꾼 공격 74회 중 73회는 경로점 비행이 끝난 뒤였다", "테스트베드 실측, (a)(b) 비행 1회(12/15), (c) 정책마다 30회 중 기체를 바꾸는 목표 20회(12/31)")
     return fig
 
 

@@ -14,7 +14,9 @@ def test_onset_is_the_block_s():
     assert v == [L.onset(b) for b in range(60)] and 20 <= min(v) and max(v) <= 60 and len(set(v)) > 50
 
 
-def test_command_names_arm_block_and_scenario():
+def test_command_names_arm_block_and_scenario(monkeypatch):
+    for k in ("ARMS", "SEED", "command", "environment"):   # setup() changes campaign_b; put it back after the test
+        monkeypatch.setattr(C.B, k, getattr(C.B, k))
     C.setup("main", ["x", "main"])
     c = C.command("ppo_cti", 7, 0, "/o", {})
     assert c[c.index("--arm") + 1] == "ppo_cti" and c[c.index("--block") + 1] == "7" and c[c.index("--seed") + 1] == "6007"
