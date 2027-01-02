@@ -50,9 +50,10 @@ class TimingEnv:
     m = len(MOVERS)                                   # number of moving mechanisms; 7 with wide=True
 
     def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, key_max=KEY_MAX, off=(), **world):
-        self.ip_max, self.key_max, self.off = ip_max, key_max, list(off)     # off: mechanisms that may not act
+        self.ip_max, self.key_max = ip_max, key_max
         self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
         self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
+        self.off = [k for k in off if k < self.m]     # mechanisms that may not act
         self.steps = self.sim.flight_s // DT
         self.dim = self.reset(np.full(n, .01)).shape[1]
 

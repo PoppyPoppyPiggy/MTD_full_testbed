@@ -16,7 +16,7 @@ from tifs import stage_agents as G  # noqa: E402
 from tifs.stage_sim import ENTRIES  # noqa: E402
 
 P = dict(attacker="persist", operator_s=30.0, wide=True)
-WORLDS = {"persist 30 s": P, "no key change": P | dict(key_max=0), "operator 10 s": P | dict(operator_s=10.0), "operator 60 s": P | dict(operator_s=60.0),
+WORLDS = {"persist 30 s": P, "no key change": P | dict(key_max=0), "no web": P | dict(off=(2, 4)), "operator 10 s": P | dict(operator_s=10.0), "operator 60 s": P | dict(operator_s=60.0),
           "operator 90 s": P | dict(operator_s=90.0), "follow": P | dict(attacker="follow"), "hold": P | dict(attacker="hold")}
 
 
@@ -37,7 +37,7 @@ def one(job):
             for m in x:
                 r.setdefault(m, np.zeros(n))[k] = x[m][k]
     else:
-        r = G.run(env(name != "ppo_nocti"), C.load_policy((old if arm != name else out) / f"{name}_{seed}.pt"), price)
+        r = G.run(env(not name.endswith("nocti")), C.load_policy((old if arm != name else out) / f"{name}_{seed}.pt"), price)
     way = np.array([ENTRIES[i // 24 % 2] for i in range(n)])  # as StageSim deals them out
     return dict(world=world, arm=arm, seed=seed, **{m: float(r[m].mean()) for m in ("U", "J", "P", "R", "moves")},
                 **{f"{m}_{e}": float(r[m][way == e].mean()) for m in "PR" for e in ENTRIES})
@@ -45,7 +45,7 @@ def one(job):
 
 if __name__ == "__main__":
     out, old, n = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 480
-    arms = ["none", "constant", "cti_stage", "ppo_nocti", "ppo_cti", "ppo_nocti §45", "ppo_cti §45"]
+    arms = ["none", "constant", "cti_stage", "ppo_nocti", "ppo_cti", "ppo_link_nocti", "ppo_link", "ppo_nocti §45", "ppo_cti §45"]
     arms = [a for a in arms if not a.endswith("§45") or (old / f"{a.split()[0]}_0.pt").exists()]
     with ProcessPoolExecutor(4) as ex:
         rows = list(ex.map(one, [(out, old, w, a, s, n) for w in WORLDS for a in arms for s in range(5)]))
