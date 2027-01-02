@@ -19,7 +19,7 @@ import session_mtd as sm  # noqa: E402
 from tifs import wifi_attacker as wa  # noqa: E402
 from tifs.config import ATTACKER, CC_WIFI_IP, GCS, GCS_WIFI_IP, MAV_PORT  # noqa: E402
 from tifs.pcapio import packets  # noqa: E402
-from tifs.testbed import fc_state, pid, prepare, run_attack  # noqa: E402
+from tifs.testbed import fc_state, pid, prepare, run_attack, sh  # noqa: E402
 
 HOLD = """
 import socket,time
@@ -58,6 +58,7 @@ def main(out, n):
         mission = sm.MissionRefresh()
         r["mission"]["save"] = mission.save()
         r["mission"]["intact"] = [mission.refresh() for _ in range(3)]
+        sh(f"docker cp {HERE.parent / 'cti/attack_lib.py'} {ATTACKER}:/tmp/attack_lib.py", check=True)
         r["before"] = fc_state()
         run_attack("waypoint_inject", 20, 1.0, wa.endpoints())
         r["injected"] = fc_state()
