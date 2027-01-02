@@ -2,7 +2,7 @@
 """What the drone really flew during a run, read from the C2 link capture (RUN/wifi.pcap: flight controller -> ground station).
 
   mission_track.py RUN_DIR ...      writes RUN/mission_track.json and prints one line per run
-Per second from the attack start: flight mode, armed, waypoint in work, altitude, ground speed, battery.
+Per second of the attacker's clock (the clock of P and R) from the attack start: flight mode, armed, waypoint in work, altitude, ground speed, battery.
 route_s    seconds of the attack time spent flying the own route: AUTO, armed, and the waypoint number moved in the last 10 s,
            before the vehicle was first changed.  R_route = route_s / window.  Seconds without telemetry count as not flown.
 """
@@ -57,6 +57,21 @@ def per_second(tel, t0, n, hold_s=3.0):
     return rows
 
 
+def attack_seconds(pauses, t0, n):
+    """wall-clock seconds from the attack start that the attacker's clock counted: the seconds in which the harness stopped
+    it to read the vehicle state are left out, so second s here is second s of R and P"""
+    gaps, before = [], 0.0
+    for end, total in pauses:
+        gaps.append((end - t0 - (total - before), end - t0))
+        before = total
+    out, w = [], 0
+    while len(out) < n:
+        if not any(a <= w + .5 < b for a, b in gaps):
+            out.append(w)
+        w += 1
+    return out
+
+
 def route_seconds(rows, changed_s=None, moved_s=10):
     """seconds (list of 0/1) on the own route"""
     wp, out = rows["wp"], []
@@ -81,7 +96,8 @@ def track(run):
     meta = json.loads((run / "meta.json").read_text())
     t0, T, o = meta["t_attack_start"], int(meta["window_s"]), outcome(meta)
     ch = o["changed_s"]
-    rows = per_second(telemetry(run / "wifi.pcap"), t0, T)
+    keep = attack_seconds((meta.get("attacker") or {}).get("pauses", ()), t0, T)
+    rows = {k: [v[w] for w in keep] for k, v in per_second(telemetry(run / "wifi.pcap"), t0, keep[-1] + 1).items()}
     on = route_seconds(rows, ch)
     last = max((w for w in rows["wp"] if w is not None), default=None)
     res = {"run_id": meta["run_id"], "arm": meta["arm"], "block": meta["block"], "scenario": meta["scenario"], "window_s": T, **o,

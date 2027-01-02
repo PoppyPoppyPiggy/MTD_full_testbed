@@ -70,3 +70,11 @@ def test_verdict_reads_runs(tmp_path):
 
 def np_mean(x):
     return sum(x) / len(x)
+
+
+def test_pauses_are_left_out_of_the_attack_time():
+    from tifs.metrics.progress import attack_clock
+    pauses = [[1050.0, 10.0], [1100.0, 30.0]]                # stopped over 40-50 s and 80-100 s
+    k = M.attack_seconds(pauses, 1000.0, 90)
+    assert len(k) == 90 and k[39] == 39 and k[40] == 50 and k[70] == 100
+    assert all(abs(attack_clock(1000 + w + .5, pauses) - 1000 - i - .5) < 1e-6 for i, w in enumerate(k))
