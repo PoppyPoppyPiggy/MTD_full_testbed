@@ -115,6 +115,15 @@ class WifiKeyRotation:
             time.sleep(.05)
         return False
 
+    def restore(self, key="1234567890"):
+        """after the run: back to one fixed key, as the harness expects it"""
+        self.run(f"docker exec {CC} sed -i 's#^wpa_psk_file=.*#wpa_passphrase={key}#' /etc/hostapd.conf", check=True)
+        self.run(f"docker exec {CC} pkill -HUP -x hostapd", check=True)
+        for member, dev in MEMBERS:
+            self.run(f"docker exec {member} wpa_cli -i {dev} set_network 0 psk '\"{key}\"'", check=True)
+            self.run(f"docker exec {member} wpa_cli -i {dev} reassociate", check=True)
+        self.key = None
+
     def rotate(self):
         """in flight.  A member that does not come back with the new key keeps the old one alive: losing the flight link is
         worse than a key that stays one period longer."""
