@@ -58,3 +58,40 @@ def test_moves_keep_their_spacing_and_same_seed_same_result():
     s = play([1, 1, 1], 0.0, min_gap_s=5.0)
     assert s.n_moves.max() <= 320 / 5
     assert np.array_equal(play([0, .05, .02], .5).progress(), play([0, .05, .02], .5).progress())
+
+
+def test_connection_survives_moves_unless_they_cut():
+    for cut, up in ((False, True), (True, False)):
+        w = World(np.random.default_rng(0), cut)
+        w.now = 10.0
+        w.move("mav_port_hop", 0.5)
+        w.now = 12.0
+        assert w.connected(5.0)                                   # both places are open during the overlap
+        w.now = 20.0
+        assert w.connected(5.0) is up and w.connected(15.0)       # opened after the move: not affected
+    w = World(np.random.default_rng(0))
+    for t in (10.0, 20.0):
+        w.now = t
+        assert w.connected(5.0)
+        w.move("ip_shuffle")
+    assert not w.connected(5.0)                                   # as built, the second address move removes the first address
+
+
+def test_persistent_attacker_and_operator():
+    kw = dict(attacker="persist", operator_s=30.0, attack_s=300)
+    for cut in (False, True):                                     # no moves: taken again every time, and never for ever
+        s = play((0, 0, 0), 0, cut=cut, **kw)
+        for r, p in zip(s.rec, s.path_id):
+            if PATHS[p][-1] in ("waypoint_inject", "mode_inject"):
+                assert len(r["lost"]) >= 3
+            if PATHS[p][-1] == "flight_termination" and r["lost"]:
+                assert len(r["lost"]) == 1 and np.isinf(r["lost"][0][1])
+    keep = {c: play((0, .05, 0), 0, cut=c, **kw).mission_kept().mean() for c in (False, True)}
+    assert keep[True] > keep[False] + .05                         # port moves alone help only when they end connections
+
+
+def test_once_taken_moves_change_nothing_for_the_old_attacker():
+    s = play((0, 0, 0), 0)
+    assert all(len(r["lost"]) <= 1 for r in s.rec)
+    assert np.allclose(s.mission_kept(), [1 - max(0, 300 - (r["changed"] - a)) / 300 if r["changed"] is not None else 1
+                                           for r, a in zip(s.rec, s.start)])

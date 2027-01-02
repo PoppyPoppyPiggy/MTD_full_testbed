@@ -3,9 +3,12 @@
 simulator (docs/STAGE_SIM.md), compared with the same flight without it.
 
   attack_mtd_matrix.py OUT.json [FLIGHTS]
-Value = added seconds until the attacker reaches its goal (300 s when it does not), mean over the flights in which the stage
-came up, 95 % interval from resampled flights.  The attack is the whole flight; the action knows the real stage (no CTI),
-so the table shows what timing is worth at best.
+Values, mean over the flights in which the stage came up, 95 % interval from resampled flights:
+  delay_s    added seconds until the attacker reaches its goal (300 s when it does not)
+  mission_s  added seconds in which the vehicle flies its own mission (of 300 s of attack)
+for three cases: the attacker and the moves of the testbed today; an attacker that keeps its connection and takes the vehicle
+again after the operator got it back (30 s), against the same moves; and against moves that end open connections.
+The attack is the whole flight; the action knows the real stage (no CTI), so the table shows what timing is worth at best.
 """
 import json
 import sys
@@ -21,16 +24,20 @@ from tifs.stage_sim import PATHS, StageSim  # noqa: E402
 
 READ, ACT = {"mavlink_fingerprint", "param_extract", "mission_extract", "cc_bruteforce"}, \
     {"waypoint_inject", "mode_inject", "flight_termination", "battery_spoof"}
-STAGES = ("scan", "gap_scan", "read", "gap_read", "act")
+WORLDS = {"today": {}, "persist": dict(attacker="persist", operator_s=30.0), "persist_cut": dict(attacker="persist", operator_s=30.0, cut=True)}
+STAGES = ("scan", "gap_scan", "read", "gap_read", "act", "held")
 ACTIONS = {"ip": ((1, 0, 0), 0), "mav_port": ((0, 1, 0), 0), "web_port": ((0, 0, 1), 0), "all": ((1, 1, 1), 0),
            "mav_port_decoys": ((0, 1, 0), 8), "all_decoys": ((1, 1, 1), 8)}
 
 
-def stage(ph):
+def stage(ph, taken):
+    tech = ph.split("|")[-1]
+    if ph == "done" or (ph.startswith("dwell") and tech in ACT):
+        return "held" if taken else None              # the vehicle has been changed and the attacker is not acting
     if ph == "full":
         return "scan"
     if ph.startswith("dwell"):
-        return "gap_scan" if ph.endswith("full") else "gap_read"
+        return "gap_scan" if tech == "full" else "gap_read"
     return "read" if ph in READ else "act" if ph in ACT else None
 
 
@@ -39,42 +46,41 @@ def goal_time(s):
 
 
 def cell(job):
-    st, act, n = job
-    s = StageSim(F.load(ROOT / "docs/evidence/campaign_b_sim"), n, 77)
+    """world, stage, action (None = never; stage "decoys" = decoys only) -> delay and mission seconds, flights with the stage"""
+    world, st, act, n = job
+    s = StageSim(F.load(ROOT / "docs/evidence/campaign_b_sim"), n, 77, **WORLDS[world])
     s.reset()
-    who, dec = ACTIONS[act] if act else ((0, 0, 0), 0)
-    if act is None and st:
-        dec = 8
-    rng, done, wait = np.random.default_rng(5), np.zeros(n, bool), rng_wait(n)
-    since = np.full(n, -1)
+    who, dec = ACTIONS[act] if act else ((0, 0, 0), 8 if st == "decoys" else 0)
+    done, since = np.zeros(n, bool), np.full(n, -1)
+    wait = np.random.default_rng(6).integers(0, 4, n)  # seconds into the stage
     while not s.done:
-        here = np.array([stage(p) == st for p in s.phase]) if act else np.zeros(n, bool)
+        here = np.array([stage(p, bool(r["lost"])) == st for p, r in zip(s.phase, s.rec)]) if act else done & False
         since = np.where(here, since + 1, -1)
-        go = here & ~done & (since >= wait)           # some seconds into the stage
+        go = here & ~done & (since >= wait)
         done |= go
         s.step(go[:, None] * np.array(who, float), np.full(n, dec / 8))
-    return goal_time(s), done
-
-
-def rng_wait(n):
-    return np.random.default_rng(6).integers(0, 4, n)
+    return goal_time(s), 300 * s.mission_kept(), done
 
 
 if __name__ == "__main__":
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 1200
-    jobs = [(None, None, n), ("decoys", None, n)] + [(st, a, n) for a in ACTIONS for st in STAGES]
+    jobs = [(w, st, a, n) for w in WORLDS for st, a in [(None, None), ("decoys", None)] + [(st, a) for a in ACTIONS for st in STAGES]]
     with ProcessPoolExecutor(4) as ex:
-        r = dict(zip([j[:2] for j in jobs], ex.map(cell, jobs)))
-    base = {0: r[None, None][0], 8: r["decoys", None][0]}
-    out = {"flights": n, "goal_time_none": float(base[0].mean()), "goal_time_decoys_only": float(base[8].mean()), "cells": {}}
-    rng = np.random.default_rng(1)
-    for a, (_, dec) in ACTIONS.items():
-        for st in STAGES:
-            t, d = r[st, a]
-            x = (t - base[dec])[d]
-            bs = x[rng.integers(0, len(x), (2000, len(x)))].mean(1)
-            out["cells"][f"{a}|{st}"] = {"added_s": float(x.mean()), "ci95": [float(v) for v in np.percentile(bs, (2.5, 97.5))], "n": int(d.sum())}
+        r = dict(zip([j[:3] for j in jobs], ex.map(cell, jobs)))
+    out, rng = {"flights": n, "worlds": {}}, np.random.default_rng(1)
+    for w in WORLDS:
+        base = {0: r[w, None, None], 8: r[w, "decoys", None]}
+        o = out["worlds"][w] = {k: {"none": float(base[0][j].mean()), "decoys_only": float(base[8][j].mean()), "cells": {}}
+                                for j, k in enumerate(("delay_s", "mission_s"))}
+        for a, (_, dec) in ACTIONS.items():
+            for st in STAGES:
+                *v, d = r[w, st, a]
+                for j, k in enumerate(("delay_s", "mission_s")):
+                    x = (v[j] - base[dec][j])[d]
+                    bs = x[rng.integers(0, len(x), (2000, len(x)))].mean(1)
+                    o[k]["cells"][f"{a}|{st}"] = {"added_s": float(x.mean()), "ci95": [float(q) for q in np.percentile(bs, (2.5, 97.5))], "n": int(d.sum())}
+        for k in o:
+            print(w, k, "none", round(o[k]["none"], 1), "decoys only", round(o[k]["decoys_only"], 1))
+            for a in ACTIONS:
+                print(f"  {a:16s}", "  ".join(f"{st} {o[k]['cells'][f'{a}|{st}']['added_s']:+6.1f}" for st in STAGES))
     Path(sys.argv[1]).write_text(json.dumps(out, indent=1))
-    print("none", round(base[0].mean(), 1), "decoys only", round(base[8].mean(), 1))
-    for a in ACTIONS:
-        print(f"{a:16s}", "  ".join(f"{st} {out['cells'][f'{a}|{st}']['added_s']:+6.1f} (n{out['cells'][f'{a}|{st}']['n']})" for st in STAGES))
