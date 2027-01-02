@@ -21,6 +21,11 @@ from tifs import stage_agents as G  # noqa: E402
 DATA, TRAIN = ROOT / "docs/evidence/campaign_b_sim", list(range(18))
 MECHS = [(1,), (2,), (1, 2), (0, 1), (0, 1, 2)]
 RATES = [1 / 1200, 1 / 600, 1 / 300, 1 / 180, 1 / 120, 1 / 90, 1 / 60, 1 / 40, 1 / 30, 1 / 20, 1 / 10]
+WIDE = bool(G.WORLD.get("wide"))                       # seven mechanisms (stage_sim.WIDE, §47)
+if WIDE:
+    MECHS = [(1,), (1, 3), (1, 6), (1, 3, 5), (1, 3, 6), (1, 3, 5, 6), (0, 1, 2, 3, 4, 5, 6)]
+REACT = [(1,), (1, 3), (1, 3, 6), (1, 3, 5, 6)] if WIDE else [(1,), (1, 2)]
+SCAN, ATTACK = ((1,), (1, 3), (1, 6)), ((0,), (3,), (6,), (1, 3), (1, 3, 5), (1, 3, 6), (1, 3, 5, 6))
 PERIODS = [900, 600, 300, 180, 120, 90, 60, 45, 30, 20, 10]
 
 
@@ -29,7 +34,7 @@ def grid(columns):
     yield from (("constant", (x, m, d)) for x, m, d in product(RATES, MECHS, (0, 2, 4, 6, 8)))
     yield from (("periodic", (x, m, d)) for x, m, d in product(PERIODS, MECHS, (4, 8)))
     for (col, above, ths), avg, prob, gap, m in product(
-            ((b, False, (.05, .1, .2, .3, .5)), (r, True, (.2, .3, .4, .5, .7))), (None, 0, 1, 2), (.1, .3, 1.0), (5, 30, 60, 120), ((1,), (1, 2))):
+            ((b, False, (.05, .1, .2, .3, .5)), (r, True, (.2, .3, .4, .5, .7))), (None, 0, 1, 2), (.1, .3, 1.0), (5, 30, 60, 120), REACT):
         yield from (("cti_threshold", (col, avg, th, above, prob, gap, m, 8)) for th in ths)
 
 
@@ -39,7 +44,7 @@ def grid(columns):
         scan = pick([(r, True, pick((.2, .3, .4, .5, .7))), (b, False, pick((.1, .2, .3, .5)))])
         attack = pick([(b, False, pick((.03, .05, .1, .2, .3))), (r, False, pick((.02, .05, .1)))])
         yield "cti_stage", tuple((c, pick((None, 0, 1, 2)), th, up, pick(g)) for (c, up, th), g in
-                                 ((scan, (30, 60, 120, 300)), (attack, (5, 30, 60, 120)))) + (pick((4, 8)),)
+                                 ((scan, (30, 60, 120, 300)), (attack, (5, 30, 60, 120)))) + (pick((4, 8)),) + ((pick(SCAN), pick(ATTACK)) if WIDE else ())
 
 
 def score(job):

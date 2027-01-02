@@ -95,3 +95,41 @@ def test_once_taken_moves_change_nothing_for_the_old_attacker():
     assert all(len(r["lost"]) <= 1 for r in s.rec)
     assert np.allclose(s.mission_kept(), [1 - max(0, 300 - (r["changed"] - a)) / 300 if r["changed"] is not None else 1
                                            for r, a in zip(s.rec, s.start)])
+
+
+def test_wide_set_ends_connections_and_gives_the_vehicle_back():
+    w = World(np.random.default_rng(0), wide=True)
+    w.now = 10.0
+    w.move("mav_session_reset")
+    assert not w.connected(5.0) and w.connected(11.0) and w.finds("mav", (0, 0)) == "real"
+    w.now = 30.0
+    w.move("mav_port_hop", 0.5)
+    w.move("mav_session_reset")
+    w.now = 32.0
+    assert w.connected(11.0)                                      # the old port is open until 33.2 s ...
+    w.now = 34.0
+    assert not w.connected(11.0) and not w.connected(32.5)        # ... and what came in through it goes too
+    kw = dict(attacker="persist", operator_s=np.inf, wide=True)
+    none = play([0] * 7, 0, **kw)
+    fresh = play([0, 0, 0, 0, 0, .05, 0], 0, **kw)                   # the stored mission is written again about every 20 s
+    both = play([0, .05, 0, .05, 0, .05, 0], 0.5, **kw)
+    # alone it helps little: the open connection takes the vehicle again at once
+    assert none.mission_kept().mean() < fresh.mission_kept().mean() < both.mission_kept().mean() - .1
+    dead = [i for i, p in enumerate(fresh.path_id) if PATHS[p][-1] == "flight_termination"]
+    assert all(np.isinf(fresh.rec[i]["lost"][0][1]) for i in dead)
+    rot = play([0, 0, 0, 0, .2, 0, 0], 0, **kw)
+    web = [i for i, p in enumerate(rot.path_id) if "cc_bruteforce" in PATHS[p]]
+    assert all(not rot.rec[i]["lost"] for i in web)
+
+
+def test_wide_set_unused_changes_nothing():
+    a, b = (play(p, 0.5, wide=w) for p, w in (((.02, .02, .02), False), ([0] * 7, True)))
+    c = play((0, 0, 0), 0.5)
+    assert np.array_equal(b.progress(), c.progress()) and not np.array_equal(a.progress(), c.progress())
+
+
+def test_new_wifi_key_stops_a_stolen_key_only():
+    s = play([0] * 6 + [1], 0, n=96, attacker="persist", operator_s=30.0, wide=True)
+    r = play([0] * 7, 0, n=96, attacker="persist", operator_s=30.0, wide=True)
+    key = np.array([e == "key" for e in s.entry])
+    assert key.mean() == .5 and (s.progress()[key] == 0).all() and np.array_equal(s.progress()[~key], r.progress()[~key])

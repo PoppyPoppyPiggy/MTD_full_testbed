@@ -2,7 +2,7 @@
 
   TimingEnv     n flights, one decision every 5 s, observation = classifier output now and averaged over 5/20/60 s,
                 own recent moves, decoys, IP moves left, and the price of a move
-  rules         constant, periodic, cti_threshold: functions (env) -> (p_move[n, 3], decoys[n])
+  rules         constant, periodic, cti_threshold: functions (env) -> (p_move[n, movers], decoys[n])
   Net + train   on-policy learners: "a2c", "ppo_discrete" (one mechanism or hold, 0/4/8 decoys), "ppo_rate" (the earlier
                 Gaussian move rate, at most one move per 20 s), "ppo_cti" (this work); and train_dqn
 This work ("ppo_cti"): the policy sets a move intensity per mechanism and learns from the likelihood of the moves that
@@ -21,6 +21,7 @@ from torch.distributions import Categorical, Normal
 
 from .stage_sim import MOVERS, PATHS, StageSim
 
+KEY_MAX = 2                                           # Wi-Fi key changes per flight, provisional until the link gap is measured (§47)
 DT, IP_MAX = 5, 2                                     # s per decision; IP moves per flight (outage budget, §45)
 PRICES = (.001, .003, .01, .03)
 WORLD = json.loads(os.environ.get("TIFS_STAGE_WORLD", "{}"))   # StageSim options for every environment: attacker, cut, operator_s
@@ -43,10 +44,12 @@ def phase_id(p):
 
 
 class TimingEnv:
+    m = len(MOVERS)                                   # number of moving mechanisms; 7 with wide=True
+
     def __init__(self, fit, n, seed, flight_s=900, cti=True, ip_max=IP_MAX, **world):
         self.ip_max = ip_max
         self.sim = StageSim(fit, n, seed, flight_s=flight_s, min_gap_s=DT, **{**WORLD, **world})
-        self.n, self.cti_on, self.flight_s = n, cti, flight_s
+        self.n, self.cti_on, self.flight_s, self.m = n, cti, flight_s, len(self.sim.movers)
         self.steps = self.sim.flight_s // DT
         self.dim = self.reset(np.full(n, .01)).shape[1]
 
@@ -55,18 +58,21 @@ class TimingEnv:
         self.x = self.sim.reset(np.arange(self.n) // len(PRICES) % len(PATHS))
         x = self.x[:, :11]
         self.avg = [x.copy() for _ in range(3)]
-        self.last = np.full((self.n, 3), -1e3)
+        self.last = np.full((self.n, self.m), -1e3)
         return self.obs()
 
     def ip_left(self):
         return self.ip_max - self.sim.n_moves[:, 0]
+
+    def key_left(self):
+        return KEY_MAX - self.sim.n_moves[:, 6]
 
     def obs(self):
         s = self.sim
         cti = np.concatenate([self.x[:, :23], *self.avg], 1) * (1.0 if self.cti_on else 0.0)
         own = np.stack([*np.exp(-(s.t - self.last.T) / 30.0), *np.exp(-(s.t - self.last.T) / 120.0),
                         getattr(s, "decoy_n", np.zeros(self.n)) / 8.0, self.ip_left() / IP_MAX,
-                        (np.log10(self.price) + 2.25) / .75], 1)
+                        (np.log10(self.price) + 2.25) / .75, *([self.key_left() / KEY_MAX] if self.m > 3 else [])], 1)
         return np.concatenate([cti, own], 1).astype(np.float32)
 
     def hidden(self):
@@ -81,6 +87,8 @@ class TimingEnv:
         s, loss = self.sim, np.zeros(self.n)
         p = p_move.copy()
         p[self.ip_left() <= 0, 0] = 0.0
+        if self.m > 3:
+            p[self.key_left() <= 0, 6] = 0.0
         u, zero = np.asarray(decoys) / 8.0, np.zeros_like(p)
         for k in range(DT):
             self.x, go = s.step(p if k == 0 else zero, u)
@@ -116,9 +124,11 @@ def run(env, act, price=None):
 
 def constant(rate, mech, decoys):
     """a move of `mech` with a constant Poisson rate"""
-    p = np.zeros(3)
-    p[list(mech)] = 1 - math.exp(-rate * DT)
-    return lambda env, o: (np.tile(p, (env.n, 1)), np.full(env.n, decoys))
+    def act(env, o):
+        p = np.zeros((env.n, env.m))
+        p[:, list(mech)] = 1 - math.exp(-rate * DT)
+        return p, np.full(env.n, decoys)
+    return act
 
 
 def periodic(period, mech, decoys):
@@ -128,7 +138,7 @@ def periodic(period, mech, decoys):
             self.at = np.random.default_rng(5).integers(0, max(1, period // DT), env.n)
 
         def __call__(self, env, o):
-            p = np.zeros((env.n, 3))
+            p = np.zeros((env.n, env.m))
             p[np.ix_((env.sim.t // DT - self.at) % (period // DT) == 0, list(mech))] = 1.0
             return p, np.full(env.n, decoys)
     return Act()
@@ -139,20 +149,21 @@ def cti_threshold(col, avg, th, above, prob, gap, mech, decoys):
     def act(env, o):
         v = env.x[:, col] if avg is None else env.avg[avg][:, col]
         hit = ((v > th) if above else (v < th)) & (env.sim.t - env.last[:, list(mech)].max(1) >= gap)
-        p = np.zeros((env.n, 3))
+        p = np.zeros((env.n, env.m))
         p[np.ix_(hit, list(mech))] = prob
         return p, np.full(env.n, decoys)
     return act
 
 
-def cti_stage(scan, attack, decoys):
+def cti_stage(scan, attack, decoys, scan_mech=(1,), attack_mech=(0,)):
     """two CTI thresholds: the MAVLink port moves when a scan shows, the address when an attack step shows;
     each is (column, average, threshold, above, gap)"""
     def act(env, o):
-        p = np.zeros((env.n, 3))
-        for mech, (col, avg, th, above, gap) in ((1, scan), (0, attack)):
+        p = np.zeros((env.n, env.m))
+        for mechs, (col, avg, th, above, gap) in ((scan_mech, scan), (attack_mech, attack)):
             v = env.x[:, col] if avg is None else env.avg[avg][:, col]
-            p[:, mech] = ((v > th) if above else (v < th)) & (env.sim.t - env.last[:, mech] >= gap)
+            for mech in mechs:
+                p[:, mech] = np.maximum(p[:, mech], ((v > th) if above else (v < th)) & (env.sim.t - env.last[:, mech] >= gap))
         return p, np.full(env.n, decoys)
     return act
 
@@ -177,21 +188,22 @@ DISCRETE = [(m, d) for m in (None, 0, 1, 2) for d in (0, 4, 8)]
 class Net(nn.Module):
     """obs [T, N, D] -> action distribution; kind as in the module docstring"""
 
-    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None):
+    def __init__(self, kind, dim, hid_dim, h=64, memory=None, asym=None, aux=None, m=3):
         super().__init__()
         ours = kind == "ppo_cti"
+        self.m = m
         self.kind, self.memory = kind, ours if memory is None else memory
         self.asym, self.aux = ours if asym is None else asym, ours if aux is None else aux
-        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux)
+        self.args = dict(kind=kind, dim=dim, hid_dim=hid_dim, h=h, memory=self.memory, asym=self.asym, aux=self.aux, m=m)
         self.dim_ctx = dim
         if self.memory:
             self.inp, self.gru = nn.Linear(dim, h), nn.GRU(h, h)
             self.dim_ctx = dim + h
-        out = {"ppo_cti": 3 + 9, "ppo_rate": 4}.get(kind, len(DISCRETE))
+        out = {"ppo_cti": m + 9, "ppo_rate": 4}.get(kind, len(DISCRETE))
         self.pi = mlp(self.dim_ctx, h, out, .01)
         with torch.no_grad():                         # everyone starts near one move per 300 s of each kind
             if ours:
-                self.pi[-1].bias[:3] = math.log(1 / 300)
+                self.pi[-1].bias[:m] = math.log(1 / 300)
             elif kind == "ppo_rate":
                 self.pi[-1].bias[:3] = math.log(1 / 14)
             else:
@@ -212,9 +224,9 @@ class Net(nn.Module):
     def dist(self, c, ip_ok):
         z = self.pi(c)
         if self.kind == "ppo_cti":
-            rate = torch.exp(z[..., :3].clamp(-9, math.log(1.0)))
+            rate = torch.exp(z[..., :self.m].clamp(-9, math.log(1.0)))
             p = (1 - torch.exp(-rate * DT)).clamp(1e-6, 1 - 1e-6)
-            return p * torch.stack([ip_ok, torch.ones_like(ip_ok), torch.ones_like(ip_ok)], -1), Categorical(logits=z[..., 3:])
+            return p * torch.stack([ip_ok] + [torch.ones_like(ip_ok)] * (self.m - 1), -1), Categorical(logits=z[..., self.m:])
         if self.kind == "ppo_rate":
             return Normal(z, self.logstd.exp())
         ban = torch.tensor([m == 0 for m, _ in DISCRETE])
@@ -240,9 +252,9 @@ class Net(nn.Module):
         if self.kind == "ppo_cti":
             p, k = d
             q = p.clamp(1e-6, 1 - 1e-6)
-            m = a[..., :3]
+            m = a[..., :self.m]
             live = (p > 0).float()
-            lp = ((m * q.log() + (1 - m) * (1 - q).log()) * live).sum(-1) + k.log_prob(a[..., 3])
+            lp = ((m * q.log() + (1 - m) * (1 - q).log()) * live).sum(-1) + k.log_prob(a[..., self.m])
             ent = -((q * q.log() + (1 - q) * (1 - q).log()) * live).sum(-1) + k.entropy()
             return lp, ent
         if self.kind == "ppo_rate":
@@ -290,7 +302,7 @@ def gae(r, v, gamma, lam):
 def train(kind, fit, seed, iters=150, n=256, cti=True, ip_max=IP_MAX, lr=3e-4, gamma=.995, lam=.95, epochs=4, ent=.003, log=None, **net_args):
     torch.manual_seed(seed)
     env = TimingEnv(fit, n, 1000 + seed, cti=cti, ip_max=ip_max)
-    net = Net(kind, env.dim, env.hidden()[1].shape[1], **net_args)
+    net = Net(kind, env.dim, env.hidden()[1].shape[1], **{"m": env.m, **net_args})
     opt = torch.optim.Adam(net.parameters(), lr=lr, eps=1e-5)
     T, hist = env.steps, []
     for it in range(iters):
