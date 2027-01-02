@@ -7,6 +7,7 @@
 OUT/rules.json comes from tools/tune_stage_rules.py.
 """
 import json
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -20,7 +21,7 @@ import fit_stage_sim as F  # noqa: E402
 from tifs import stage_agents as G  # noqa: E402
 
 DATA, TRAIN, TEST = ROOT / "docs/evidence/campaign_b_sim", list(range(18)), list(range(18, 30))
-ITERS, SEEDS, FLIGHTS = 100, 10, 960
+ITERS, SEEDS, FLIGHTS = 100, int(os.environ.get("TIFS_SEEDS", 10)), 960     # §47: 5 seeds
 OURS = dict(lr=1e-3, epochs=6, ent=.001)
 LEARNERS = json.loads((ROOT / "docs/stage_learners.json").read_text())      # tuned with equal effort, §45
 LEARNERS |= {"ppo_cti": ["ppo_cti", OURS], "ppo_nocti": ["ppo_cti", OURS | {"cti": False}],
@@ -92,6 +93,8 @@ def verdict(out):
     rows, rng, res = json.loads((out / "test_rows.json").read_text()), np.random.default_rng(45), {}
     for flight, ip_max in ((900, 2), (320, 2), (900, 0)):
         sel = [r for r in rows if (r["flight"], r["ip_max"]) == (flight, ip_max)]
+        if not sel:
+            continue
 
         def by_seed(arm, m, price=None):
             seeds = sorted({r["seed"] for r in sel if r["arm"] == arm})
@@ -139,7 +142,7 @@ if __name__ == "__main__":
         train(out, sys.argv[3], int(sys.argv[4]))
     elif what == "test":
         with ProcessPoolExecutor(4) as ex:
-            rows = [r for x in ex.map(test_seed, [(out, s, f, ip) for f, ip in ((900, 2), (320, 2), (900, 0)) for s in range(SEEDS if ip else 5)]) for r in x]
+            rows = [r for x in ex.map(test_seed, [(out, s, f, ip) for f, ip in ((900, 2), (320, 2), (900, 0)) if ip or (out / "noip_rules.json").exists() for s in range(SEEDS if ip else 5)]) for r in x]
         (out / "test_rows.json").write_text(json.dumps(rows))
     else:
         verdict(out)
